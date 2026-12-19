@@ -1,0 +1,14 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/app_setting.php",
+    "query": {
+      "key": "no_such_key"
+    }
+  },
+  "status": 200,
+  "body": {
+    "key": "no_such_key",
+    "value": null
+  }
+}

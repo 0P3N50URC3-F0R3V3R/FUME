@@ -1,0 +1,275 @@
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace Fume;
+
+public static class ApiMore
+{
+    static Result NotAuth() => Result.OfJson(new { success = false, error = "Not authenticated" }, 401);
+    static Result Err(int status, string error) => Result.OfJson(new { success = false, error }, status);
+
+    static void Any(Router r, string name, Func<Ctx, Result> h) => r.Add(["*"], $"/api/{name}.php", h);
+
+    public static void Register(Router r)
+    {
+        Any(r, "friend_add", c =>
+        {
+            if (c.Method != "POST") return Err(405, "POST required");
+            if (c.User == null) return NotAuth();
+            var sid = c.Field("steam_id").Trim(); var name = c.Field("display_name").Trim();
+            if (sid == "" || name == "") return Err(400, "steam_id and display_name required");
+            if (!Regex.IsMatch(sid, "^[0-9]{1,20}$")) return Err(400, "Steam ID must be 1-20 digits");
+            try
+            {
+                c.Db.Run(@"INSERT INTO friends (steam_id, display_name, added_date, is_pinned) VALUES (?, ?, ?, 0)
+                    ON CONFLICT(steam_id) DO UPDATE SET display_name = excluded.display_name", sid, name, Util.Now());
+                Log.Info($"Friend added: {name} ({sid})");
+                return Result.OfJson(new { success = true });
+            }
+            catch (Exception e) { Log.Error("api/friend_add: " + e.Message); return Err(500, e.Message); }
+        });
+
+        Any(r, "friend_pin", c =>
+        {
+            if (c.Method != "POST") return Err(405, "POST required");
+            if (c.User == null) return NotAuth();
+            c.Db.Run("UPDATE friends SET is_pinned = ? WHERE steam_id = ?", c.Field("pinned") == "1" ? 1 : 0, c.Field("steam_id"));
+            return Result.OfJson(new { success = true });
+        });
+        Any(r, "friend_remove", c =>
+        {
+            if (c.Method != "POST") return Err(405, "POST required");
+            if (c.User == null) return NotAuth();
+            var sid = c.Field("steam_id").Trim();
+            if (sid == "") return Err(400, "Missing steam_id");
+            try { return Result.OfJson(new { success = true, removed = c.Db.Run("DELETE FROM friends WHERE steam_id = ?", sid) > 0 ? 1 : 0 }); }
+            catch (Exception e) { Log.Error("api/friend_remove: " + e.Message); return Err(500, e.Message); }
+        });
+
+        Any(r, "players", c =>
+        {
+            if (c.User == null) return NotAuth();
+            var now = Util.Now();
+            var rows = c.Db.All(@"SELECT steam_id, username, persona_name, status, current_appid, current_game, ip_address, last_seen
+                FROM lan_players WHERE last_seen >= ? ORDER BY persona_name COLLATE NOCASE", now - 30);
+            return Result.OfJson(new { success = true, players = rows, now });
+        });
+
+        Any(r, "logs_tail", c =>
+        {
+            if (c.User == null) return NotAuth();
+            var file = Path.Combine(Paths.DataDir, "fume.log");
+            if (c.Query.ContainsKey("clear"))
+            {
+                try { File.WriteAllText(file, ""); } catch { }
+                return Result.OfJson(new { success = true, lines = Array.Empty<string>() });
+            }
+            var n = Math.Max(50, Math.Min(2000, int.TryParse(c.Query.GetValueOrDefault("lines", "200"), out var l) ? l : 200));
+            string text;
+            try { using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); using var sr = new StreamReader(fs); text = sr.ReadToEnd(); }
+            catch { return Result.OfJson(new { success = true, lines = Array.Empty<string>() }); }
+            var lines = text.Split('\n').Select(x => x.TrimEnd('\r')).Where(x => x != "").ToList();
+            return Result.OfJson(new { success = true, lines = lines.TakeLast(n).ToList(), total = lines.Count });
+        });
+
+        ApiChat.Register(r);
+        PagesAdmin.Register(r);
+        Any(r, "settings_save", PagesSettings.Save);
+        Any(r, "profile_update", PagesProfile.ProfileUpdate);
+        Any(r, "server_identity", c =>
+        {
+            if (c.User == null) return NotAuth();
+            var remote = c.Svc.Remote;
+            if (c.Method == "GET") return Result.OfJson(new { success = true, mismatch = remote?.Identity is { } m ? new { url = m.Url, pinned = m.Pinned, seen = m.Seen } : null });
+            if (c.Method != "POST") return Err(405, "Method not allowed");
+            if (c.Field("action") != "trust") return Err(400, "Unknown action");
+            if (remote == null || !remote.TrustIdentity(c.Field("seen"))) return Err(409, "The server identity is not the one shown. Reload the page.");
+            return Result.OfJson(new { success = true });
+        });
+    }
+}
+
+public static class ApiChat
+{
+    static Result NotAuth() => Result.OfJson(new { success = false, error = "Not authenticated" }, 401);
+    static Result Err(int status, string error) => Result.OfJson(new { success = false, error }, status);
+    static void Any(Router r, string name, Func<Ctx, Task<Result>> h) => r.Add(["*"], $"/api/{name}.php", h);
+    static void Any(Router r, string name, Func<Ctx, Result> h) => r.Add(["*"], $"/api/{name}.php", h);
+
+    const long MaxAttachment = 50 * 1024 * 1024;
+    const string Broadcast = "255.255.255.255";
+    public const string ChatColumns = "id, from_steam_id, from_name, to_steam_id, message, timestamp, is_outgoing, attachment_type, attachment_name";
+
+    static string[] Ips(string? s) => System.Text.RegularExpressions.Regex.Split(s ?? "", @"[\s,;]+").Select(x => x.Trim()).Where(x => x != "").ToArray();
+
+    // Legacy local attachments are only removed when they live under the data directory.
+    static void RemoveContained(string p)
+    {
+        try { if (File.Exists(p) && Fs.SameOrInside(Fs.Canonical(p), Fs.Canonical(Paths.DataDir))) File.Delete(p); } catch { }
+    }
+
+    public static void DeleteChatMessage(Db db, Action<string, object?> push, long id)
+    {
+        var r = db.One("SELECT attachment_path FROM chat_messages WHERE id = ?", id);
+        if (r != null && (r.SN("attachment_path") ?? "") != "") RemoveContained(r.S("attachment_path"));
+        db.Run("DELETE FROM chat_messages WHERE id = ?", id);
+        push("chat_delete", new Dictionary<string, object?> { ["id"] = id });
+    }
+
+    // Admin delete pushed by the server: only the sender's own outgoing row may go.
+    public static void DeleteOwnChatMessage(Db db, Action<string, object?> push, long id, string fromSteamId)
+    {
+        var user = Auth.CurrentUser(db);
+        if (user == null || fromSteamId == "" || fromSteamId != user.S("steam_id")) return;
+        if (db.Any("SELECT 1 FROM chat_messages WHERE id = ? AND is_outgoing = 1 AND from_steam_id = ?", id, fromSteamId)) DeleteChatMessage(db, push, id);
+    }
+
+    static async Task<Dictionary<string, string>?> ChatAuth(Ctx c) => c.Svc.Remote != null && await c.Svc.Remote.ChatNeedsSignIn() ? c.Svc.Account?.AuthHeaders() : null;
+
+    public static void Register(Router r)
+    {
+        Any(r, "chat_send", async c =>
+        {
+            if (c.Method != "POST") return Err(405, "POST required");
+            var user = c.User; if (user == null) return NotAuth();
+            var msg = c.Field("message").Trim(); var toSid = c.Field("to_steam_id").Trim();
+            var steamId = user.S("steam_id"); var fromName = Identity.DisplayName(user);
+            string? attachPath = null, attachType = null, attachName = null;
+            if (c.Files.TryGetValue("attachment", out var file))
+            {
+                if (file.Data.Length > MaxAttachment) return Err(400, "File too large (max 50 MB)");
+                var orig = Path.GetFileName(file.Name.Replace('\\', '/'));
+                var mime = file.Type != "" ? file.Type : "application/octet-stream";
+                JsonObject? rd = null;
+                try { rd = c.Svc.Remote == null ? null : await c.Svc.Remote.Upload("/api/attachment", new() { ["uploader"] = steamId }, orig, mime, file.Data, 30000, await ChatAuth(c)); } catch { }
+                if (rd == null || !GameUtil.Truthy(rd["success"])) { Log.Error("chat_send: server upload failed: " + (GameUtil.Str(rd?["error"]) is { Length: > 0 } e ? e : "unknown")); return Err(500, "Attachment upload to server failed"); }
+                attachPath = (c.Svc.Remote?.Url ?? "") + GameUtil.Str(rd["url"]); attachType = mime; attachName = orig;
+                if (msg == "") msg = orig;
+            }
+            if (msg == "" && attachPath == null) return Err(400, "Empty message");
+            try
+            {
+                var now = Util.Now();
+                var msgId = c.Db.Run(@"INSERT INTO chat_messages (from_steam_id, from_name, to_steam_id, message, timestamp, is_read, is_outgoing, attachment_path, attachment_type, attachment_name)
+                    VALUES (?, ?, ?, ?, ?, 1, 1, ?, ?, ?)", steamId, fromName, toSid, msg, now, attachPath, attachType, attachName);
+                if (attachPath == null && c.Svc.Beacon != null)
+                {
+                    var targets = new List<string>();
+                    if (toSid != "") { var ip = c.Db.One("SELECT ip_address FROM lan_players WHERE steam_id = ? LIMIT 1", toSid)?.S("ip_address") ?? ""; targets.Add(ip != "" ? ip : Broadcast); }
+                    else targets.Add(Broadcast);
+                    targets.AddRange(Ips(user.SN("vpn_ips")));
+                    try
+                    {
+                        c.Svc.Beacon.SendChat(int.TryParse(c.Db.Get("beacon_port", "47585"), out var bp) ? bp : 47585, targets,
+                            new Dictionary<string, object?> { ["type"] = "fume_chat", ["from_steam_id"] = steamId, ["from_name"] = fromName, ["to_steam_id"] = toSid, ["message"] = msg, ["ts"] = now });
+                    }
+                    catch { }
+                }
+                try
+                {
+                    if (c.Svc.Remote != null)
+                        await c.Svc.Remote.PostJson("/api/chat_message", new Dictionary<string, object?>
+                        { ["client_id"] = msgId, ["from_steam_id"] = steamId, ["from_name"] = fromName, ["to_steam_id"] = toSid, ["message"] = msg, ["attachment_url"] = attachPath ?? "", ["attachment_name"] = attachName ?? "" },
+                            3000, await ChatAuth(c));
+                }
+                catch { }
+                c.Svc.Push("chat", c.Db.One($"SELECT {ChatColumns} FROM chat_messages WHERE id = ?", msgId));
+                return Result.OfJson(new { success = true, id = msgId, timestamp = now, from_name = fromName });
+            }
+            catch (Exception e) { Log.Error("api/chat_send: " + e.Message); return Err(500, e.Message); }
+        });
+
+        Any(r, "chat_stream", c =>
+        {
+            if (c.User == null) return new Result { Status = 401 };
+            long.TryParse(c.Query.GetValueOrDefault("since", ""), out var since); if (!c.Query.ContainsKey("since")) since = Util.Now() - 3600;
+            var withSid = c.Query.GetValueOrDefault("with", "").Trim();
+            var sql = "SELECT id, from_steam_id, from_name, to_steam_id, message, timestamp, is_outgoing, attachment_type, attachment_name FROM chat_messages WHERE timestamp > ?";
+            var ps = new List<object?> { since };
+            if (withSid != "") { sql += " AND (from_steam_id = ? OR to_steam_id = ?)"; ps.Add(withSid); ps.Add(withSid); }
+            else sql += " AND (to_steam_id = '' OR to_steam_id = 'gbe_broadcast')";
+            // The newest 100, oldest first.
+            sql += " ORDER BY timestamp DESC, id DESC LIMIT 100";
+            var rows = c.Db.All(sql, [.. ps]);
+            rows.Reverse();
+            return Result.OfJson(new { messages = rows, since = rows.Count > 0 ? rows[^1].L("timestamp") : since });
+        });
+
+        Any(r, "chat_delete", c =>
+        {
+            long.TryParse(c.Query.GetValueOrDefault("id", "0"), out var id);
+            if (id <= 0) return Result.OfJson(new { ok = false });
+            DeleteChatMessage(c.Db, c.Svc.Push, id);
+            return Result.OfJson(new { ok = true });
+        });
+
+        Any(r, "chat_attachment", c =>
+        {
+            if (c.User == null) return new Result { Status = 401 };
+            long.TryParse(c.Query.GetValueOrDefault("id", "0"), out var id);
+            if (id <= 0) return new Result { Status = 400 };
+            var row = c.Db.One("SELECT attachment_path, attachment_type, attachment_name FROM chat_messages WHERE id = ?", id);
+            var ap = row?.SN("attachment_path") ?? "";
+            if (row == null || ap == "") return new Result { Status = 404 };
+            if (ap.StartsWith("http://") || ap.StartsWith("https://")) return Result.Redirect(ap);
+            byte[] data;
+            try
+            {
+                if (!File.Exists(ap) || !Fs.SameOrInside(Fs.Canonical(ap), Fs.Canonical(Paths.DataDir))) return new Result { Status = 404 };
+                data = File.ReadAllBytes(ap);
+            }
+            catch { return new Result { Status = 404 }; }
+            var name = row.SN("attachment_name") is { Length: > 0 } n ? n : Path.GetFileName(ap);
+            return new Result
+            {
+                Bytes = data, ContentType = row.SN("attachment_type") is { Length: > 0 } t ? t : "application/octet-stream",
+                Headers = new() { ["Content-Disposition"] = $"inline; filename=\"{name.Replace("\"", "")}\"", ["Cache-Control"] = "private, max-age=86400" },
+            };
+        });
+
+        Any(r, "server_account", async c =>
+        {
+            if (c.User == null) return NotAuth();
+            var account = c.Svc.Account; if (account == null) return Err(503, "Server accounts are not available");
+            Dictionary<string, object?> Reply(bool pending = false)
+            {
+                var s = account.GetStatus();
+                var o = new Dictionary<string, object?> { ["success"] = true, ["url"] = s.Url, ["signedIn"] = s.SignedIn, ["username"] = s.Username, ["role"] = s.Role };
+                if (pending) o["pending"] = true;
+                return o;
+            }
+            if (c.Method == "GET") { await account.Refresh(); return Result.OfJson(Reply()); }
+            if (c.Method != "POST") return Err(405, "Method not allowed");
+            var action = c.Field("action");
+            if (action == "logout") { await account.SignOut(); return Result.OfJson(Reply()); }
+            if (action is not ("login" or "register")) return Err(400, "Unknown action");
+            var username = c.Field("username").Trim(); var password = c.Field("password");
+            if (action == "login") { var (ok, error) = await account.SignIn(username, password); return ok ? Result.OfJson(Reply()) : Result.OfJson(new { success = false, error }); }
+            var rr = await account.Register(username, password);
+            return rr.ok ? Result.OfJson(Reply(rr.pending)) : Result.OfJson(new { success = false, error = rr.error });
+        });
+
+        Any(r, "server_switch", c =>
+        {
+            if (c.User == null) return NotAuth();
+            var account = c.Svc.Account; if (account == null) return Err(503, "Server accounts are not available");
+            if (c.Method == "GET") return Result.OfJson(new { success = true, servers = account.List() });
+            if (c.Method != "POST") return Err(405, "Method not allowed");
+            return account.SwitchTo(c.Field("url")) ? Result.OfJson(new { success = true }) : Err(400, "Unknown server");
+        });
+
+        Any(r, "discover", async c =>
+        {
+            if (c.User == null) return NotAuth();
+            var targets = Ips(c.User.SN("vpn_ips")).Distinct().ToList();
+            return Result.OfJson(new { success = true, servers = await Discover.Run(targets) });
+        });
+
+        Any(r, "gbe_event", c =>
+        {
+            if (c.Method != "POST") return new Result { Status = 405 };
+            var evt = c.Json is { } j ? JsonNode.Parse(j.GetRawText()) as JsonObject : null;
+            return Result.OfJson(GbeEvents.Handle(c.Db, evt ?? [], c.Svc.Push));
+        });
+    }
+}

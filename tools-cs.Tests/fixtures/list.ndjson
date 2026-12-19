@@ -1,0 +1,6 @@
+{"t":"start","v":1,"tool":"verify","total":4}
+{"t":"game","appid":"2020860","name":"Rush Rally 3","kind":"chunks","active":true,"size":3029}
+{"t":"game","appid":"4400","name":"Old Game","kind":"archive","active":false,"size":13}
+{"t":"game","appid":"730","name":"Space Salvage","kind":"chunks","active":true,"size":9017}
+{"t":"game","appid":"9100","name":"Empty One","kind":"none","active":true,"size":0}
+{"t":"done","code":0}

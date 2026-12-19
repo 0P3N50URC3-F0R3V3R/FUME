@@ -1,0 +1,154 @@
+'use strict';
+
+const { html } = require('../core/html');
+const { settingGet } = require('../core/db');
+const { displayName } = require('../core/functions');
+const { NONCE } = require('../core/nonce');
+const { avatarUrlFor } = require('./layout');
+
+const STATUSES = ['online', 'away', 'busy', 'invisible', 'offline'];
+
+function render(ctx) {
+  const user = ctx.user ?? {};
+  const status = user.status ?? 'online';
+  const bg = user.profile_background ?? '';
+  return {
+    body: html`<div class="fume-page-header">
+    <h2>Profile</h2>
+</div>
+
+<div class="fume-profile-wrap">
+    <div class="fume-profile-left">
+        <img src="${avatarUrlFor(user)}" class="fume-avatar-lg" id="profile-avatar">
+        <form id="avatar-form" enctype="multipart/form-data" style="margin-top:12px;">
+            <label class="fume-btn" style="display:inline-block; cursor:pointer;">
+                <i class="bi bi-upload"></i> Upload Avatar
+                <input type="file" name="avatar" accept="image/*" style="display:none;" id="avatar-input">
+            </label>
+        </form>
+        <div style="margin-top:14px; color:var(--text-secondary); font-size:11px;">
+            Status: <span class="fume-status-dot" data-status="${status}"></span>
+            ${status}
+        </div>
+    </div>
+
+    <div class="fume-profile-right">
+        <form id="profile-form">
+            <div class="fume-form-row">
+                <label class="fume-label">Persona Name</label>
+                <input type="text" name="persona_name" class="fume-input" value="${user.persona_name}">
+            </div>
+
+            <div class="fume-form-row">
+                <label class="fume-label">Email</label>
+                <input type="email" name="email" class="fume-input" value="${user.email}">
+            </div>
+
+            <div class="fume-form-row">
+                <label class="fume-label">Custom Note</label>
+                <textarea name="custom_note" class="fume-input" rows="2">${user.custom_note}</textarea>
+            </div>
+
+            <div class="fume-form-row">
+                <label class="fume-label">Profile Background</label>
+                <select name="profile_background" class="fume-select">
+                    <option value="default" ${bg === 'default' ? 'selected' : ''}>Default</option>
+                    <option value="space"   ${bg === 'space' ? 'selected' : ''}>Space</option>
+                    <option value="forest"  ${bg === 'forest' ? 'selected' : ''}>Forest</option>
+                    <option value="grid"    ${bg === 'grid' ? 'selected' : ''}>Grid</option>
+                </select>
+            </div>
+
+            <div class="fume-form-row">
+                <label class="fume-label">VPN / Custom Broadcast IPs (one per line)</label>
+                <textarea name="vpn_ips" class="fume-input" rows="4" placeholder="10.0.0.1&#10;10.0.0.2">${user.vpn_ips}</textarea>
+                <small class="text-muted-2">Written to <code>custom_broadcasts.txt</code> for GBE.</small>
+            </div>
+
+            <div class="fume-form-row">
+                <label class="fume-label">Current Status</label>
+                <select name="status" class="fume-select">
+                    ${STATUSES.map((st) => html`<option value="${st}" ${status === st ? 'selected' : ''}>${st[0].toUpperCase() + st.slice(1)}</option>`)}
+                </select>
+            </div>
+
+            <h3 style="margin:0 0 10px;font-size:15px">Emulator identity</h3>
+
+            <div class="fume-form-row">
+                <label class="fume-label">Steam ID</label>
+                <div class="flex-row" style="align-items:center;">
+                    <input type="text" name="steam_id" class="fume-input" value="${user.steam_id}" maxlength="17" id="steam-id-field">
+                    <button type="button" class="fume-btn" id="randomize-id"><i class="bi bi-shuffle"></i> Randomize</button>
+                </div>
+            </div>
+
+            <div class="fume-form-row">
+                <label class="fume-label">GBE player name</label>
+                <input type="text" name="gbe_name" class="fume-input" maxlength="64" value="${user.gbe_name}" placeholder="${displayName(user)}">
+            </div>
+
+            <div class="fume-form-row">
+                <label class="fume-label">Epic player name</label>
+                <input type="text" name="epic_name" class="fume-input" maxlength="64" value="${user.epic_name}" placeholder="${displayName(user)}">
+            </div>
+
+            <!-- fume-maint:start -->
+            <div class="fume-form-row">
+                <label class="fume-label">Interface language</label>
+                <select id="ui-language" class="fume-select" style="max-width:220px">
+                    ${[['auto', 'Automatic (follow Windows)'], ['en', 'English'], ['hu', 'Magyar']].map(([v, label]) => html`<option value="${v}" ${settingGet(ctx.db, 'ui_language', 'auto') === v ? 'selected' : ''}>${label}</option>`)}
+                </select>
+            </div>
+            <script nonce="${NONCE}">
+document.getElementById('ui-language').addEventListener('change', async (e) => {
+    await fetch('/api/settings_save.php', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ ui_language: e.target.value }) });
+    location.reload();
+});
+            </script>
+            <!-- fume-maint:end --><button type="submit" class="fume-btn primary"><i class="bi bi-save"></i> Save Profile</button>
+        </form>
+    </div>
+</div>
+
+<script nonce="${NONCE}">
+document.getElementById('randomize-id').addEventListener('click', () => {
+    const base = 76561197960265728n;
+    const r = BigInt(Math.floor(Math.random() * 0xFFFFFFFF) + 1);
+    document.getElementById('steam-id-field').value = (base + r).toString();
+});
+
+document.getElementById('profile-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData(e.target).entries());
+    const idField = document.getElementById('steam-id-field');
+    if (idField.value.trim() !== idField.defaultValue
+        && !confirm('Changing the Steam ID: saves tied to the old ID may not be picked up. Continue?')) return;
+    try {
+        const r = await fetch('/api/profile_update.php', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify(data)
+        });
+        const j = await r.json();
+        window.fumeToast(j.success ? 'Profile saved' : (j.error || 'Failed'), j.success ? 'success' : 'error');
+        if (j.success) setTimeout(() => location.reload(), 600);
+    } catch (err) { window.fumeToast('Network error', 'error'); }
+});
+
+document.getElementById('avatar-input').addEventListener('change', async (e) => {
+    if (!e.target.files[0]) return;
+    const fd = new FormData();
+    fd.append('avatar', e.target.files[0]);
+    try {
+        const r = await fetch('/api/profile_update.php', {method:'POST', body: fd});
+        const j = await r.json();
+        window.fumeToast(j.success ? 'Avatar updated' : (j.error || 'Failed'), j.success ? 'success' : 'error');
+        if (j.success) setTimeout(() => location.reload(), 600);
+    } catch (err) { window.fumeToast('Upload failed', 'error'); }
+});
+</script>
+`,
+  };
+}
+
+module.exports = { render };

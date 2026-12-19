@@ -1,0 +1,906 @@
+/* FUME - server account and admin tools. Everything the server sends (names, chat, file names) is
+ * untrusted: it reaches the page through textContent and .value only, never as markup. */
+(function () {
+    'use strict';
+
+    const IMAGE_TYPES = [['icon', '64×64'], ['cover', '300×450'], ['background', '1920×1080'], ['logo', 'transparent PNG'], ['banner', '460×215'], ['depth', 'grayscale of the cover: white pops out, black stays back (optional)'],
+        ...[1, 2, 3, 4, 5, 6].map((i) => ['screenshot' + i, '1920×1080'])];
+
+    async function postJson(url, body) {
+        try {
+            const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+            return { status: r.status, data: await r.json() };
+        } catch {
+            return { status: 0, data: { success: false, error: 'Network error' } };
+        }
+    }
+    const fail = (data) => window.fumeToast(data.error || 'Failed', 'error');
+
+    // ── Sign in / out ─────────────────────────────────────────────────────────
+    const signIn = document.getElementById('srv-signin');
+    if (signIn) signIn.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const action = e.submitter?.dataset.action || 'login';
+        const { data } = await postJson('/api/server_account.php', {
+            action,
+            username: document.getElementById('srv-user').value,
+            password: document.getElementById('srv-pass').value,
+        });
+        if (!data.success) return fail(data);
+        if (data.pending) return window.fumeToast('Account created. An admin has to approve it before you can sign in.', 'info');
+        location.reload();
+    });
+
+    document.getElementById('srv-signout')?.addEventListener('click', async () => {
+        await postJson('/api/server_account.php', { action: 'logout' });
+        location.reload();
+    });
+
+    const view = document.getElementById('admin-view');
+    if (!view) return;
+    const serverUrl = view.dataset.server;
+
+    // A failed call shows why and returns null. A lost session or lost rights re-renders the page.
+    async function api(method, path, body) {
+        const { status, data } = await postJson('/api/admin.php', { method, path, body });
+        if (status === 401 || status === 403) { location.reload(); return null; }
+        if (!data.success) { fail(data); return null; }
+        return data;
+    }
+
+    // ── DOM helpers ───────────────────────────────────────────────────────────
+    function el(tag, props, ...children) {
+        const e = document.createElement(tag);
+        for (const [k, v] of Object.entries(props || {})) {
+            if (k === 'dataset') Object.assign(e.dataset, v);
+            else e[k] = v;
+        }
+        e.append(...children.filter((c) => c !== null && c !== undefined));
+        return e;
+    }
+    const icon = (name) => el('i', { className: 'bi ' + name });
+    // What people typed stays as written in every interface language.
+    const own = (value) => el('span', { dataset: { noI18n: '' }, textContent: String(value) });
+    const button = (label, onclick, className = '') => el('button', { type: 'button', className: 'fume-btn ' + className, textContent: label, onclick });
+    const card = (title, ...children) => el('div', { className: 'fume-card fume-admin-card' }, title ? el('div', { className: 'fume-card-title', textContent: title }) : null, ...children);
+    const note = (text) => el('p', { className: 'text-muted-2', textContent: text });
+    const day = (ts) => (ts ? new Date(ts * 1000).toLocaleDateString() : '—');
+
+    function size(b) {
+        if (!b) return '—';
+        const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+        let i = 0;
+        for (b = Number(b); b >= 1024 && i < units.length - 1; i++) b /= 1024;
+        return b.toFixed(i ? 1 : 0) + ' ' + units[i];
+    }
+
+    function table(headings, rows, empty) {
+        const body = el('tbody');
+        for (const cells of rows) body.append(el('tr', null, ...cells.map((c) => el('td', null, ...[].concat(c)))));
+        if (!rows.length) body.append(el('tr', null, el('td', { colSpan: headings.length, className: 'fume-admin-empty', textContent: empty })));
+        return el('table', { className: 'fume-table fume-admin-table' },
+            el('thead', null, el('tr', null, ...headings.map((h) => el('th', { textContent: h })))), body);
+    }
+
+    function field(label, control, hint) {
+        return el('label', { className: 'fume-form-row' }, el('span', { className: 'fume-label', textContent: label }), control,
+            hint ? el('span', { className: 'text-muted-2', textContent: hint }) : null);
+    }
+    const input = (name, value = '', type = 'text') => el('input', { className: 'fume-input', name, type, value: value ?? '' });
+    const area = (name, value, rows) => el('textarea', { className: 'fume-input', name, rows, value: value ?? '', spellcheck: false });
+    function check(name, label, checked) {
+        const box = el('input', { type: 'checkbox', name, checked: !!checked });
+        return el('label', { className: 'fume-admin-check' }, box, ' ' + label);
+    }
+    function select(name, options, value, onchange) {
+        const s = el('select', { className: 'fume-select', name, onchange }, ...options.map(([v, label]) => el('option', { value: v, textContent: label })));
+        s.value = value;
+        return s;
+    }
+    // Keep in step with SAVE_TOKENS in game/saves.js and server-node/src/manifest.js.
+    const SAVE_TOKENS = ['{install}', '%USERPROFILE%', '%APPDATA%', '%LOCALAPPDATA%', '%DOCUMENTS%', '%SAVEDGAMES%'];
+    const SAVE_HINT = 'A folder or file the game keeps saves in, below the picked place; * and ? are allowed in a name. Installs and updates never overwrite what is there.';
+
+    // Rows for the JSON array of save paths. An untouched row gives back its string exactly: old backups name it.
+    function savePaths(list) {
+        const rows = el('div');
+        function row(value) {
+            const text = value === undefined ? '' : String(value);
+            const found = SAVE_TOKENS.find((t) => text.toLowerCase().startsWith(t.toLowerCase()) && /^([\\/]|$)/.test(text.slice(t.length)));
+            const token = value === undefined ? SAVE_TOKENS[0] : found || '';
+            const separator = (found && text.charAt(found.length)) || '\\';
+            const rest = found ? text.slice(found.length + 1) : text;
+            const options = SAVE_TOKENS.map((t) => [t, t === '{install}' ? '{install} (game folder)' : t]);
+            if (value !== undefined && !found) options.push(['', 'as written']);
+            const from = select('save_token', options, token);
+            const name = Object.assign(input('save_name', rest), { placeholder: 'Folder or file, e.g. MyGame\\Saves' });
+            const line = el('div', { className: 'fume-admin-savepath' }, from, name);
+            line.append(button('Remove', () => line.remove(), 'danger'));
+            line.read = () => {
+                if (value !== undefined && from.value === token && name.value === rest) return value;
+                const typed = name.value.trim().replace(/^[\\/]+/, '');
+                if (!typed) return null;
+                return from.value ? from.value + separator + typed : name.value.trim();
+            };
+            return line;
+        }
+        rows.append(...(list || []).map(row));
+        return {
+            node: el('div', null, rows, button('Add save path', () => rows.append(row()))),
+            value: () => [...rows.children].map((r) => r.read()).filter((v) => v !== null),
+        };
+    }
+    // Not a <label>: a click on its text would press the first button inside.
+    const savePathsField = (rows) => el('div', { className: 'fume-form-row' },
+        el('span', { className: 'fume-label', textContent: 'Save paths' }), rows.node, el('span', { className: 'text-muted-2', textContent: SAVE_HINT }));
+    // Not a <label> either, for the same reason.
+    const descriptionField = (editor) => el('div', { className: 'fume-form-row' }, el('span', { className: 'fume-label', textContent: 'Description' }), editor.node);
+    const h = { el, button, card, note, field, input, area, check, select, table, savePaths, savePathsField, descriptionField };
+    const scanUi = window.fumeScanUi;
+
+    // ── Views ─────────────────────────────────────────────────────────────────
+    let shown = 0;
+    let onLeave = null;
+    // Only the newest request may draw: a slow answer must not overwrite the view the admin moved to.
+    async function show(load, draw) {
+        const turn = ++shown;
+        const leaving = onLeave;
+        onLeave = null;
+        leaving?.();
+        onUpload = null;
+        onScan = null;
+        const data = await load();
+        if (turn === shown && data) view.replaceChildren(...[].concat(draw(data)));
+    }
+
+    const all = async (...paths) => {
+        const results = await Promise.all(paths.map((p) => api('GET', p)));
+        return results.every(Boolean) ? results : null;
+    };
+
+    function overview() {
+        return show(() => all('depots', 'news', 'users'), ([d, n, u]) => {
+            const pending = u.users.filter((x) => x.status === 'pending').length;
+            const stats = [['Games', d.depots.length], ['News posts', n.news.length], ['Players', u.users.length - pending], ['Waiting for approval', pending]];
+            return [
+                el('div', { className: 'fume-admin-stats' }, ...stats.map(([label, value]) =>
+                    card(null, el('div', { className: 'fume-admin-num', textContent: String(value) }), el('div', { textContent: label })))),
+                card('Recent news', table(['Title', 'Date'], n.news.slice(0, 5).map((x) => [own(x.title), day(x.created_at)]), 'No news.')),
+            ];
+        });
+    }
+
+    let gameQuery = '';
+    const matches = (g, query) => query.toLowerCase().split(/\s+/)
+        .every((word) => ['name', 'appid', 'genre', 'dev'].some((key) => String(g[key] || '').toLowerCase().includes(word)));
+
+    function uploads() {
+        return show(async () => {
+            const [d, list] = await Promise.all([api('GET', 'depots'), fetch('/api/admin_upload.php').then((r) => r.json()).catch(() => null)]);
+            return d && list ? { depots: d.depots, list: list.uploads || [] } : null;
+        }, ({ depots, list }) => {
+            const names = new Map(depots.map((g) => [g.appid, g.name]));
+            // The upload job does not learn about a later publish; the game itself says whether it is in the store.
+            const inStore = new Set(depots.filter((g) => g.is_active).map((g) => g.appid));
+            const rows = new Map();
+            const holder = el('div');
+            const empty = note('No uploads yet. They keep running while you use other pages, and a new one waits here until the earlier ones are finished.');
+            const order = () => holder.replaceChildren(...[...rows.values()].map((r) => r.node));
+            const publishNow = async (appid) => {
+                if (await api('PUT', 'depots/' + appid, { is_active: 1 })) { inStore.add(appid); window.fumeToast('Game published', 'success'); paintRow(rows.get(appid).last); }
+            };
+            const clear = button('Clear uploaded', async () => {
+                const r = await postJson('/api/admin_upload.php', { clear: true });
+                if (r.data.success) uploads();
+                else fail(r.data);
+            });
+            clear.hidden = true;
+            function paintRow(s) {
+                let row = rows.get(s.appid);
+                if (!row) {
+                    const progress = uploadProgress(s.appid);
+                    const open = button('Edit game', () => editGame(s.appid));
+                    const publish = button('Publish', () => publishNow(s.appid), 'primary');
+                    row = { progress, publish, node: card(`${names.get(s.appid) || s.appid} (${s.appid})`, progress.track, progress.status, el('div', { className: 'fume-admin-bar' }, progress.cancel, publish, open)) };
+                    rows.set(s.appid, row);
+                    order();
+                }
+                row.last = s;
+                row.progress.paint(s);
+                row.publish.hidden = !(s.status === 'done' && !s.published && !inStore.has(s.appid));
+                empty.hidden = true;
+                clear.hidden = ![...rows.values()].some((r) => r.last?.status === 'done');
+            }
+            onUpload = paintRow;
+            list.forEach(paintRow);
+            empty.hidden = list.length > 0;
+            return [el('div', { className: 'fume-admin-bar' }, clear), empty, holder];
+        });
+    }
+
+    let importReport = null;
+    async function importDepots() {
+        const r = await api('POST', 'depots/import');
+        if (!r) return;
+        const lines = [
+            ...r.imported.map((g) => `Imported ${g.appid} (${g.name})${g.notes.length ? ': ' + g.notes.join('; ') : ''}`),
+            ...r.skipped.map((s) => `Skipped ${s.folder}: ${s.reason}`),
+        ];
+        importReport = lines.length ? lines : ['Nothing to import.'];
+        games();
+    }
+
+    const GAME_COLS = [
+        [null, null], ['App ID', 'appid'], ['Name', 'name'], ['Version', 'version'], ['Installed size', 'install_size'],
+        ['Compressed', 'file_size'], ['Genre', 'genre'], ['In store', 'is_active'], [null, null]];
+    const GAME_PAGE_SIZES = [25, 50, 100];
+    const savedList = JSON.parse(window.localStorage?.getItem('fume.adminGames') || '{}');
+    let gameSort = { key: savedList.key ?? null, dir: savedList.dir ?? 1 };
+    let gamePage = 0;
+    let gamePageSize = savedList.size ?? 25;
+    const saveList = () => window.localStorage?.setItem('fume.adminGames', JSON.stringify({ ...gameSort, size: gamePageSize }));
+
+    function compareGames(a, b) {
+        const { key, dir } = gameSort;
+        if (!key) return 0;
+        const va = a[key], vb = b[key];
+        const num = typeof va === 'number' || typeof vb === 'number' || /^\d+$/.test(String(va)) && /^\d+$/.test(String(vb));
+        const r = num ? (Number(va) || 0) - (Number(vb) || 0) : String(va || '').localeCompare(String(vb || ''), undefined, { numeric: true, sensitivity: 'base' });
+        return (r || String(a.name || '').localeCompare(String(b.name || ''))) * dir;
+    }
+
+    function games() {
+        return show(() => all('depots'), ([d]) => {
+            const holder = el('div');
+            const none = note('No game matches the search.');
+            const pager = el('div', { className: 'fume-pager' });
+            const search = Object.assign(input('game-search', gameQuery, 'search'), { placeholder: 'Search by name, App ID, genre or developer' });
+            const redraw = () => {
+                gameQuery = search.value;
+                const found = d.depots.filter((g) => matches(g, gameQuery.trim())).sort(compareGames);
+                const pages = Math.max(1, Math.ceil(found.length / gamePageSize));
+                gamePage = Math.min(gamePage, pages - 1);
+                const rows = found.slice(gamePage * gamePageSize, (gamePage + 1) * gamePageSize).map((g) => {
+                    const thumb = g.icon_url && g.is_active ? el('img', { className: 'fume-admin-thumb', src: serverUrl + g.icon_url, alt: '' }) : '';
+                    return [thumb, el('span', { className: 'fume-admin-id', textContent: g.appid }), own(g.name || ''), String(g.version || ''), size(g.build ? g.install_size : 0), size(g.file_size), String(g.genre || ''), g.is_active ? 'Yes' : 'Hidden', [
+                        button('Edit', () => editGame(g.appid)),
+                        button(g.is_active ? 'Hide' : 'Show', async () => { if (await api('PUT', 'depots/' + g.appid, { is_active: g.is_active ? 0 : 1 })) games(); }),
+                        button('Delete', async () => {
+                            if (!confirm('Delete the game ' + g.name + ' and its files on the server?')) return;
+                            const done = await api('DELETE', 'depots/' + g.appid);
+                            if (done?.warning) alert(done.warning);
+                            if (done) games();
+                        }, 'danger'),
+                    ]];
+                });
+                const list = table(GAME_COLS.map(([label]) => label), rows, 'No games yet.');
+                if (d.depots.length && !rows.length) list.children[1].replaceChildren();
+                none.hidden = !d.depots.length || rows.length > 0;
+                [...list.children[0].children[0].children].forEach((th, i) => {
+                    const key = GAME_COLS[i][1];
+                    if (!key) return;
+                    th.className = 'fume-sortable';
+                    th.textContent = GAME_COLS[i][0] + (gameSort.key === key ? (gameSort.dir > 0 ? ' \u25B2' : ' \u25BC') : '');
+                    th.onclick = () => {
+                        gameSort = { key, dir: gameSort.key === key ? -gameSort.dir : 1 };
+                        gamePage = 0;
+                        saveList();
+                        redraw();
+                    };
+                });
+                holder.replaceChildren(list);
+                const go = (n) => () => { gamePage = n; redraw(); };
+                const sizes = select('page-size', GAME_PAGE_SIZES.map((n) => [String(n), n + ' per page']), String(gamePageSize), (e) => {
+                    gamePageSize = Number(e.target.value);
+                    saveList();
+                    gamePage = 0;
+                    redraw();
+                });
+                const prev = button('Prev', go(gamePage - 1));
+                const next = button('Next', go(gamePage + 1));
+                prev.disabled = gamePage <= 0;
+                next.disabled = gamePage >= pages - 1;
+                pager.replaceChildren(prev, el('span', { textContent: `Page ${gamePage + 1} of ${pages} (${found.length} games)` }), next, sizes);
+                pager.hidden = found.length <= GAME_PAGE_SIZES[0];
+            };
+            search.oninput = () => { gamePage = 0; redraw(); };
+            redraw();
+            const report = importReport && el('div', null, ...importReport.map(note));
+            importReport = null;
+            return card(null, el('div', { className: 'fume-admin-bar fume-admin-tools' }, search, button('Add game', addGame, 'primary'),
+                button('Import depot folders', importDepots)), report, holder, none, pager);
+        });
+    }
+
+    // ── Game editor ───────────────────────────────────────────────────────────
+    let onUpload = null;
+    let onScan = null;
+    const filesPath = (appid) => `depots/${appid}/files`;
+
+    function launchRow(c = {}) {
+        const part = (name, value, placeholder) => Object.assign(input(name, value), { placeholder, title: placeholder });
+        const row = el('div', { className: 'fume-admin-launch' },
+            part('label', c.label ?? 'Play', 'Label'),
+            part('exe_path', c.exe_path, 'Folder of the EXE (e.g. Binaries/Win64)'),
+            part('exe_name', c.exe_name, 'EXE name (Game.exe)'),
+            part('command_line', c.command_line, 'Command line'),
+            check('primary', 'Primary', c.primary));
+        row.append(button('Remove', () => row.remove(), 'danger'));
+        return row;
+    }
+
+    // Syntax check only; the server validates the entries and says what is wrong.
+    function jsonArray(text, label) {
+        if (!text.trim()) return '[]';
+        let value;
+        try { value = JSON.parse(text); } catch (e) { throw new Error(label + ': invalid JSON: ' + e.message); }
+        if (!Array.isArray(value)) throw new Error(label + ': must be a JSON array');
+        return text;
+    }
+    const pretty = (list) => (list && list.length ? JSON.stringify(list, null, 2) : '');
+
+    const EDIT_TABS = [['base', 'Base data'], ['description', 'Description'], ['start', 'Start and Goldberg'], ['install', 'Install and saves'], ['media', 'Files and media']];
+
+    function editGame(appid, tab = 'base') {
+        return show(async () => {
+            const data = await all('depots');
+            const g = data && data[0].depots.find((x) => x.appid === appid);
+            return g ? { g } : null;
+        }, ({ g }) => gameEditor(g, tab));
+    }
+
+    function addGame() {
+        return show(() => all('depots'), ([d]) => window.fumeWizard.open(h, {
+            api, depots: d.depots, uploadProgress, imageUploads, artwork,
+            listen(handlers) { onScan = handlers.scan; onUpload = handlers.upload; onLeave = handlers.leave; },
+            done: games,
+        }));
+    }
+
+    function gameEditor(g, tab) {
+        const form = el('form', { id: 'game-form' });
+        const launches = el('div', null, ...(g.launch_commands || []).map(launchRow));
+        const id = input('appid', g.appid);
+        id.disabled = true;
+        const saves = savePaths(g.save_paths);
+        const description = window.fumeDescription.editor(h, g.description);
+        const steamFill = () => button('Fill empty fields from Steam', () => window.fumeArtUi.fill(g.appid, form.elements.namedItem('name').value,
+            { description, ...Object.fromEntries(['dev', 'genre', 'release_year'].map((n) => [n, form.elements.namedItem(n)])) }));
+
+        const pane = (name, ...children) => el('div', { dataset: { pane: name } }, ...children);
+        // Only hidden, never rebuilt: what was typed on one tab survives a look at another.
+        form.noValidate = true;
+        form.append(
+            pane('base', card('Basic info', el('div', { className: 'fume-admin-grid' },
+                field('App ID', id, 'Letters, digits, _ and -'),
+                field('Name', input('name', g.name)),
+                field('Version', input('version', g.version)),
+                field('Developer', input('dev', g.dev)),
+                field('Genre', input('genre', g.genre), 'Several: separate with ;'),
+                field('Year', input('release_year', g.release_year, 'number')),
+                field('Engine', input('engine', g.engine)),
+                field('Collection', input('collection', g.collection)),
+                field('Creators', input('creators', g.creators)),
+                field('Multiplayer type', input('multiplayer_type', g.multiplayer_type), 'LAN, Online, Co-op')),
+                el('div', { className: 'fume-admin-bar' }, check('is_active', 'Visible in the store', g.is_active !== false), check('multiplayer', 'Has multiplayer', g.multiplayer), steamFill()))),
+            pane('description', card(null, descriptionField(description), el('div', { className: 'fume-admin-bar' }, steamFill()))),
+            pane('start', card('Launch and Goldberg emulator',
+                note('Primary: FUME goes to the tray after launching. Others (dedicated server, tools) keep it open.'),
+                note(scanUi.VARIABLES_HINT),
+                launches, button('Add launch command', () => launches.append(launchRow())),
+                el('div', { className: 'fume-admin-grid fume-admin-folders' },
+                    field('GBE folder (contains steam_settings; empty = folder of the EXE)', input('gbe_settings_path', g.gbe_settings_path)),
+                    field('Nemir folder (contains nepice_settings; empty = none)', input('nemir_settings_path', g.nemir_settings_path)),
+                    field('Listen port', input('gbe_listen_port', g.gbe_listen_port || 47584, 'number'))),
+                check('gbe_offline', 'Offline mode', g.gbe_offline))),
+            pane('install', card('Install steps and saves',
+                field('Install steps (JSON array)', area('install_steps', pretty(g.install_steps), 6),
+                    'Run in order after installing: .exe, .msi, .bat or .cmd inside the game. Keys: exe, args, optional, elevate. A retried install runs every step again.'),
+                savePathsField(saves))),
+            el('div', { className: 'fume-admin-bar fume-admin-footer' },
+                el('button', { type: 'submit', className: 'fume-btn primary', textContent: 'Save changes' })));
+
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const f = form.elements;
+            const text = (n) => f.namedItem(n).value;
+            const on = (n) => (f.namedItem(n).checked ? 1 : 0);
+            if (!text('name').trim()) return window.fumeToast('A name is required', 'error');
+            let body;
+            try {
+                body = {
+                    ...Object.fromEntries(['name', 'version', 'dev', 'genre', 'engine', 'collection', 'creators', 'multiplayer_type', 'gbe_settings_path', 'nemir_settings_path'].map((n) => [n, text(n)])),
+                    description: description.value,
+                    release_year: text('release_year') || null,
+                    gbe_listen_port: parseInt(text('gbe_listen_port'), 10) || 47584,
+                    is_active: on('is_active'), multiplayer: on('multiplayer'), gbe_offline: on('gbe_offline'),
+                    launch_commands_json: JSON.stringify([...launches.children].map((row) => {
+                        const get = (n) => row.querySelector(`[name="${n}"]`);
+                        return { label: get('label').value.trim(), exe_path: get('exe_path').value.trim(), exe_name: get('exe_name').value.trim(), command_line: get('command_line').value.trim(), primary: get('primary').checked };
+                    }).filter((c) => c.exe_name)),
+                    install_steps_json: jsonArray(text('install_steps'), 'Install steps'),
+                    save_paths_json: JSON.stringify(saves.value()),
+                };
+            } catch (err) {
+                return window.fumeToast(err.message, 'error');
+            }
+            if (!(await api('PUT', 'depots/' + g.appid, body))) return;
+            window.fumeToast('Game saved', 'success');
+            editGame(g.appid, tab);
+        });
+
+        const edited = editedFilesCard(g);
+        const media = filesCard(g, edited.load);
+        const panes = [...[...form.children].filter((c) => c.dataset?.pane), pane('edited', edited.node), pane('media', media.node)];
+        const tabs = EDIT_TABS.map(([name, label]) => [name, button(label, () => select(name))]);
+        function select(name) {
+            tab = name;
+            const open = name === 'install' ? ['install', 'edited'] : [name];
+            for (const p of panes) p.hidden = !open.includes(p.dataset.pane);
+            for (const [n, b] of tabs) b.classList.toggle('primary', n === name);
+            form.hidden = name === 'media';
+            if (name === 'media') media.open();
+        }
+        select(tab);
+        onLeave = media.close;
+        return [el('h3', { textContent: 'Edit: ' + g.name }), el('div', { className: 'fume-admin-bar' }, ...tabs.map(([, b]) => b), button('Back to games', games)), form, ...panes.slice(-2)];
+    }
+
+    function editedFilesCard(g) {
+        const body = el('div', null, icon('bi-arrow-repeat'));
+        async function load() {
+            const data = await api('GET', filesPath(g.appid));
+            if (!data) return;
+            body.replaceChildren(...(data.files.length ? data.files.map(fileLine) : [note('No edited files. Pick a folder or an archive on the Files and media tab and use Rescan to edit its config files.')]));
+        }
+        function fileLine(f) {
+            const slot = el('div');
+            const close = () => slot.replaceChildren();
+            const edit = button('Edit', () => slot.replaceChildren(scanUi.fileEditor(h, f.path, f.content, async (content) => {
+                if (content === f.content) return close();
+                if (await api('PUT', filesPath(g.appid), { path: f.path, content })) { window.fumeToast('File saved', 'success'); load(); }
+            }, close)));
+            const revert = button('Revert', async () => {
+                if (!confirm(`Revert ${f.path} to the game's original file? PCs that already installed the game keep the edited file until they reinstall.`)) return;
+                if (await api('DELETE', filesPath(g.appid), { path: f.path })) load();
+            }, 'danger');
+            return el('div', { className: 'fume-scan-file' },
+                el('div', { className: 'fume-scan-name' }, el('code', { textContent: f.path }), el('span', { className: 'text-muted-2', textContent: size(new TextEncoder().encode(f.content).length) }), edit, revert), slot);
+        }
+        load();
+        return { load, node: card('Files', note('Edited config files. FUME writes them over the game\'s files at install and at every launch.'), body) };
+    }
+
+    const NOTHING_PICKED = 'Pick a folder or an archive first';
+
+    async function rescan(g, source, box, trigger, reloadFiles) {
+        if (!source) return window.fumeToast(NOTHING_PICKED, 'error');
+        const status = note('Scanning ' + source.name);
+        box.replaceChildren(status, button('Cancel scan', () => window.fume.send('scan_cancel'), 'danger'));
+        const mine = (s) => { status.textContent = scanUi.STAGES[s.stage] || 'Scanning'; };
+        onScan = mine;
+        trigger.disabled = true;
+        let r;
+        let files;
+        try {
+            [r, files] = await Promise.all([
+                window.fume.scanArchive(source).catch((e) => ({ ok: false, error: e.message })),
+                api('GET', filesPath(g.appid)),
+            ]);
+        } finally {
+            trigger.disabled = false;
+            if (onScan === mine) onScan = null;
+        }
+        if (!r.ok) return box.replaceChildren(note(r.error === 'Cancelled' ? 'Scan cancelled.' : 'Scan failed: ' + r.error));
+        if (!files) return box.replaceChildren(note('The game was scanned, but the saved files could not be loaded. Rescan to try again.'));
+        box.replaceChildren(rescanPanel(g, r.scan, files.files, () => box.replaceChildren(), reloadFiles));
+    }
+
+    const sameFiles = (a, b) => {
+        const byPath = new Map(a.map((f) => [f.path.toLowerCase(), f.content]));
+        return a.length === b.length && b.every((f) => byPath.get(f.path.toLowerCase()) === f.content);
+    };
+
+    function rescanPanel(g, scan, savedFiles, close, reloadFiles) {
+        const actions = scanUi.actionsView(h, scanUi.choicesFrom(scan, g));
+        const files = scanUi.filesView(h, { configs: scan.configs, saved: savedFiles });
+        const emulators = scanUi.emulatorView(h, scan, g);
+        const save = async () => {
+            const choices = actions.read();
+            const tooMany = scanUi.limitError(choices);
+            if (tooMany) return window.fumeToast(tooMany, 'error');
+            const edits = files.edits();
+            const removed = files.removed();
+            const kept = new Set(savedFiles.map((f) => f.path.toLowerCase()));
+            removed.forEach((p) => kept.delete(p.toLowerCase()));
+            edits.forEach((f) => kept.add(f.path.toLowerCase()));
+            if (kept.size > 30) return window.fumeToast(`At most 30 edited files per game; this would keep ${kept.size}.`, 'error');
+            // The panel's saved copies may be stale (Files card, another admin): never write over newer ones.
+            const now = await api('GET', filesPath(g.appid));
+            if (!now) return;
+            if (!sameFiles(savedFiles, now.files)) return window.fumeToast('Edited files changed since this rescan was opened. Close it and rescan again.', 'error');
+            // Files first and the game last: after a refusal the form above still matches the server.
+            // Removals before puts, so replacing files never goes over the server's limit on the way.
+            const writes = [
+                ...removed.map((path) => () => api('DELETE', filesPath(g.appid), { path })),
+                ...edits.map((f) => () => api('PUT', filesPath(g.appid), f)),
+                () => api('PUT', 'depots/' + g.appid, { ...scanUi.toBodies(choices), ...emulators.read() }),
+            ];
+            for (const [i, write] of writes.entries()) {
+                if (await write()) continue;
+                if (i > 0) reloadFiles();
+                return;
+            }
+            window.fumeToast('Rescan saved', 'success');
+            editGame(g.appid, 'media');
+        };
+        return el('div', { className: 'fume-scan' },
+            el('h5', { textContent: 'Programs' }), actions.node,
+            el('h5', { textContent: 'Config files' }),
+            scan.hidden ? note(`${scan.hidden} more files (examples, and images, fonts or sounds in emulator folders) are not listed.`) : null,
+            files.node,
+            el('h5', { textContent: 'Emulators' }), emulators.node,
+            note('Saving reloads this page: unsaved changes on the other tabs are lost.'),
+            el('div', { className: 'fume-admin-bar' }, button('Save rescan', save, 'primary'), button('Close', close)));
+    }
+
+    function uploadProgress(appid, resume = 'Upload the same folder or archive again to continue where it stopped.') {
+        const bar = el('div', { className: 'fume-progress-bar' });
+        const track = el('div', { className: 'fume-progress-track' }, bar);
+        const status = note('');
+        const cancel = button('Cancel upload', () => postJson('/api/admin_upload.php', { appid }), 'danger');
+        track.hidden = cancel.hidden = true;
+
+        function paint(s) {
+            const busy = ['queued', 'unpacking', 'uploading', 'retrying', 'finishing'].includes(s.status);
+            track.hidden = false;
+            cancel.hidden = !busy;
+            const pct = s.total ? Math.floor((s.sent / s.total) * 100) : 0;
+            bar.style.width = pct + '%';
+            const packed = s.stored ? `, ${size(s.stored)} compressed` : '';
+            const progress = `${s.filename}: ${pct}% (${size(s.sent)} of ${size(s.total)}${packed})`;
+            const publishNote = s.publishError ? ` — publishing failed: ${s.publishError}` : s.published ? ' — published' : s.publish ? ' — published when done' : '';
+            status.textContent = ({
+                queued: `${s.filename}: waiting for the earlier uploads to finish${publishNote}`,
+                unpacking: `Unpacking ${s.filename}`,
+                uploading: progress,
+                retrying: progress + ' — connection problem, retrying',
+                finishing: s.filename + ': the server is checking the build',
+                checked: s.missing ? `${s.filename}: ${s.missing} of ${s.chunks} parts are missing on the server. Upload again sends only those.` : `${s.filename}: all ${s.chunks} parts are on the server.`,
+                done: `${s.filename}: upload complete, installed size ${size(s.total)}${s.stored ? `, compressed ${size(s.stored)}` : ''}${publishNote}`,
+                cancelled: 'Upload cancelled. ' + resume,
+                error: 'Upload failed: ' + s.error,
+            })[s.status];
+        }
+        return { track, status, cancel, paint };
+    }
+
+    const saveToDisk = (url, filename) => window.fume.send('download_attachment', { url, filename });
+
+    async function uploadImage(g, type, blob) {
+        const form = new FormData();
+        form.append('appid', g.appid);
+        form.append('type', type);
+        form.append('image', blob);
+        try { return await (await fetch('/api/admin_image.php', { method: 'POST', body: form })).json(); }
+        catch { return { success: false, error: 'Network error' }; }
+    }
+
+    // The stored name carries the extension, so it is read now rather than when the page was built.
+    async function saveStored(g, type) {
+        const url = (await api('GET', 'depots'))?.depots.find((d) => d.appid === g.appid)?.[type + '_url'];
+        if (!url) return window.fumeToast('Nothing to download', 'error');
+        const ext = /\.[a-z0-9]+$/i.exec(url)?.[0] ?? '';
+        saveToDisk(`/api/admin_download.php?appid=${encodeURIComponent(g.appid)}&type=${type}`, `${g.appid}_${type}${ext}`);
+    }
+
+    function imageUploads(g) {
+        return IMAGE_TYPES.map(([type, hint]) => {
+            const preview = el('img', { className: 'fume-admin-preview', alt: '', hidden: !(g[type + '_url'] && g.is_active) });
+            if (!preview.hidden) preview.src = serverUrl + g[type + '_url'];
+            const file = el('input', { type: 'file', accept: 'image/*', className: 'fume-input', id: 'img-' + type });
+            const send = button('Upload ' + type, async () => {
+                if (!file.files[0]) return window.fumeToast('Pick an image first', 'error');
+                const data = await uploadImage(g, type, file.files[0]);
+                if (!data.success) return fail(data);
+                window.fumeToast('Image uploaded', 'success');
+                node.show(URL.createObjectURL(file.files[0]));
+            });
+            const remove = type.startsWith('screenshot') ? button('Remove ' + type, async () => {
+                if (!confirm(`Remove ${type} from the server?`)) return;
+                if (!(await api('DELETE', `depots/${g.appid}/images/${type}`))) return;
+                preview.hidden = remove.hidden = save.hidden = true;
+                node.filled = false;
+                file.value = '';
+            }, 'danger') : null;
+            if (remove) remove.hidden = !g[type + '_url'];
+            const save = button('Download', () => saveStored(g, type));
+            save.hidden = !g[type + '_url'];
+            const node = el('div', { className: 'fume-admin-image' }, el('span', { className: 'fume-label', textContent: `${type} (${hint})` }),
+                el('div', { className: 'fume-admin-preview-box' }, preview), file, el('div', { className: 'fume-admin-bar' }, send, remove, save));
+            // The server does not serve a hidden game's pictures, so a new one is previewed from its source.
+            node.slot = type;
+            node.filled = !!g[type + '_url'];
+            node.show = (src) => {
+                node.filled = true;
+                preview.hidden = false;
+                preview.src = src;
+                save.hidden = false;
+                if (remove) remove.hidden = false;
+            };
+            return node;
+        });
+    }
+
+    const artwork = (game, uploads) => window.fumeArtUi.panel(h, {
+        game,
+        used: (slot, src, stored) => uploads.find((n) => n.slot === slot)?.show(src, stored),
+        freeShots: () => uploads.filter((n) => n.slot.startsWith('screenshot') && !n.filled).map((n) => n.slot),
+    });
+
+    function trailerSlot(g) {
+        const video = el('video', { className: 'fume-trailer', controls: true, preload: 'metadata' });
+        const none = note('No trailer. Pick one with Find online, or upload an .mp4 file.');
+        const file = el('input', { type: 'file', accept: '.mp4,video/mp4', className: 'fume-input', id: 'trailer-file' });
+        let version = 0;
+        let pending = !!g.trailer_url && !g.is_active;
+        let blobUrl = null;
+        const send = button('Upload video', async () => {
+            if (!file.files[0]) return window.fumeToast('Pick a video first', 'error');
+            send.disabled = true;
+            const data = await uploadImage(g, 'trailer', file.files[0]);
+            send.disabled = false;
+            if (!data.success) return fail(data);
+            window.fumeToast('Video uploaded', 'success');
+            node.show(URL.createObjectURL(file.files[0]), data.url);
+            file.value = '';
+        });
+        const save = button('Download', () => saveStored(g, 'trailer'));
+        const remove = button('Remove trailer', async () => {
+            if (!confirm('Remove the trailer from the server?')) return;
+            if (!(await api('DELETE', `depots/${g.appid}/images/trailer`))) return;
+            version++;
+            pending = false;
+            video.removeAttribute('src');
+            video.load();
+            video.hidden = remove.hidden = save.hidden = true;
+            none.hidden = false;
+        }, 'danger');
+        const node = el('div', { className: 'fume-admin-image' }, el('span', { className: 'fume-label', textContent: 'trailer (720p)' }), none, video, file, el('div', { className: 'fume-admin-bar' }, send, remove, save));
+        node.slot = 'trailer';
+        // The stored file when the server will serve it, else the source.
+        node.show = (src, stored) => {
+            version++;
+            // A hidden game's stored file differs from an online source, so it is fetched back.
+            pending = !!stored && !g.is_active && !src.startsWith('blob:');
+            if (!pending) video.src = stored && g.is_active ? serverUrl + stored + '?v=' + Date.now() : src;
+            video.hidden = pending;
+            remove.hidden = save.hidden = false;
+            none.hidden = true;
+            if (pending) node.open();
+        };
+        video.hidden = remove.hidden = true;
+        save.hidden = remove.hidden = !g.trailer_url;
+        none.hidden = !!g.trailer_url;
+        if (g.trailer_url && g.is_active) node.show(serverUrl + g.trailer_url);
+        // A hidden game's files are not served to the page; they come through the admin download, only when looked at.
+        node.open = async () => {
+            if (!pending) return;
+            pending = false;
+            const asked = version;
+            const res = await fetch(`/api/admin_download.php?appid=${encodeURIComponent(g.appid)}&type=trailer`).catch(() => null);
+            const blob = res?.ok ? await res.blob() : null;
+            if (asked !== version) return;
+            if (!blob) { pending = true; return window.fumeToast('The video could not be loaded', 'error'); }
+            if (blobUrl) URL.revokeObjectURL(blobUrl);
+            blobUrl = URL.createObjectURL(blob.slice(0, blob.size, 'video/mp4'));
+            video.src = blobUrl;
+            video.hidden = false;
+        };
+        node.close = () => { version++; if (blobUrl) URL.revokeObjectURL(blobUrl); };
+        return node;
+    }
+
+    function imagesArea(g) {
+        const uploads = imageUploads(g);
+        const trailer = trailerSlot(g);
+        const videos = [el('h5', { className: 'fume-admin-section', textContent: 'Videos' }), note('Uploading or picking another video replaces this one.'), trailer];
+        return { trailer, nodes: [artwork(() => ({ appid: g.appid, name: g.name }), [...uploads, trailer]), el('div', { className: 'fume-admin-grid' }, ...uploads), ...videos] };
+    }
+
+    function onServer(g) {
+        if (g.build) return `Current build: ${String(g.build).slice(0, 8)} (installed size ${size(g.install_size)}, compressed on server ${size(g.file_size)})`;
+        return g.rar_filename ? `Current archive: ${g.rar_filename} (compressed ${size(g.file_size)})` : 'No build uploaded yet.';
+    }
+
+    function filesCard(g, reloadFiles) {
+        const current = note(onServer(g));
+        let folder = null;
+        const pickedFolder = note('');
+        const picker = el('input', { type: 'file', accept: '.rar,.zip,.7z', id: 'rar-input', className: 'fume-input',
+            onchange: () => { folder = null; pickedFolder.textContent = ''; } });
+        const pickFolder = button('Pick folder', async () => {
+            const r = await window.fume.pickFolder();
+            if (!r.ok) return;
+            folder = { token: r.token, name: r.name };
+            picker.value = '';
+            pickedFolder.textContent = 'Picked folder: ' + r.name;
+        });
+        const source = () => folder || picker.files[0];
+        const { track, status, cancel, paint } = uploadProgress(g.appid);
+
+        onUpload = (s) => {
+            if (s.appid !== g.appid) return;
+            paint(s);
+            if (s.status === 'done') api('GET', 'depots').then((d) => {
+                const now = d && d.depots.find((x) => x.appid === g.appid);
+                if (now) current.textContent = onServer(now);
+            });
+        };
+        fetch('/api/admin_upload.php').then((r) => r.json()).then((d) => (d.uploads || []).forEach((s) => onUpload?.(s))).catch(() => {});
+
+        const upload = button('Upload new build', async () => {
+            const picked = source();
+            if (!picked) return window.fumeToast(NOTHING_PICKED, 'error');
+            const r = await window.fume.uploadGame(g.appid, picked);
+            if (!r.ok) window.fumeToast(r.error, 'error');
+        }, 'primary');
+
+        const rerun = (label, mode, confirmText) => button(label, async () => {
+            const picked = source();
+            if (!picked) return window.fumeToast(NOTHING_PICKED, 'error');
+            if (confirmText && !confirm(confirmText)) return;
+            const r = await window.fume.uploadGame(g.appid, picked, mode);
+            if (!r.ok) window.fumeToast(r.error, 'error');
+        });
+        const checkUpload = rerun('Check server files', 'check');
+        const freshUpload = rerun('Start over', 'fresh', 'Send every part of the game again, also those the server already has?');
+
+        const rescanBox = el('div');
+        const rescanButton = button('Rescan', () => rescan(g, source(), rescanBox, rescanButton, reloadFiles));
+
+        const section = (title) => el('h5', { className: 'fume-admin-section', textContent: title });
+        const images = imagesArea(g);
+        const node = card('Files and images',
+            section('Game files'),
+            current,
+            note('Uploads continue while you use other pages. After an interruption, upload the same folder or archive again to resume.'),
+            note('Rescan lists the programs and config files of the picked folder or archive next to what is saved, before or after uploading it.'),
+            el('div', { className: 'fume-admin-bar' }, pickFolder, picker), pickedFolder,
+            el('div', { className: 'fume-admin-bar' }, upload, checkUpload, freshUpload, rescanButton, cancel), track, status, rescanBox,
+            section('Images'),
+            ...images.nodes);
+        return { node, open: images.trailer.open, close: images.trailer.close };
+    }
+
+    window.addEventListener('pagehide', () => onLeave?.());
+    window.fume.on('scan', (s) => onScan?.(s));
+    // Every progress report carries the whole job state, so the publish report after "done" still says
+    // done: each line is told once per upload, and a new upload of the game starts afresh.
+    const told = new Map();
+    window.fume.on('upload', (s) => {
+        onUpload?.(s);
+        if (s.status !== 'done' && s.status !== 'error') told.delete(s.appid);
+        if (!told.has(s.appid)) told.set(s.appid, new Set());
+        const said = told.get(s.appid);
+        const say = (key, text, type) => {
+            if (said.has(key)) return;
+            said.add(key);
+            window.fumeToast(text, type);
+        };
+        if (s.status === 'done') say('done', s.filename + ' uploaded', 'success');
+        if (s.published) say('published', s.filename + ' published', 'success');
+        if (s.publishError) say('publishError', 'Publishing failed: ' + s.publishError, 'error');
+        if (s.status === 'error') say('error', 'Upload failed: ' + s.error, 'error');
+    });
+
+    // ── News ──────────────────────────────────────────────────────────────────
+    function news() {
+        return show(() => all('news'), ([n]) => {
+            const editor = el('div');
+            const edit = (post) => {
+                const title = input('title', post?.title);
+                const body = window.fumeDescription.editor(h, post?.body);
+                const published = check('published', 'Published', post ? post.is_published : true);
+                editor.replaceChildren(card(post ? 'Edit post' : 'New post', field('Title', title), el('span', { className: 'fume-label', textContent: 'Body' }), body.node, published,
+                    el('div', { className: 'fume-admin-bar' },
+                        button('Save post', async () => {
+                            if (!title.value.trim() || !body.value.trim()) return window.fumeToast('Title and body are required', 'error');
+                            const data = { title: title.value, body: body.value, is_published: published.querySelector('input').checked ? 1 : 0 };
+                            if (await (post ? api('PUT', 'news/' + post.id, data) : api('POST', 'news', data))) news();
+                        }, 'primary'),
+                        button('Cancel', () => editor.replaceChildren()))));
+            };
+            return [editor, card(null,
+                el('div', { className: 'fume-admin-bar fume-admin-tools' }, button('Add post', () => edit(null), 'primary')),
+                table(['Title', 'Date', 'Published', ''], n.news.map((p) => [own(p.title), day(p.created_at), p.is_published ? 'Yes' : 'Draft', [
+                    button('Edit', () => edit(p)),
+                    button('Delete', async () => { if (confirm('Delete this news post?') && await api('DELETE', 'news/' + p.id)) news(); }, 'danger'),
+                ]]), 'No news.'))];
+        });
+    }
+
+    // ── Players and access ────────────────────────────────────────────────────
+    function players() {
+        return show(() => all('users', 'settings'), ([u, s]) => {
+            // Redraws after a refusal too, so a control never keeps a value the server rejected.
+            const act = async (method, path, body) => { await api(method, path, body); players(); };
+            const lanChat = check('lanChat', 'LAN chat without a server sign-in', s.lanChat);
+            lanChat.querySelector('input').onchange = (e) => act('PUT', 'settings', { lanChat: e.target.checked });
+            const pending = u.users.filter((x) => x.status === 'pending');
+            return [
+                card('Access',
+                    field('Registration', select('registration', [['open', 'Open'], ['approval', 'Requires approval'], ['closed', 'Closed']], s.registration,
+                        (e) => act('PUT', 'settings', { registration: e.target.value }))),
+                    lanChat,
+                    note('With it off, only players signed in on this page have their chat logged and can send attachments.')),
+                card('Waiting for approval', table(['Username', 'Registered', ''], pending.map((x) => [own(x.username), day(x.register_date), [
+                    button('Approve', () => act('POST', `users/${x.id}/approve`), 'primary'),
+                    button('Reject', () => { if (confirm('Reject and delete the registration of ' + x.username + '?')) act('POST', `users/${x.id}/reject`); }, 'danger'),
+                ]]), 'Nobody is waiting.')),
+                card('Players', table(['Username', 'Registered', 'Last sign-in', 'Role', 'State', ''], u.users.filter((x) => x.status !== 'pending').map((x) => [
+                    own(x.username), day(x.register_date), x.last_login ? day(x.last_login) : 'Never',
+                    select('role', [['user', 'Player'], ['admin', 'Admin']], x.role === 'admin' ? 'admin' : 'user', (e) => act('PUT', `users/${x.id}/role`, { role: e.target.value })),
+                    x.is_banned ? 'Banned' : 'Active',
+                    x.is_banned
+                        ? button('Unban', () => act('POST', `users/${x.id}/unban`))
+                        : button('Ban', () => { if (confirm('Ban ' + x.username + '?')) act('POST', `users/${x.id}/ban`); }, 'danger'),
+                ]), 'No players.')),
+            ];
+        });
+    }
+
+    // ── Chat moderation ───────────────────────────────────────────────────────
+    function chat() {
+        return show(() => all('messages', 'attachments'), ([m, a]) => {
+            const text = Object.assign(input('broadcast'), { placeholder: 'Announcement to every connected FUME', maxLength: 300 });
+            const sent = note('');
+            const clear = async (what) => {
+                if (confirm(`Delete ALL chat ${what} on the server? This cannot be undone.`) && await api('DELETE', what)) chat();
+            };
+            const remove = async (path) => { if (await api('DELETE', path)) chat(); };
+            // Electron has no prompt dialog, so a message is edited in its own table cell.
+            function messageCell(msg) {
+                const box = el('div', { className: 'fume-admin-message', textContent: msg.message, dataset: { noI18n: '' } });
+                const editButton = button('Edit', () => {
+                    const field = input('message', box.textContent);
+                    box.replaceChildren(field, button('Save', async () => {
+                        const next = field.value.trim();
+                        if (next && await api('PUT', 'messages/' + msg.id, { message: next })) chat();
+                    }, 'primary'));
+                    field.focus();
+                });
+                return { box, editButton };
+            }
+            return [
+                card('Broadcast', el('div', { className: 'fume-admin-bar' }, text, button('Send to everyone', async () => {
+                    if (!text.value.trim()) return;
+                    const r = await api('POST', 'broadcast', { message: text.value.trim() });
+                    if (r) { sent.textContent = `Sent to ${r.sent} connected client(s).`; text.value = ''; }
+                }, 'primary')), sent),
+                card('Messages', el('div', { className: 'fume-admin-bar fume-admin-tools' }, button('Delete all messages', () => clear('messages'), 'danger')),
+                    table(['From', 'To', 'Message', 'Date', ''], m.messages.map((x) => {
+                        const { box, editButton } = messageCell(x);
+                        return [own(x.from_name || x.from_steam_id || '?'), x.to_steam_id ? own(x.to_steam_id) : 'everyone', box, day(x.timestamp),
+                            [editButton, button('Delete', () => remove('messages/' + x.id), 'danger')]];
+                    }), 'No messages.')),
+                card('Attachments', el('div', { className: 'fume-admin-bar fume-admin-tools' }, button('Delete all attachments', () => clear('attachments'), 'danger')),
+                    table(['File', 'Type', 'Size', 'Uploader', 'Date', ''], a.attachments.map((x) => [
+                        own(x.original_name || x.filename), String(x.mime_type || ''), size(x.size), own(x.uploader || '—'), day(x.timestamp),
+                        button('Delete', () => remove('attachments/' + x.id), 'danger'),
+                    ]), 'No attachments.')),
+            ];
+        });
+    }
+
+    // ── Tabs ──────────────────────────────────────────────────────────────────
+    const tabs = { overview, games, uploads, news, players, chat };
+    const tabButtons = [...document.querySelectorAll('#admin-tabs [data-tab]')];
+    function openTab(name) {
+        tabButtons.forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+        view.replaceChildren(icon('bi-arrow-repeat'));
+        tabs[name]();
+    }
+    tabButtons.forEach((b) => b.addEventListener('click', () => openTab(b.dataset.tab)));
+    openTab('overview');
+})();

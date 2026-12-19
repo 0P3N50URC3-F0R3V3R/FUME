@@ -1,0 +1,489 @@
+'use strict';
+
+const { html } = require('../core/html');
+const { NONCE } = require('../core/nonce');
+const { settingGet } = require('../core/db');
+
+const LANGUAGES = [
+  'english', 'german', 'french', 'spanish', 'russian', 'schinese', 'tchinese', 'japanese', 'koreana', 'polish',
+  'portuguese', 'italian', 'dutch', 'hungarian', 'czech', 'danish', 'finnish', 'norwegian', 'swedish', 'romanian',
+  'turkish',
+];
+
+function render(ctx) {
+  const s = (key, def = '') => settingGet(ctx.db, key, def);
+  const hotkey = s('fume_overlay_hotkey', 'F9');
+  const personas = ctx.db.prepare('SELECT id, username, persona_name, steam_id, is_active FROM users ORDER BY id').all();
+  const mismatch = ctx.services?.remote?.identity?.();
+  const identityNote = mismatch
+    ? html`<!-- fume-identity:start -->
+<div class="fume-card mb-2" id="fume-identity-warning" style="border:1px solid var(--red)">
+    <div class="fume-card-title" style="color:var(--red)"><i class="bi bi-shield-exclamation"></i> Server identity changed</div>
+    <p>A different server is answering at <strong>${mismatch.url}</strong>. FUME treats it as offline: nothing is downloaded or synced from it.
+    This is expected only if the server was reinstalled or replaced. Otherwise another machine may be impersonating it.</p>
+    <p class="text-muted-2">Pinned: <code>${mismatch.pinned}</code><br>Now: <code>${mismatch.seen || 'no identity sent'}</code></p>
+    <button type="button" class="fume-btn danger" id="fume-trust-server" data-seen="${mismatch.seen}">Trust new server identity</button>
+    <script nonce="${NONCE}">
+    document.getElementById('fume-trust-server').addEventListener('click', async (e) => {
+        if (!confirm('Trust the server that is answering now? Only do this if you know it was reinstalled or replaced.')) return;
+        const r = await fetch('/api/server_identity.php', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({ action: 'trust', seen: e.target.dataset.seen })
+        });
+        const j = await r.json();
+        if (j.success) window.location.reload(); else window.fumeToast(j.error || 'Failed', 'error');
+    });
+    </script>
+</div>
+<!-- fume-identity:end -->
+`
+    : '';
+  return {
+    body: html`<div class="fume-page-header">
+    <h2>Settings</h2>
+</div>
+
+${identityNote}<form id="settings-form">
+
+<div class="fume-card mb-2">
+    <div class="fume-card-title">General</div>
+    <div class="fume-form-row">
+        <label class="fume-label">Server URL</label>
+        <input type="text" name="server_url" class="fume-input" value="${s('server_url', '')}">
+        <small class="text-muted-2">URL of the FUME server (depot host).</small>
+        <!-- fume-discover:start -->
+        <div style="margin-top:8px;">
+            <button type="button" class="fume-btn" id="fume-find-server"><i class="bi bi-search"></i> Find server</button>
+            <div id="fume-server-results"></div>
+        </div>
+        <script nonce="${NONCE}">
+        document.getElementById('fume-find-server').addEventListener('click', async function() {
+            const button = document.getElementById('fume-find-server');
+            const results = document.getElementById('fume-server-results');
+            const input = document.querySelector('#settings-form input[name="server_url"]');
+            button.disabled = true;
+            results.replaceChildren();
+            try {
+                const r = await fetch('/api/discover.php');
+                const j = await r.json();
+                if (!j.success) {
+                    window.fumeToast(j.error || 'Failed', 'error');
+                } else if (j.servers.length === 0) {
+                    window.fumeToast('No server found on the network', 'error');
+                } else {
+                    // Anyone on the LAN can answer: the user picks, by name and address.
+                    for (const server of j.servers) {
+                        const pick = document.createElement('button');
+                        pick.type = 'button';
+                        pick.className = 'fume-btn';
+                        pick.style = 'display:block;margin-top:6px;';
+                        pick.textContent = server.name + ' (' + server.url + ')';
+                        pick.addEventListener('click', () => { input.value = server.url; });
+                        results.appendChild(pick);
+                    }
+                }
+            } catch (err) {
+                window.fumeToast('Network error: ' + err.message, 'error');
+            } finally {
+                button.disabled = false;
+            }
+        });
+        </script>
+        <!-- fume-discover:end -->
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">Language</label>
+        <select name="language" class="fume-select">
+            ${LANGUAGES.map((lang) => html`<option value="${lang}" ${s('language') === lang ? 'selected' : ''}>${lang[0].toUpperCase() + lang.slice(1)}</option>`)}
+        </select>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="dev_mode" value="0">
+            <input type="checkbox" name="dev_mode" value="1" ${s('dev_mode', '0') === '1' ? 'checked' : ''}>
+            Developer Mode (developer shortcuts)
+        </label>
+    </div>
+    <!-- fume-maint:start -->
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="auto_sync" value="0">
+            <input type="checkbox" name="auto_sync" value="1" ${s('auto_sync', '1') === '1' ? 'checked' : ''}>
+            Sync games automatically at startup when the depot server is available
+        </label>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="auto_resume" value="0">
+            <input type="checkbox" name="auto_resume" value="1" ${s('auto_resume', '1') === '1' ? 'checked' : ''}>
+            Resume downloads by themselves when the connection or server comes back
+        </label>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="keepalive" value="0">
+            <input type="checkbox" name="keepalive" value="1" ${s('keepalive', '1') === '1' ? 'checked' : ''}>
+            Keep the server connection alive and reconnect when it drops
+        </label>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="bm_banner" value="0">
+            <input type="checkbox" name="bm_banner" value="1" ${s('bm_banner', '1') === '1' ? 'checked' : ''}>
+            Show the rotating banner in the Black Market
+        </label>
+    </div>
+    <!-- fume-maint:end -->
+</div>
+
+<div class="fume-card mb-2" style="margin-top:14px;">
+    <div class="fume-card-title">Downloads</div>
+    <!-- fume-locations:start -->
+    <div class="fume-form-row">
+        <label class="fume-label">Install folders</label>
+        <div id="install-locations"></div>
+        <button type="button" class="fume-btn" id="btn-add-location" style="margin-top:6px;"><i class="bi bi-folder-plus"></i> Add folder (Browse)</button>
+        <small class="text-muted-2">New games go to the default folder unless you pick another. Removing a folder here deletes nothing.</small>
+    </div>
+    <script nonce="${NONCE}">
+    (function () {
+        const box = document.getElementById('install-locations');
+
+        async function show() {
+            const j = await (await fetch('/api/locations.php')).json();
+            if (!j.success) return;
+            box.replaceChildren(...j.locations.map((l) => {
+                const row = document.createElement('div');
+                row.className = 'fume-location';
+                row.style = 'display:flex;align-items:center;gap:8px;padding:4px 0;';
+                const label = document.createElement('span');
+                label.style = 'flex:1;word-break:break-all;';
+                const free = l.free === null ? 'drive not available' : (l.free / 1073741824).toFixed(1) + ' GB free';
+                label.textContent = l.path + ' (' + free + ')' + (l.default ? ' - default' : '');
+                row.append(label);
+                if (!l.default) row.append(button('Set default', 'default', l.path), button('Remove', 'remove', l.path));
+                return row;
+            }));
+        }
+
+        function button(text, action, path) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'fume-btn';
+            b.textContent = text;
+            b.addEventListener('click', async () => {
+                const r = await fetch('/api/locations.php', {
+                    method: 'POST',
+                    headers: {'Content-Type':'application/json'},
+                    body: JSON.stringify({ action, path })
+                });
+                const j = await r.json();
+                if (!j.success) window.fumeToast(j.error || 'Failed', 'error');
+                await show();
+            });
+            return b;
+        }
+
+        document.getElementById('btn-add-location').addEventListener('click', async () => {
+            const r = await window.fume.addLocation();
+            if (!r.ok && r.error !== 'Cancelled') window.fumeToast(r.error, 'error');
+            await show();
+        });
+        show();
+    })();
+    </script>
+    <!-- fume-locations:end -->
+</div>
+
+<div class="fume-card mb-2" style="margin-top:14px;">
+    <div class="fume-card-title">LAN Discovery</div>
+    <div class="fume-form-row">
+        <label class="fume-label">Beacon Port</label>
+        <input type="number" name="beacon_port" class="fume-input" value="${s('beacon_port', '47585')}">
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">Broadcast Interval (seconds)</label>
+        <input type="number" name="beacon_interval" class="fume-input" min="1" max="60" value="${s('beacon_interval', '3')}">
+    </div>
+</div>
+
+<div class="fume-card mb-2" style="margin-top:14px;">
+    <div class="fume-card-title">Goldberg Emulator — Global Defaults</div>
+    <small class="text-muted-2" style="display:block;margin-bottom:10px;">These apply to all games. Per-game overrides can be set via Library → right-click → Properties.</small>
+
+    <div class="fume-card-subtitle" style="margin-top:8px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--text-secondary);">Network</div>
+    <div class="fume-form-row">
+        <label class="fume-label">GBE Listen Port</label>
+        <input type="number" name="gbe_listen_port" class="fume-input" value="${s('gbe_listen_port', '47584')}" min="1024" max="65535">
+        <small class="text-muted-2">Port GBE listens on for LAN multiplayer (default 47584). All players must use the same port.</small>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="gbe_offline" value="0">
+            <input type="checkbox" name="gbe_offline" value="1" ${s('gbe_offline', '0') === '1' ? 'checked' : ''}>
+            Offline Mode (pretend Steam is offline — some games require this)
+        </label>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="gbe_disable_networking" value="0">
+            <input type="checkbox" name="gbe_disable_networking" value="1" ${s('gbe_disable_networking', '0') === '1' ? 'checked' : ''}>
+            Disable GBE Networking (disables lobbies and Steam networking interfaces)
+        </label>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="gbe_disable_lobby_creation" value="0">
+            <input type="checkbox" name="gbe_disable_lobby_creation" value="1" ${s('gbe_disable_lobby_creation', '0') === '1' ? 'checked' : ''}>
+            Disable Lobby Creation
+        </label>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="gbe_disable_lan_only" value="0">
+            <input type="checkbox" name="gbe_disable_lan_only" value="1" ${s('gbe_disable_lan_only', '0') === '1' ? 'checked' : ''}>
+            Disable LAN-Only Restriction (allow external HTTP requests from game)
+        </label>
+    </div>
+
+    <div class="fume-card-subtitle" style="margin-top:14px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--text-secondary);">General</div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="gbe_enable_account_avatar" value="0">
+            <input type="checkbox" name="gbe_enable_account_avatar" value="1" ${s('gbe_enable_account_avatar', '1') === '1' ? 'checked' : ''}>
+            Enable Account Avatar
+        </label>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="gbe_new_app_ticket" value="0">
+            <input type="checkbox" name="gbe_new_app_ticket" value="1" ${s('gbe_new_app_ticket', '1') === '1' ? 'checked' : ''}>
+            New App Ticket (modern auth ticket format — disable for very old games)
+        </label>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="gbe_gc_token" value="0">
+            <input type="checkbox" name="gbe_gc_token" value="1" ${s('gbe_gc_token', '1') === '1' ? 'checked' : ''}>
+            Game Coordinator Token (embed GC token inside auth ticket)
+        </label>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="gbe_record_playtime" value="0">
+            <input type="checkbox" name="gbe_record_playtime" value="1" ${s('gbe_record_playtime', '1') === '1' ? 'checked' : ''}>
+            Record Playtime (saves playtime.txt in GSE Saves folder)
+        </label>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="gbe_enable_voice_chat" value="0">
+            <input type="checkbox" name="gbe_enable_voice_chat" value="1" ${s('gbe_enable_voice_chat', '0') === '1' ? 'checked' : ''}>
+            Enable Experimental Voice Chat (may cause crashes or performance drop)
+        </label>
+    </div>
+
+    <div class="fume-card-subtitle" style="margin-top:14px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--text-secondary);">Overlay</div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="gbe_disable_overlay" value="0">
+            <input type="checkbox" name="gbe_disable_overlay" value="1" ${s('gbe_disable_overlay', '0') === '1' ? 'checked' : ''}>
+            Disable Overlay (global — can be overridden per-game)
+        </label>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">Overlay Hotkey</label>
+        <input type="text" name="gbe_overlay_hotkey" class="fume-input" value="${s('gbe_overlay_hotkey', 'SHIFT+TAB')}" style="max-width:180px;">
+        <small class="text-muted-2">e.g. SHIFT+TAB, F12</small>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">Hook Delay (seconds)</label>
+        <input type="number" name="gbe_overlay_hook_delay" class="fume-input" min="0" max="30" value="${s('gbe_overlay_hook_delay', '3')}" style="max-width:100px;">
+        <small class="text-muted-2">Seconds to wait before hooking renderer (increase if overlay crashes)</small>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="gbe_overlay_achievement_notif" value="0">
+            <input type="checkbox" name="gbe_overlay_achievement_notif" value="1" ${s('gbe_overlay_achievement_notif', '1') === '1' ? 'checked' : ''}>
+            Show Achievement Notifications in Overlay
+        </label>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="gbe_overlay_friend_notif" value="0">
+            <input type="checkbox" name="gbe_overlay_friend_notif" value="1" ${s('gbe_overlay_friend_notif', '1') === '1' ? 'checked' : ''}>
+            Show Friend Notifications in Overlay
+        </label>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="gbe_show_console" value="0">
+            <input type="checkbox" name="gbe_show_console" value="1" ${s('gbe_show_console', '0') === '1' ? 'checked' : ''}>
+            Show GBE Console Window in Game
+        </label>
+    </div>
+</div>
+
+<!-- fume-save-sync:start -->
+<div class="fume-card mb-2" style="margin-top:14px;">
+    <div class="fume-card-title">Game Saves</div>
+    <div class="fume-form-row">
+        <label class="fume-label">Back up saves after playing</label>
+        <select name="save_sync" class="fume-select" style="max-width:260px;">
+            <option value="local"  ${s('save_sync', 'local') === 'local' ? 'selected' : ''}>On this PC</option>
+            <option value="server" ${s('save_sync', 'local') === 'server' ? 'selected' : ''}>On the server</option>
+            <option value="both"   ${s('save_sync', 'local') === 'both' ? 'selected' : ''}>On this PC and the server</option>
+        </select>
+        <small class="text-muted-2">The server needs your server account to be signed in. A copy is always kept on this PC before saves are overwritten.</small>
+    </div>
+</div>
+<!-- fume-save-sync:end -->
+
+<!-- fume-cover3d:start -->
+<div class="fume-card mb-2" style="margin-top:14px;">
+    <div class="fume-card-title">Appearance</div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="cover_3d" value="0">
+            <input type="checkbox" name="cover_3d" value="1" ${s('cover_3d', '1') === '1' ? 'checked' : ''}>
+            3D cover effect
+        </label>
+        <small class="text-muted-2">Colours in cover art move with the mouse. Off while Windows animations are turned off.</small>
+    </div>
+</div>
+<!-- fume-cover3d:end -->
+
+<!-- fume-notif-sound:start -->
+<div class="fume-card mb-2" style="margin-top:14px;">
+    <div class="fume-card-title">Notifications</div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="notif_sound" value="0">
+            <input type="checkbox" name="notif_sound" value="1" ${s('notif_sound', '1') === '1' ? 'checked' : ''}>
+            Play a sound when a notification arrives
+        </label>
+    </div>
+</div>
+<!-- fume-notif-sound:end -->
+
+<div class="fume-card mb-2" style="margin-top:14px;">
+    <div class="fume-card-title">Window Behavior</div>
+    <div class="fume-form-row">
+        <label class="fume-label">When pressing Close (✕)</label>
+        <select name="close_behavior" class="fume-select" style="max-width:260px;">
+            <option value="tray"  ${s('close_behavior', 'tray') === 'tray' ? 'selected' : ''}>Minimize to tray (keep running)</option>
+            <option value="exit"  ${s('close_behavior', 'tray') === 'exit' ? 'selected' : ''}>Exit FUME completely</option>
+        </select>
+    </div>
+    <!-- fume-maint:start -->
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="remember_window" value="0">
+            <input type="checkbox" name="remember_window" value="1" ${s('remember_window', '1') === '1' ? 'checked' : ''}>
+            Remember window size and position
+        </label>
+        <small class="text-muted-2">Includes maximized state and popup windows. A window left on a disconnected monitor moves back to the main one.</small>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">When a game starts</label>
+        <select name="game_start_action" class="fume-select" style="max-width:260px;">
+            ${[['nothing', 'Do nothing'], ['minimize', 'Minimize to taskbar'], ['tray', 'Minimize to tray'], ['exit', 'Close FUME']]
+                .map(([v, label]) => html`<option value="${v}" ${s('game_start_action', 'nothing') === v ? 'selected' : ''}>${label}</option>`)}
+        </select>
+    </div>
+    <div class="fume-form-row" style="display:flex;gap:8px">
+        <button type="button" class="fume-btn" id="btn-clear-cache"><i class="bi bi-eraser"></i> Empty cache and IndexedDB</button>
+        <button type="button" class="fume-btn" id="btn-reset-client"><i class="bi bi-exclamation-triangle"></i> Reset the whole client</button>
+    </div>
+    <script nonce="${NONCE}">
+document.getElementById('btn-clear-cache').addEventListener('click', async () => {
+    if (!confirm('Empty the cache and IndexedDB?')) return;
+    const r = await window.fume?.clearCache();
+    window.fumeToast(r?.ok ? 'Cache emptied' : 'Could not empty the cache', r?.ok ? 'success' : 'error');
+});
+document.getElementById('btn-reset-client').addEventListener('click', () => window.fume?.resetClient());
+    </script>
+    <!-- fume-maint:end -->
+</div>
+
+<div class="fume-card mb-2" style="margin-top:14px;">
+    <div class="fume-card-title">FUME Overlay</div>
+    <small class="text-muted-2" style="display:block;margin-bottom:10px;">Global hotkey to show/hide FUME on top of any running game. Works in borderless windowed and most fullscreen games.</small>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="checkbox" id="fume-overlay-enabled" ${hotkey !== '' ? 'checked' : ''}>
+            Enable overlay hotkey
+        </label>
+    </div>
+    <div class="fume-form-row" id="fume-overlay-hotkey-row" ${hotkey === '' ? html.raw('style="display:none"') : ''}>
+        <label class="fume-label">Hotkey</label>
+        <input type="text" name="fume_overlay_hotkey" id="fume-overlay-hotkey" class="fume-input"
+               value="${hotkey}"
+               style="max-width:180px;" placeholder="F9">
+        <small class="text-muted-2">Examples: F9, Ctrl+Shift+G, F10 — Save to apply.</small>
+    </div>
+    <script nonce="${NONCE}">
+    document.getElementById('fume-overlay-enabled').addEventListener('change', function() {
+        const row = document.getElementById('fume-overlay-hotkey-row');
+        const input = document.getElementById('fume-overlay-hotkey');
+        row.style.display = this.checked ? '' : 'none';
+        if (!this.checked) input.value = '';
+    });
+    </script>
+</div>
+
+<div class="fume-card mb-2" style="margin-top:14px;">
+    <div class="fume-card-title">Account / Personas</div>
+    <table class="fume-table">
+        <thead>
+            <tr><th>Username</th><th>Persona</th><th>Steam ID</th><th>Active</th></tr>
+        </thead>
+        <tbody>
+            ${personas.map((p) => html`<tr>
+                    <td>${p.username}</td>
+                    <td>${p.persona_name}</td>
+                    <td class="text-muted-2">${p.steam_id}</td>
+                    <td>${p.is_active ? html`<span class="text-green">Yes</span>` : 'No'}</td>
+                </tr>`)}
+        </tbody>
+    </table>
+    <small class="text-muted-2">To add a persona, register a new account from the login screen.</small>
+</div>
+
+<div style="margin-top:18px;">
+    <button type="submit" class="fume-btn primary"><i class="bi bi-save"></i> Save Settings</button>
+</div>
+</form>
+
+<script nonce="${NONCE}">
+document.getElementById('settings-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const data = {};
+    for (const [k, v] of fd.entries()) data[k] = v;
+    try {
+        const r = await fetch('/api/settings_save.php', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify(data)
+        });
+        const j = await r.json();
+        window.fumeToast(j.success ? 'Settings saved' : (j.error || 'Failed'), j.success ? 'success' : 'error');
+        if (j.success && data.server_url && window.fumeNotifyServerUrlChanged) {
+            window.fumeNotifyServerUrlChanged(data.server_url);
+        }
+        if (j.success && window.fumeNotifyOverlayHotkeyChanged) {
+            window.fumeNotifyOverlayHotkeyChanged(data.fume_overlay_hotkey || '');
+        }
+        if (j.success && window.fumeWS) {
+            window.fumeWS.send({ type: 'set_close_behavior', behavior: data.close_behavior || 'tray' });
+        }
+    } catch (err) { window.fumeToast('Network error: ' + err.message, 'error'); }
+});
+</script>
+`,
+  };
+}
+
+module.exports = { render };

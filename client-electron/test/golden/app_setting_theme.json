@@ -1,0 +1,14 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/app_setting.php",
+    "query": {
+      "key": "theme"
+    }
+  },
+  "status": 200,
+  "body": {
+    "key": "theme",
+    "value": "dark"
+  }
+}

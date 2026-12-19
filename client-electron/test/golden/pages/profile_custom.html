@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>FUME &mdash; Profile</title>
+    <link href="/assets/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet">
+    <link href="/assets/vendor/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet">
+    <link href="/assets/css/style.css" rel="stylesheet">
+</head>
+<body class="fume-body" data-page="profile" data-username="testuser" data-steam-id="76561197960265729">
+
+<div class="fume-topbar">
+    <div class="fume-topbar-left">
+        <a href="/?page=library" class="fume-logo">
+            <img src="/assets/img/Logo.png" alt="FUME" style="height:28px;vertical-align:middle">
+        </a>
+        <nav class="fume-mainmenu">
+            <div class="fume-menu-item dropdown">
+                <button class="fume-menu-btn" data-bs-toggle="dropdown">FUME</button>
+                <ul class="dropdown-menu dropdown-menu-dark">
+                    <li><a class="dropdown-item" href="/?page=profile">Profile</a></li>
+                    <li><a class="dropdown-item" href="/?page=settings">Settings</a></li>
+                    <li><hr class="dropdown-divider"></li>
+                    <li><a class="dropdown-item" href="/?page=logout">Sign Out</a></li>
+                    <li><hr class="dropdown-divider"></li>
+                    <li><a class="dropdown-item" id="fume-exit-btn" href="#" style="color:#e74c3c"><i class="bi bi-power"></i> Exit FUME</a></li>
+                </ul>
+            </div>
+            <div class="fume-menu-item dropdown">
+                <button class="fume-menu-btn" data-bs-toggle="dropdown">View</button>
+                <ul class="dropdown-menu dropdown-menu-dark">
+                    <li><a class="dropdown-item" href="/?page=library">Library</a></li>
+                    <li><a class="dropdown-item" href="/?page=store">Black Market</a></li>
+                    <li><a class="dropdown-item" href="/?page=downloads">Downloads</a></li>
+                    <li><a class="dropdown-item" href="/?page=console">Console</a></li>
+                </ul>
+            </div>
+            <div class="fume-menu-item dropdown">
+                <button class="fume-menu-btn" data-bs-toggle="dropdown">Friends</button>
+                <ul class="dropdown-menu dropdown-menu-dark">
+                    <li><a class="dropdown-item" href="/?page=friends">Friends List</a></li>
+                    <li><a class="dropdown-item" href="/?page=chat">Chat</a></li>
+                    <li><a class="dropdown-item" href="/?page=community">Community</a></li>
+                </ul>
+            </div>
+            <div class="fume-menu-item dropdown">
+                <button class="fume-menu-btn" data-bs-toggle="dropdown">Games</button>
+                <ul class="dropdown-menu dropdown-menu-dark">
+                    <li><a class="dropdown-item" href="/?page=library">My Library</a></li>
+                    <li><a class="dropdown-item" href="/?page=store">Browse Black Market</a></li>
+                    <li><a class="dropdown-item" href="#" id="menu-sync-games">Sync Game List</a></li>
+                </ul>
+            </div>
+            <div class="fume-menu-item dropdown">
+                <button class="fume-menu-btn" data-bs-toggle="dropdown">Help</button>
+                <ul class="dropdown-menu dropdown-menu-dark">
+                    <li><a class="dropdown-item" href="/?page=logs">Logs</a></li>
+                    <li><a class="dropdown-item" href="#" id="menu-about">About FUME</a></li>
+                </ul>
+            </div>
+        </nav>
+    </div>
+
+    <div class="fume-topbar-center">
+        <span class="fume-page-title">Profile</span>
+    </div>
+
+    <div class="fume-topbar-right">
+        <div class="fume-server-status" id="server-status" title="Server status">
+            <span class="fume-dot" id="server-dot"></span>
+            <span class="fume-server-label" id="server-label">checking...</span>
+        </div>
+        <a href="/?page=friends" class="fume-icon-btn position-relative" id="notif-btn" title="Friends &amp; Notifications">
+            <i class="bi bi-bell-fill"></i>
+            <span class="fume-badge" id="notif-count" style="display:none;">0</span>
+        </a>
+        <a href="/?page=chat" class="fume-icon-btn position-relative" id="chat-icon-btn" title="Chat">
+            <i class="bi bi-chat-dots-fill"></i>
+            <span class="fume-badge" id="chat-count" style="display:none;">0</span>
+        </a>
+        <a href="/?page=settings" class="fume-icon-btn" title="Settings"><i class="bi bi-gear-fill"></i></a>
+        <div class="dropdown fume-user-dropdown">
+            <button class="fume-user-btn" data-bs-toggle="dropdown">
+                <img src="/data_proxy.php?type=avatar&amp;u=testuser" class="fume-avatar-sm" alt="avatar">
+                <span class="fume-persona">Per&lt;son&gt;a &quot;Q&quot; &amp; &#039;R&#039;</span>
+                <span class="fume-status-dot" data-status="busy"></span>
+            </button>
+            <ul class="dropdown-menu dropdown-menu-dark dropdown-menu-end">
+                <li><h6 class="dropdown-header">Set Status</h6></li>
+                <li><a class="dropdown-item fume-status-set" data-status="online"    href="#"><span class="fume-status-dot" data-status="online"></span> Online</a></li>
+                <li><a class="dropdown-item fume-status-set" data-status="away"      href="#"><span class="fume-status-dot" data-status="away"></span> Away</a></li>
+                <li><a class="dropdown-item fume-status-set" data-status="busy"      href="#"><span class="fume-status-dot" data-status="busy"></span> Busy</a></li>
+                <li><a class="dropdown-item fume-status-set" data-status="invisible" href="#"><span class="fume-status-dot" data-status="invisible"></span> Invisible</a></li>
+                <li><a class="dropdown-item fume-status-set" data-status="offline"   href="#"><span class="fume-status-dot" data-status="offline"></span> Offline</a></li>
+                <li><hr class="dropdown-divider"></li>
+                <li><a class="dropdown-item" href="/?page=profile">View Profile</a></li>
+                <li><a class="dropdown-item" href="/?page=logout">Sign Out</a></li>
+            </ul>
+        </div>
+        <!-- Window controls (Electron frameless) — last items in topbar -->
+        <button class="fume-wc-btn" id="wc-min"   title="Minimize"  onclick="fumeWinMin()"><i class="bi bi-dash-lg"></i></button>
+        <button class="fume-wc-btn" id="wc-max"   title="Maximize"  onclick="fumeWinMax()"><i class="bi bi-app" id="wc-max-icon"></i></button>
+        <button class="fume-wc-btn fume-wc-close" id="wc-close" title="Close" onclick="fumeWinClose()"><i class="bi bi-x-lg"></i></button>
+    </div>
+</div>
+
+<div class="fume-main">
+    <aside class="fume-sidebar">
+        <ul class="fume-nav">
+                            <li class="">
+                    <a href="/?page=library">
+                        <i class="bi bi-collection-play"></i>
+                        <span>Library</span>
+                    </a>
+                </li>
+                            <li class="">
+                    <a href="/?page=store">
+                        <i class="bi bi-bag-fill"></i>
+                        <span>Black Market</span>
+                    </a>
+                </li>
+                            <li class="">
+                    <a href="/?page=community">
+                        <i class="bi bi-people-fill"></i>
+                        <span>Community</span>
+                    </a>
+                </li>
+                            <li class="">
+                    <a href="/?page=downloads">
+                        <i class="bi bi-download"></i>
+                        <span>Downloads</span>
+                    </a>
+                </li>
+                            <li class="">
+                    <a href="/?page=console">
+                        <i class="bi bi-terminal"></i>
+                        <span>Console</span>
+                    </a>
+                </li>
+                            <li class="">
+                    <a href="/?page=logs">
+                        <i class="bi bi-journal-text"></i>
+                        <span>Logs</span>
+                    </a>
+                </li>
+                    </ul>
+
+        <div class="fume-sidebar-section">
+            <div class="fume-sidebar-heading">
+                <span>Friends Online</span>
+                <a href="/?page=friends" class="fume-sidebar-more" title="Manage friends"><i class="bi bi-plus"></i></a>
+            </div>
+            <ul class="fume-online-friends" id="sidebar-friends">
+                <li class="fume-empty-mini">Loading...</li>
+            </ul>
+        </div>
+    </aside>
+
+    <main class="fume-content" id="main-content">
+        <div class="fume-page-header">
+    <h2>Profile</h2>
+</div>
+
+<div class="fume-profile-wrap">
+    <div class="fume-profile-left">
+        <img src="/data_proxy.php?type=avatar&amp;u=testuser" class="fume-avatar-lg" id="profile-avatar">
+        <form id="avatar-form" enctype="multipart/form-data" style="margin-top:12px;">
+            <label class="fume-btn" style="display:inline-block; cursor:pointer;">
+                <i class="bi bi-upload"></i> Upload Avatar
+                <input type="file" name="avatar" accept="image/*" style="display:none;" id="avatar-input">
+            </label>
+        </form>
+        <div style="margin-top:14px; color:var(--text-secondary); font-size:11px;">
+            Status: <span class="fume-status-dot" data-status="busy"></span>
+            busy        </div>
+    </div>
+
+    <div class="fume-profile-right">
+        <form id="profile-form">
+            <div class="fume-form-row">
+                <label class="fume-label">Persona Name</label>
+                <input type="text" name="persona_name" class="fume-input" value="Per&lt;son&gt;a &quot;Q&quot; &amp; &#039;R&#039;">
+            </div>
+
+            <div class="fume-form-row">
+                <label class="fume-label">Steam ID</label>
+                <div class="flex-row" style="align-items:center;">
+                    <input type="text" name="steam_id" class="fume-input" value="76561197960265729" readonly id="steam-id-field">
+                    <button type="button" class="fume-btn" id="randomize-id"><i class="bi bi-shuffle"></i> Randomize</button>
+                </div>
+            </div>
+
+            <div class="fume-form-row">
+                <label class="fume-label">Email</label>
+                <input type="email" name="email" class="fume-input" value="a&quot;b@example.invalid">
+            </div>
+
+            <div class="fume-form-row">
+                <label class="fume-label">Custom Note</label>
+                <textarea name="custom_note" class="fume-input" rows="2">note &lt;b&gt;bold&lt;/b&gt;
+&amp; &quot;quotes&quot;</textarea>
+            </div>
+
+            <div class="fume-form-row">
+                <label class="fume-label">Profile Background</label>
+                <select name="profile_background" class="fume-select">
+                    <option value="default" >Default</option>
+                    <option value="space"   selected>Space</option>
+                    <option value="forest"  >Forest</option>
+                    <option value="grid"    >Grid</option>
+                </select>
+            </div>
+
+            <div class="fume-form-row">
+                <label class="fume-label">VPN / Custom Broadcast IPs (one per line)</label>
+                <textarea name="vpn_ips" class="fume-input" rows="4" placeholder="10.0.0.1&#10;10.0.0.2">10.0.0.1
+10.0.0.2</textarea>
+                <small class="text-muted-2">Written to <code>custom_broadcasts.txt</code> for GBE.</small>
+            </div>
+
+            <div class="fume-form-row">
+                <label class="fume-label">Current Status</label>
+                <select name="status" class="fume-select">
+                                            <option value="online" >Online</option>
+                                            <option value="away" >Away</option>
+                                            <option value="busy" selected>Busy</option>
+                                            <option value="invisible" >Invisible</option>
+                                            <option value="offline" >Offline</option>
+                                    </select>
+            </div>
+
+            <button type="submit" class="fume-btn primary"><i class="bi bi-save"></i> Save Profile</button>
+        </form>
+    </div>
+</div>
+
+<script>
+document.getElementById('randomize-id').addEventListener('click', () => {
+    const base = 76561197960265728n;
+    const r = BigInt(Math.floor(Math.random() * 0xFFFFFFFF) + 1);
+    document.getElementById('steam-id-field').value = (base + r).toString();
+});
+
+document.getElementById('profile-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData(e.target).entries());
+    try {
+        const r = await fetch('/api/profile_update.php', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify(data)
+        });
+        const j = await r.json();
+        window.fumeToast(j.success ? 'Profile saved' : (j.error || 'Failed'), j.success ? 'success' : 'error');
+        if (j.success) setTimeout(() => location.reload(), 600);
+    } catch (err) { window.fumeToast('Network error', 'error'); }
+});
+
+document.getElementById('avatar-input').addEventListener('change', async (e) => {
+    if (!e.target.files[0]) return;
+    const fd = new FormData();
+    fd.append('avatar', e.target.files[0]);
+    try {
+        const r = await fetch('/api/profile_update.php', {method:'POST', body: fd});
+        const j = await r.json();
+        window.fumeToast(j.success ? 'Avatar updated' : (j.error || 'Failed'), j.success ? 'success' : 'error');
+        if (j.success) setTimeout(() => location.reload(), 600);
+    } catch (err) { window.fumeToast('Upload failed', 'error'); }
+});
+</script>
+    </main>
+</div>
+
+<div class="toast-container position-fixed bottom-0 end-0 p-3" id="toast-container"></div>
+
+<script src="/assets/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
+<script src="/assets/js/fume-ws.js"></script>
+<script>
+document.getElementById('fume-exit-btn').addEventListener('click', async (e) => {
+    e.preventDefault();
+    if (!confirm('Exit FUME completely?')) return;
+    try { await fetch('/api/exit.php'); } catch {}
+    window.close();
+});
+
+// Window control functions (send via Electron WS)
+function fumeWinMin()   { if (window.fumeWS) window.fumeWS.send({ type: 'window_minimize' }); }
+function fumeWinClose() { if (window.fumeWS) window.fumeWS.send({ type: 'window_close' }); }
+function fumeWinMax() {
+    if (window.fumeWS) window.fumeWS.send({ type: 'window_maximize' });
+}
+</script>
+<script src="/assets/js/app.js"></script>
+<script src="/assets/js/notifications.js"></script>
+</body>
+</html>

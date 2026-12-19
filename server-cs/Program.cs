@@ -1,0 +1,1578 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.AspNetCore.StaticFiles;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Net.Http.Headers;
+using Microsoft.Extensions.Primitives;
+
+namespace Fume;
+
+public static class Program
+{
+    public static async Task<int> Main(string[] args)
+    {
+        var dataDir = Environment.GetEnvironmentVariable("DATA_DIR");
+        if (string.IsNullOrEmpty(dataDir))
+            dataDir = Path.Combine(Path.GetDirectoryName(Environment.ProcessPath) is { } d && !Path.GetFileNameWithoutExtension(Environment.ProcessPath)!.Equals("dotnet", StringComparison.OrdinalIgnoreCase) ? d : AppContext.BaseDirectory, "data");
+        dataDir = Path.GetFullPath(dataDir);
+
+        try
+        {
+            if (args.Length > 0 && args[0] == "--make-admin") return await MakeAdmin(dataDir, args);
+            return await Serve(dataDir, args);
+        }
+        catch (Exception e) when (e is InvalidDataException || e is ExpectedError)
+        {
+            Log.Error($"Server error: {e.Message}");
+            return 1;
+        }
+        catch (Exception e)
+        {
+            Log.Error("Server error:", e);
+            return 1;
+        }
+    }
+
+    sealed class ExpectedError(string m) : Exception(m);
+
+    static async Task<int> MakeAdmin(string dataDir, string[] args)
+    {
+        if (args.Length < 2) throw new ExpectedError("Usage: --make-admin <username> [new-password]");
+        var file = Path.Combine(dataDir, "fume.db");
+        if (!File.Exists(file)) throw new ExpectedError($"unable to open database file {file}");
+        using var db = new Db(file, mustExist: true);
+        db.Exec("PRAGMA busy_timeout = 5000");
+        Db.InitSchema(db);
+        Db.RunMigrations(db);
+        var users = new Users(db, new LiveSettings(), _ => { });
+        var r = await users.MakeAdmin(args[1], args.Length > 2 ? args[2] : null);
+        if (!r.success) throw new ExpectedError(r.error!);
+        static string Day(long? ts) => ts is { } t ? DateTimeOffset.FromUnixTimeSeconds(t).ToString("yyyy-MM-dd") : "never";
+        Console.WriteLine(r.created
+            ? $"Created account {args[1]}."
+            : $"Account {args[1]}: registered {Day(r.registered)}, last sign-in {Day(r.lastLogin)}.");
+        Console.WriteLine($"{args[1]} is now an admin{(args.Length > 2 ? " with the new password" : "")}.");
+        return 0;
+    }
+
+    static async Task<int> Serve(string dataDir, string[] args)
+    {
+        var portText = Environment.GetEnvironmentVariable("PORT") ?? (args.Length > 0 ? args[0] : "7070");
+        int port = int.TryParse(portText, out var pp) ? pp : 7070;
+        var discoveryPort = Config.DiscoveryPortSetting(dataDir, Environment.GetEnvironmentVariable("DISCOVERY_PORT"));
+        Log.Configure(Config.LogLevelSetting(dataDir), Path.Combine(dataDir, "logs", "server.log"));
+
+        FumeApp app;
+        try { app = await FumeApp.Create(dataDir, port, discoveryPort); }
+        catch (IOException e) when (e.Message.Contains("address already in use", StringComparison.OrdinalIgnoreCase) || e.InnerException is SocketException { SocketErrorCode: SocketError.AddressAlreadyInUse })
+        {
+            throw new ExpectedError($"Port {port} in use. Try another one: FumeServer.exe {port + 1}");
+        }
+
+        Console.WriteLine($"FUME Server running on http://0.0.0.0:{app.Port}");
+        Console.WriteLine($"WebSocket:  ws://0.0.0.0:{app.Port}/ws");
+        Console.WriteLine(app.Users.NeedsConsoleAdmin()
+            ? "Admin:      NONE. Run: FumeServer.exe --make-admin <username> <password>"
+            : "Admin:      use the Server page of the FUME client; on a new server the first account created is the admin");
+        if (app.DiscoveryPort != null) Console.WriteLine($"Discovery:  UDP {app.DiscoveryPort}");
+        Console.WriteLine($"Data dir:   {dataDir}");
+        Log.Info($"Server started on port {app.Port}");
+
+        var done = new TaskCompletionSource();
+        int stopping = 0;
+        async void Stop()
+        {
+            if (Interlocked.Exchange(ref stopping, 1) == 1) Environment.Exit(1);
+            try { await app.Close(); Log.Info("Server stopped"); }
+            catch (Exception e) { Log.Error("Shutdown failed:", e); }
+            done.TrySetResult();
+        }
+        Console.CancelKeyPress += (_, e) => { e.Cancel = true; Stop(); };
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => { if (Interlocked.Exchange(ref stopping, 1) == 0) try { app.Close().Wait(3000); } catch { } };
+
+        var run = new Commands(app, Stop);
+        Console.WriteLine("Type \"help\" for the console commands.");
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                string? line;
+                while ((line = await Console.In.ReadLineAsync()) != null)
+                {
+                    if (Volatile.Read(ref stopping) == 1) continue;
+                    try { var reply = await run.Run(line); if (!string.IsNullOrEmpty(reply)) Console.WriteLine(reply); }
+                    catch (Exception e) { Log.Error("Command failed:", e); }
+                }
+            }
+            catch { }
+        });
+        await done.Task;
+        return 0;
+    }
+}
+
+// ───────────────────────────── console commands ─────────────────────────────
+
+public sealed class Commands(FumeApp srv, Action stop)
+{
+    static readonly string Help = $@"Commands:
+  help                      this list
+  status                    port, games, users, connected clients
+  games                     list the games
+  users                     list the accounts
+  approve <name>            approve a pending registration
+  reject <name>             reject a pending registration
+  ban <name>                ban an account
+  unban <name>              lift a ban
+  admin <name> [password]   make an account an admin; a password sets it, or creates the account
+  delete <appid> [yes]      delete a game and its files
+  import                    add the games whose depot folder was copied in
+  say <message>             send a message to every connected client
+  loglevel [level]          show or set: {string.Join(", ", Log.Levels)}
+  stop                      shut the server down";
+
+    static string Table(List<string[]> rows)
+    {
+        var w = new int[rows.Max(r => r.Length)];
+        foreach (var r in rows) for (int i = 0; i < r.Length; i++) w[i] = Math.Max(w[i], r[i].Length);
+        return string.Join("\n", rows.Select(r => string.Join("  ", r.Select((c, i) => c.PadRight(w[i]))).TrimEnd()));
+    }
+
+    string OnUser(string name, string done, Func<Row, string?> action)
+    {
+        if (string.IsNullOrEmpty(name)) return "Give a user name.";
+        var user = srv.Db.One("SELECT id,username,status FROM users WHERE username=?", name);
+        if (user == null) return $"No such user: {name}";
+        var refusal = action(user);
+        if (refusal != null) return refusal;
+        Log.Info($"Console: {user.S("username")} is {done}");
+        return $"{user.S("username")} is {done}.";
+    }
+
+    string? Pending(Row u, Action<object> a)
+    {
+        if (u.SN("status") != "pending") return $"{u.S("username")} is not pending.";
+        a(u["id"]!);
+        return null;
+    }
+
+    public async Task<string> Run(string line)
+    {
+        var m = Regex.Match(line, @"^\s*(\S*)(?:\s+(.*?))?\s*$", RegexOptions.Singleline);
+        var name = m.Groups[1].Value; var rest = m.Groups[2].Success ? m.Groups[2].Value : "";
+        if (name.Length == 0) return "";
+        var db = srv.Db;
+        switch (name.ToLowerInvariant())
+        {
+            case "help": return Help;
+            case "status":
+                return Table([["Port", srv.Port.ToString()], ["Games", db.Count("SELECT COUNT(*) AS n FROM depots").ToString()],
+                    ["Users", db.Count("SELECT COUNT(*) AS n FROM users").ToString()], ["Connected", srv.ClientCount.ToString()],
+                    ["Uptime", $"{(int)(DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMinutes} min"],
+                    ["Log level", Log.Level], ["Data dir", srv.DataDir]]);
+            case "games":
+            {
+                var rows = db.All("SELECT appid,name,version,is_active FROM depots ORDER BY name COLLATE NOCASE");
+                return rows.Count > 0 ? Table(rows.Select(g => new[] { g.S("appid"), g.S("name"), g.S("version"), g.L("is_active") != 0 ? "" : "hidden" }).ToList()) : "No games.";
+            }
+            case "users":
+            {
+                var rows = db.All("SELECT username,role,status,is_banned FROM users ORDER BY username COLLATE NOCASE");
+                return rows.Count > 0 ? Table(rows.Select(u => new[] { u.S("username"), u.S("role"), u.S("status"), u.L("is_banned") != 0 ? "banned" : "" }).ToList()) : "No accounts.";
+            }
+            case "approve": return OnUser(rest, "approved", u => Pending(u, srv.Users.Approve));
+            case "reject": return OnUser(rest, "rejected", u => Pending(u, srv.Users.Reject));
+            case "ban": return OnUser(rest, "banned", u => { if (srv.Users.IsLastAdmin(u["id"]!)) return "The server needs at least one active admin."; srv.Users.Ban(u["id"]!); return null; });
+            case "unban": return OnUser(rest, "unbanned", u => { srv.Users.Unban(u["id"]!); return null; });
+            case "admin":
+            {
+                var mm = Regex.Match(rest, @"^(\S*)(?:\s+(.+))?$");
+                var uname = mm.Groups[1].Value;
+                if (uname.Length == 0) return "Usage: admin <name> [password]";
+                var r = await srv.Users.MakeAdmin(uname, mm.Groups[2].Success ? mm.Groups[2].Value : null);
+                if (!r.success) return r.error!;
+                Log.Info($"Console: {uname} is now an admin");
+                return $"{uname} is now an admin.";
+            }
+            case "delete":
+            {
+                var parts = rest.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length == 0) return "Usage: delete <appid> [yes]";
+                var game = db.One("SELECT name FROM depots WHERE appid=?", parts[0]);
+                if (game == null) return $"No such game: {parts[0]}";
+                if (parts.Length < 2 || parts[1] != "yes") return $"This deletes {game.S("name")} and its files. To confirm: delete {parts[0]} yes";
+                return await srv.DeleteDepot(parts[0]) ?? $"Deleted {game.S("name")}.";
+            }
+            case "import":
+            {
+                var (imported, skipped) = srv.ImportDepots();
+                var lines = imported.Select(g => $"Imported {g.appid} ({g.name}){(g.notes.Count > 0 ? ": " + string.Join("; ", g.notes) : "")}")
+                    .Concat(skipped.Select(s => $"Skipped {s.folder}: {s.reason}"));
+                var text = string.Join("\n", lines);
+                return text.Length > 0 ? text : "Nothing to import.";
+            }
+            case "say":
+            {
+                if (rest.Length == 0) return "Usage: say <message>";
+                var sent = srv.Broadcast(rest);
+                return $"Sent to {sent} client{(sent == 1 ? "" : "s")}.";
+            }
+            case "loglevel":
+                if (rest.Length > 0)
+                {
+                    if (!Log.SetLevel(rest)) return $"Levels: {string.Join(", ", Log.Levels)}";
+                    Config.SaveSettings(srv.DataDir, new() { ["log_level"] = rest });
+                }
+                return $"Log level: {Log.Level}";
+            case "stop":
+            case "exit":
+                stop();
+                return "";
+            default: return $"Unknown command \"{name}\". Type help.";
+        }
+    }
+}
+
+// ───────────────────────────── the server ─────────────────────────────
+
+public sealed class FumeApp
+{
+    const int ChatLogRows = 10000;
+    static readonly Dictionary<string, string> InertHeaders = new() { ["X-Content-Type-Options"] = "nosniff", ["Content-Security-Policy"] = "sandbox" };
+
+    public readonly string DataDir;
+    public readonly Db Db;
+    public readonly Users Users;
+    public int Port { get; private set; }
+    public int? DiscoveryPort { get; private set; }
+    public int ClientCount => sockets.Count;
+
+    readonly Config config;
+    readonly LiveSettings settings = new();
+    readonly Depots depots;
+    readonly string attachmentsDir;
+    readonly UserSaves saves;
+    readonly DepotMeta depotMeta;
+    readonly WebApplication web;
+    readonly ConcurrentDictionary<WebSocket, SemaphoreSlim> sockets = new();
+    readonly Timer sessionSweep;
+    UdpClient? udp;
+    readonly CancellationTokenSource cts = new();
+
+    readonly Dictionary<string, RateLimiter> authLimits = new() { ["login"] = new(30, 60_000), ["register"] = new(30, 60_000) };
+    readonly LoginGuard loginGuard = new();
+    readonly RateLimiter chatLimit = new(120, 60_000), attachLimit = new(20, 60_000), savesLimit = new(120, 60_000);
+
+    FumeApp(string dataDir, Config cfg)
+    {
+        DataDir = dataDir;
+        config = cfg;
+        depots = new Depots(Path.Combine(dataDir, "depots"));
+        attachmentsDir = Path.Combine(dataDir, "attachments");
+        Directory.CreateDirectory(depots.Dir);
+        Directory.CreateDirectory(attachmentsDir);
+        Builds.SweepTrash(depots);
+
+        var file = Path.Combine(dataDir, "fume.db");
+        bool fresh = !File.Exists(file);
+        Db = new Db(file);
+        Db.Exec("PRAGMA journal_mode = WAL");
+        Db.Exec("PRAGMA foreign_keys = ON");
+        Db.Exec("PRAGMA busy_timeout = 5000");
+        fresh = Db.One("SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('users','depots')") == null;
+        Db.InitSchema(Db);
+        Db.RunMigrations(Db, fresh);
+
+        settings.Registration = cfg.Registration;
+        settings.LanChat = cfg.LanChat;
+        saves = new UserSaves(Db, dataDir, cfg.SaveMaxUploadMb, cfg.SaveMaxAccountMb, cfg.SaveMaxTotalMb);
+        Users = new Users(Db, settings, id => saves.RemoveUser(id));
+
+        if (!Db.Any("SELECT id FROM news LIMIT 1"))
+            Db.Run("INSERT INTO news (title, body, created_at) VALUES (?,?,?)", "Welcome to FUME",
+                "FUME LAN gaming platform. Admins add games from the Server page of the FUME client.", Util.Now());
+
+        depotMeta = new DepotMeta(Db, depots);
+        depotMeta.WriteAll();
+        ImportDepots();
+
+        sessionSweep = new Timer(_ => { try { Users.PurgeExpiredSessions(); } catch { } }, null, TimeSpan.FromHours(1), TimeSpan.FromHours(1));
+
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(k =>
+        {
+            k.AddServerHeader = false;
+            k.Limits.MaxRequestBodySize = null;
+            k.Limits.KeepAliveTimeout = TimeSpan.FromSeconds(120);
+            k.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(60);
+            k.RequestHeaderEncodingSelector = _ => Encoding.UTF8;
+        });
+        web = builder.Build();
+    }
+
+    public static async Task<FumeApp> Create(string dataDir, int port, int discoveryPort)
+    {
+        var cfg = Config.Load(dataDir);
+        Log.SetLevel(cfg.LogLevel);
+        var app = new FumeApp(dataDir, cfg);
+        await app.Start(port, discoveryPort);
+        return app;
+    }
+
+    // ── infrastructure ──
+
+    static string Ip(HttpContext c) => c.Connection.RemoteIpAddress is { } a ? (a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a).ToString() : "unknown";
+
+    static async Task Reply(HttpContext c, int status, object body)
+    {
+        c.Response.StatusCode = status;
+        c.Response.ContentType = "application/json; charset=utf-8";
+        await c.Response.WriteAsync(J.Str(body));
+    }
+    static Task Fail(HttpContext c, int status, string error) => Reply(c, status, new Dictionary<string, object?> { ["success"] = false, ["error"] = error });
+    static Task Ok(HttpContext c, Dictionary<string, object?>? extra = null)
+    {
+        var d = new Dictionary<string, object?> { ["success"] = true };
+        if (extra != null) foreach (var (k, v) in extra) d[k] = v;
+        return Reply(c, 200, d);
+    }
+    static Task TooMany(HttpContext c, int wait)
+    {
+        c.Response.Headers["Retry-After"] = wait.ToString();
+        return Fail(c, 429, "Too many requests, try again later");
+    }
+
+    // Reads and parses a JSON or urlencoded body like express.json / express.urlencoded.
+    static async Task<JsonElement?> Body(HttpContext c, int limit)
+    {
+        if (c.Items.TryGetValue("body", out var cached)) return (JsonElement?)cached;
+        JsonElement? result = null;
+        var ct = c.Request.ContentType ?? "";
+        bool isJson = ct.StartsWith("application/json", StringComparison.OrdinalIgnoreCase);
+        bool isForm = ct.StartsWith("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase);
+        if ((isJson || isForm) && (c.Request.ContentLength ?? 1) != 0)
+        {
+            var bytes = await ReadLimited(c.Request, limit);
+            var text = Encoding.UTF8.GetString(bytes);
+            if (isJson)
+            {
+                if (text.Trim().Length > 0)
+                {
+                    JsonDocument doc;
+                    try { doc = JsonDocument.Parse(text); } catch (JsonException) { throw new HttpError(400, "Bad request"); }
+                    if (doc.RootElement.ValueKind is not (JsonValueKind.Object or JsonValueKind.Array)) throw new HttpError(400, "Bad request");
+                    result = doc.RootElement.Clone();
+                }
+            }
+            else
+            {
+                var q = QueryHelpers.ParseQuery(text);
+                var d = q.ToDictionary(kv => kv.Key, kv => kv.Value.Count > 1 ? (object)kv.Value.ToArray() : kv.Value.ToString());
+                result = JsonSerializer.SerializeToElement(d);
+            }
+        }
+        c.Items["body"] = result;
+        return result;
+    }
+
+    static async Task<byte[]> ReadLimited(HttpRequest r, long limit)
+    {
+        if (r.ContentLength > limit) { await Drain(r); throw new HttpError(413, "request entity too large"); }
+        using var ms = new MemoryStream();
+        var buf = new byte[81920];
+        int n;
+        while ((n = await r.Body.ReadAsync(buf)) > 0)
+        {
+            ms.Write(buf, 0, n);
+            if (ms.Length > limit) throw new HttpError(413, "request entity too large");
+        }
+        return ms.ToArray();
+    }
+    static async Task Drain(HttpRequest r)
+    {
+        var buf = new byte[81920];
+        try { while (await r.Body.ReadAsync(buf) > 0) { } } catch { }
+    }
+
+    string? Bearer(HttpContext c)
+    {
+        var m = Regex.Match(c.Request.Headers.Authorization.ToString(), @"^Bearer (\S+)$", RegexOptions.IgnoreCase);
+        return m.Success ? m.Groups[1].Value : null;
+    }
+    Users.SessionUser? SessionOf(HttpContext c)
+    {
+        var t = Bearer(c);
+        return t == null ? null : Users.SessionUserOf(t);
+    }
+
+    Row? DepotOf(string appid) => Db.One("SELECT * FROM depots WHERE appid=?", appid);
+
+    Dictionary<string, object?> DepotImages(string appid)
+    {
+        var rows = Db.All("SELECT type, filename FROM depot_images WHERE appid=?", appid);
+        var b = $"/data/depots/{appid}/images/";
+        var o = new Dictionary<string, object?> { ["icon"] = null, ["cover"] = null, ["background"] = null, ["logo"] = null, ["banner"] = null };
+        foreach (var r in rows)
+        {
+            o[r.S("type")] = b + r.S("filename");
+            o[r.S("type") + "_url"] = b + r.S("filename");
+        }
+        return o;
+    }
+
+    Dictionary<string, object?> DepotRow(Row d)
+    {
+        var appid = d.S("appid");
+        var imgs = DepotImages(appid);
+        var o = new Dictionary<string, object?>
+        {
+            ["appid"] = appid, ["name"] = d["name"], ["version"] = d["version"], ["description"] = d["description"],
+            ["file_size"] = d["file_size"], ["rar_filename"] = d["rar_filename"], ["dev"] = d["dev"], ["genre"] = d["genre"],
+            ["release_year"] = d["release_year"], ["is_active"] = d.L("is_active") == 1, ["upload_date"] = d["upload_date"],
+            ["multiplayer"] = d.L("multiplayer") == 1, ["multiplayer_type"] = d["multiplayer_type"], ["creators"] = d["creators"],
+            ["collection"] = d["collection"], ["engine"] = d["engine"],
+            ["launch_commands"] = Manifest.ParseJsonArray(d.SN("launch_commands_json")),
+            ["install_steps"] = Manifest.ParseJsonArray(d.SN("install_steps_json")),
+            ["save_paths"] = Manifest.ParseJsonArray(d.SN("save_paths_json")),
+            ["sha256"] = string.IsNullOrEmpty(d.SN("sha256")) ? null : d["sha256"],
+            ["build"] = string.IsNullOrEmpty(d.SN("build_id")) ? null : d["build_id"],
+            ["install_size"] = d["install_size"],
+            ["gbe_settings_path"] = d["gbe_settings_path"], ["gbe_listen_port"] = d["gbe_listen_port"],
+            ["gbe_offline"] = d.L("gbe_offline") == 1, ["nemir_settings_path"] = d["nemir_settings_path"],
+            ["images"] = imgs,
+        };
+        foreach (var (k, v) in imgs) o[k] = v;
+        o["size_formatted"] = Util.FmtBytes(d.L("file_size"));
+        return o;
+    }
+
+    List<Dictionary<string, object?>> ActiveDepots(bool nocase = false) =>
+        Db.All(nocase ? "SELECT * FROM depots WHERE is_active=1 ORDER BY name COLLATE NOCASE" : "SELECT * FROM depots WHERE is_active=1 ORDER BY name").Select(DepotRow).ToList();
+
+    // ── websocket ──
+
+    static byte[] Msg(string type, object? data, bool ts = true)
+    {
+        var d = new Dictionary<string, object?> { ["type"] = type, ["data"] = data };
+        if (ts) d["ts"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        return Encoding.UTF8.GetBytes(J.Str(d));
+    }
+
+    async Task SendTo(WebSocket ws, byte[] msg)
+    {
+        if (!sockets.TryGetValue(ws, out var gate)) return;
+        try
+        {
+            await gate.WaitAsync();
+            try { if (ws.State == WebSocketState.Open) await ws.SendAsync(msg, WebSocketMessageType.Text, true, cts.Token); }
+            finally { gate.Release(); }
+        }
+        catch { sockets.TryRemove(ws, out _); }
+    }
+
+    int Send(byte[] msg)
+    {
+        int n = 0;
+        foreach (var ws in sockets.Keys)
+            if (ws.State == WebSocketState.Open) { n++; _ = SendTo(ws, msg); }
+        return n;
+    }
+    void WsBroadcast(string type, object? data) => Send(Msg(type, data));
+    void PushStoreUpdate() => WsBroadcast("store", ActiveDepots());
+    void PushNews() => WsBroadcast("news", PublishedNews());
+    List<Row> PublishedNews() => Db.All("SELECT * FROM news WHERE is_published=1 ORDER BY created_at DESC LIMIT 20");
+
+    public int Broadcast(string message) =>
+        Send(Msg("server_broadcast", new Dictionary<string, object?> { ["message"] = message, ["timestamp"] = Util.Now() }, ts: false));
+
+    async Task HandleWs(HttpContext c)
+    {
+        var origin = c.Request.Headers.Origin.ToString();
+        if (origin.Length > 0)
+        {
+            bool same = Uri.TryCreate(origin, UriKind.Absolute, out var u) && string.Equals(u.Authority, c.Request.Host.ToString(), StringComparison.OrdinalIgnoreCase)
+                || (Uri.TryCreate(origin, UriKind.Absolute, out var u2) && u2.IsDefaultPort && u2.Host == c.Request.Host.Host && !c.Request.Host.Port.HasValue);
+            if (!same) { c.Response.StatusCode = 401; return; }
+        }
+        using var ws = await c.WebSockets.AcceptWebSocketAsync();
+        sockets[ws] = new SemaphoreSlim(1, 1);
+        try
+        {
+            try
+            {
+                await SendTo(ws, Msg("store", ActiveDepots()));
+                await SendTo(ws, Msg("news", PublishedNews()));
+            }
+            catch (Exception e) { Log.Error($"WebSocket greeting failed: {e}"); }
+            var buf = new byte[4096];
+            while (ws.State == WebSocketState.Open)
+            {
+                var r = await ws.ReceiveAsync(buf, cts.Token);
+                if (r.MessageType == WebSocketMessageType.Close) break;
+            }
+        }
+        catch { }
+        finally
+        {
+            sockets.TryRemove(ws, out _);
+            try { if (ws.State is WebSocketState.Open or WebSocketState.CloseReceived) await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None); } catch { }
+        }
+    }
+
+    // ── depot lifecycle ──
+
+    void GameChanged(string appid) { depotMeta.Write(appid); PushStoreUpdate(); }
+
+    public (List<DepotMeta.Imported> imported, List<DepotMeta.Skipped> skipped) ImportDepots()
+    {
+        var r = depotMeta.ImportAll();
+        if (r.imported.Count > 0 && web != null && sockets != null) PushStoreUpdate();
+        return r;
+    }
+
+    public async Task<string?> DeleteDepot(string appid)
+    {
+        try { File.Delete(Builds.MetaFile(depots, appid)); } catch { }
+        Db.Tx(() =>
+        {
+            foreach (var t in new[] { "depot_images", "depot_files", "depots" }) Db.Run($"DELETE FROM {t} WHERE appid=?", appid);
+        });
+        Log.Info($"Game deleted: {appid}");
+        PushStoreUpdate();
+        try { await Builds.RemoveDepotFiles(Db, depots, appid); }
+        catch (Exception e)
+        {
+            var warning = $"The game is removed, but its files could not be deleted ({e.GetType().Name}). Delete {depots.Path(appid)} by hand.";
+            Log.Error(warning);
+            return warning;
+        }
+        finally
+        {
+            foreach (var other in Db.All("SELECT appid FROM depots WHERE appid=? COLLATE NOCASE", appid)) depotMeta.Write(other.S("appid"));
+        }
+        return null;
+    }
+
+    // ── startup / shutdown ──
+
+    async Task Start(int port, int discoveryPort)
+    {
+        web.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
+        web.Use(async (c, next) =>
+        {
+            var method = c.Request.Method; var url = c.Request.Path + c.Request.QueryString; var ip = Ip(c);
+            try { await next(); }
+            catch (HttpError e) when (!c.Response.HasStarted) { await Fail(c, e.Status, e.Message); }
+            catch (Microsoft.AspNetCore.Http.BadHttpRequestException e) when (!c.Response.HasStarted) { await Fail(c, e.StatusCode, "Bad request"); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Log.Error(e.ToString());
+                if (!c.Response.HasStarted) await Fail(c, 500, $"Server error ({(e is UnauthorizedAccessException ? "EACCES" : "EIO")})");
+            }
+            catch (Exception e) when (!c.Response.HasStarted && e is not OperationCanceledException)
+            {
+                Log.Error(e.ToString());
+                await Fail(c, 400, "Bad request");
+            }
+            Log.Debug($"{method} {url} {c.Response.StatusCode} {ip}");
+        });
+        MapRoutes();
+
+        web.Urls.Clear();
+        web.Urls.Add($"http://0.0.0.0:{port}");
+        await web.StartAsync();
+        var addr = web.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>()
+            .Features.Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()!.Addresses.First();
+        Port = new Uri(addr.Replace("0.0.0.0", "localhost")).Port;
+
+        if (discoveryPort > 0) DiscoveryPort = StartDiscovery(discoveryPort);
+    }
+
+    int? StartDiscovery(int port)
+    {
+        try
+        {
+            udp = new UdpClient(new IPEndPoint(IPAddress.Any, port));
+        }
+        catch (Exception e) { Log.Warn($"LAN discovery (UDP {port}): {e.Message}"); return null; }
+        var name = string.IsNullOrEmpty(config.ServerName) ? Environment.MachineName : config.ServerName!;
+        var reply = Encoding.UTF8.GetBytes(J.Str(new Dictionary<string, object?>
+        { ["type"] = "fume_server", ["v"] = 1, ["port"] = Port, ["name"] = Util.Trunc(name, 64), ["server_id"] = config.ServerId }));
+        var replies = new RateLimiter(5, 1000);
+        var sock = udp;
+        _ = Task.Run(async () =>
+        {
+            while (true)
+            {
+                UdpReceiveResult r;
+                try { r = await sock.ReceiveAsync(cts.Token); }
+                catch (OperationCanceledException) { return; }
+                catch (ObjectDisposedException) { return; }
+                catch { continue; }
+                if (r.Buffer.Length > 512 || !IsProbe(r.Buffer) || replies.Take(r.RemoteEndPoint.Address.ToString()) != 0) continue;
+                try { await sock.SendAsync(reply, r.RemoteEndPoint); } catch (Exception e) { Log.Warn($"LAN discovery (UDP {port}): {e.Message}"); }
+            }
+        });
+        return port;
+    }
+
+    static bool IsProbe(byte[] msg)
+    {
+        try
+        {
+            using var d = JsonDocument.Parse(msg);
+            return J.AsString(J.Get(d.RootElement, "type")) == "fume_probe" && J.Get(d.RootElement, "v") is { ValueKind: JsonValueKind.Number } v && v.TryGetInt64(out var n) && n == 1;
+        }
+        catch { return false; }
+    }
+
+    public async Task Close()
+    {
+        sessionSweep.Dispose();
+        cts.Cancel();
+        udp?.Dispose();
+        foreach (var ws in sockets.Keys) { try { ws.Abort(); } catch { } }
+        sockets.Clear();
+        try { await web.StopAsync(TimeSpan.FromSeconds(2)); } catch { }
+        Db.Dispose();
+    }
+
+    // ── routes ──
+
+    static string Q(HttpContext c, string key) => c.Request.Query[key].ToString();
+    static string RV(HttpContext c, string key) => Convert.ToString(c.Request.RouteValues[key], System.Globalization.CultureInfo.InvariantCulture) ?? "";
+
+    static readonly FileExtensionContentTypeProvider Mime = new();
+
+    void MapRoutes()
+    {
+        web.MapGet("/", async c => await Reply(c, 200, new Dictionary<string, object?>
+        { ["app"] = "FUME Server", ["version"] = "2.0.0", ["node"] = true, ["port"] = Port, ["ws"] = $"ws://localhost:{Port}/ws" }));
+
+        web.Map("/ws", async c =>
+        {
+            if (!c.WebSockets.IsWebSocketRequest) { c.Response.StatusCode = 426; return; }
+            await HandleWs(c);
+        });
+
+        web.MapGet("/data/depots/{appid}/images/{file}", async c =>
+        {
+            var appid = RV(c, "appid"); var file = RV(c, "file");
+            if (!Util.SafeAppid(appid) || !Util.SafeImageName(file) || file.StartsWith('.')
+                || !Db.Any("SELECT 1 FROM depots WHERE appid=? AND is_active=1", appid)) { await NotFound(c); return; }
+            var path = depots.Path(appid, "images", file);
+            if (!File.Exists(path)) { await NotFound(c); return; }
+            foreach (var (k, v) in InertHeaders) c.Response.Headers[k] = v;
+            c.Response.Headers["Access-Control-Allow-Origin"] = "*";
+            c.Response.Headers.CacheControl = "public, max-age=300";
+            Mime.TryGetContentType(path, out var ct);
+            await Results.File(path, ct ?? "application/octet-stream", enableRangeProcessing: true, lastModified: File.GetLastWriteTimeUtc(path)).ExecuteAsync(c);
+        });
+        web.Map("/data/depots/{**rest}", async c => await NotFound(c));
+        web.Map("/data/depots", async c => await NotFound(c));
+
+        Func<HttpContext, Task> api = async c => await HandleAction(c);
+        web.MapGet("/api.php", api.Invoke);
+        web.MapPost("/api.php", api.Invoke);
+        web.MapGet("/api/{action}", async c => await HandleAction(c, RV(c, "action")));
+
+        MapSaves();
+        MapChat();
+        MapAdmin();
+    }
+
+    static async Task NotFound(HttpContext c)
+    {
+        c.Response.StatusCode = 404;
+        c.Response.ContentType = "text/html; charset=utf-8";
+        await c.Response.WriteAsync("Not found");
+    }
+
+    async Task HandleAction(HttpContext c, string? fromRoute = null)
+    {
+        var body = c.Request.Method == "POST" ? await Body(c, 64 * 1024) : null;
+        var action = fromRoute ?? Q(c, "action");
+        if (action.Length == 0) action = J.AsString(J.Get(body, "action")) ?? "";
+        var ip = Ip(c);
+
+        switch (action)
+        {
+            case "ping":
+                await Reply(c, 200, new Dictionary<string, object?>
+                {
+                    ["success"] = true, ["status"] = "ok", ["app"] = "FUME", ["version"] = "2.0.0", ["time"] = Util.Now(),
+                    ["node"] = true, ["server_id"] = config.ServerId, ["lan_chat"] = settings.LanChat,
+                });
+                return;
+
+            case "store":
+            case "depot_list":
+            {
+                var depotsList = ActiveDepots(nocase: true);
+                await Reply(c, 200, new Dictionary<string, object?> { ["success"] = true, ["games"] = depotsList, ["depots"] = depotsList });
+                return;
+            }
+
+            case "depot_info":
+            case "depot_settings":
+            {
+                var appid = Q(c, "appid");
+                if (appid.Length == 0) { await Fail(c, 400, "Missing appid"); return; }
+                var d = DepotOf(appid);
+                if (d == null) { await Fail(c, 404, "Not found"); return; }
+                if (action == "depot_info") { await Ok(c, new() { ["depot"] = DepotRow(d) }); return; }
+                await Reply(c, 200, new Dictionary<string, object?>
+                {
+                    ["success"] = true, ["appid"] = d["appid"],
+                    ["launch_commands"] = Manifest.ParseJsonArray(d.SN("launch_commands_json")),
+                    ["gbe_settings_path"] = d["gbe_settings_path"], ["gbe_listen_port"] = d["gbe_listen_port"],
+                    ["gbe_offline"] = d.L("gbe_offline") == 1, ["multiplayer"] = d.L("multiplayer") == 1,
+                    ["multiplayer_type"] = d["multiplayer_type"], ["creators"] = d["creators"], ["collection"] = d["collection"],
+                    ["engine"] = d["engine"], ["images"] = DepotImages(d.S("appid")),
+                });
+                return;
+            }
+
+            case "manifest":
+            {
+                var appid = Q(c, "appid");
+                if (!Util.SafeAppid(appid)) { await Fail(c, 400, "Invalid appid"); return; }
+                var d = Db.One("SELECT * FROM depots WHERE appid=? AND is_active=1", appid);
+                if (d == null) { await Fail(c, 404, "Not found"); return; }
+                await Reply(c, 200, Manifest.Build(d, DepotImages(appid), DepotFiles.List(Db, appid)));
+                return;
+            }
+
+            case "download":
+            {
+                var appid = Q(c, "appid");
+                void Plain(int s, string m) { c.Response.StatusCode = s; c.Response.ContentType = "text/plain; charset=utf-8"; }
+                if (appid.Length == 0 || !Util.SafeAppid(appid)) { Plain(400, ""); await c.Response.WriteAsync("Invalid appid"); return; }
+                var d = Db.One("SELECT * FROM depots WHERE appid=? AND is_active=1", appid);
+                if (d == null || string.IsNullOrEmpty(d.SN("rar_filename"))) { Plain(404, ""); await c.Response.WriteAsync("Depot or file not found"); return; }
+                string filePath;
+                try { filePath = depots.Path(appid, Path.GetFileName(d.S("rar_filename"))); }
+                catch { Plain(400, ""); await c.Response.WriteAsync("Invalid path"); return; }
+                var fi = new FileInfo(filePath);
+                if (!fi.Exists) { Plain(404, ""); await c.Response.WriteAsync("File not on disk"); return; }
+                long total = fi.Length;
+                var h = c.Response.Headers;
+                h["Accept-Ranges"] = "bytes";
+                c.Response.ContentType = "application/octet-stream";
+                h.ContentDisposition = $"attachment; filename=\"{Regex.Replace(Path.GetFileName(d.S("rar_filename")), "[\"\r\n]", "_")}\"";
+                h.CacheControl = "no-store";
+                if (!string.IsNullOrEmpty(d.SN("sha256"))) h.ETag = $"\"{d.S("sha256")}\"";
+                var range = ParseRange(c.Request.Headers.Range.ToString(), total);
+                if (range is "unsatisfiable") { c.Response.StatusCode = 416; h["Content-Range"] = $"bytes */{total}"; return; }
+                long start = 0, count = total;
+                if (range is ValueTuple<long, long> r)
+                {
+                    c.Response.StatusCode = 206;
+                    h["Content-Range"] = $"bytes {r.Item1}-{r.Item2}/{total}";
+                    start = r.Item1; count = r.Item2 - r.Item1 + 1;
+                }
+                c.Response.ContentLength = count;
+                try { await c.Response.SendFileAsync(filePath, start, count, c.RequestAborted); } catch { c.Abort(); }
+                return;
+            }
+
+            case "filelist":
+            case "chunk":
+            {
+                var appid = Q(c, "appid"); var hash = Q(c, "hash");
+                if (!Util.SafeAppid(appid) || (action == "chunk" && !Util.IsHash(hash))) { await Fail(c, 400, "Invalid appid or hash"); return; }
+                var d = Db.One("SELECT build_id FROM depots WHERE appid=? AND is_active=1", appid);
+                var build = d?.SN("build_id");
+                if (string.IsNullOrEmpty(build)) { await Fail(c, 404, "Not found"); return; }
+                c.Response.Headers.CacheControl = "no-store";
+                if (action == "filelist")
+                {
+                    var data = Builds.ReadBuild(depots, appid, build);
+                    if (data == null) { await Fail(c, 404, "Not found"); return; }
+                    c.Response.ContentType = "application/json";
+                    c.Response.ContentLength = data.Length;
+                    await c.Response.Body.WriteAsync(data);
+                    return;
+                }
+                var fs = Builds.OpenChunk(depots, appid, hash, out var len);
+                if (fs == null) { await Fail(c, 404, "Not found"); return; }
+                await using (fs)
+                {
+                    c.Response.ContentType = "application/octet-stream";
+                    c.Response.ContentLength = len;
+                    try { await fs.CopyToAsync(c.Response.Body, c.RequestAborted); } catch { c.Abort(); }
+                }
+                return;
+            }
+
+            case "news":
+            {
+                var limit = (int)Math.Min(100, ParseIntOr(Q(c, "limit"), 20) is var l && l != 0 ? l : 20);
+                var offset = (int)ParseIntOr(Q(c, "offset"), 0);
+                await Ok(c, new() { ["news"] = Db.All("SELECT * FROM news WHERE is_published=1 ORDER BY created_at DESC LIMIT ? OFFSET ?", limit, offset) });
+                return;
+            }
+
+            case "login":
+            case "register":
+            {
+                var user = J.AsString(J.Get(body, "username"));
+                var wait = action == "login" ? loginGuard.RetryAfter(ip, user) : 0;
+                if (wait == 0) wait = authLimits[action].Take(ip);
+                if (wait != 0) { await TooMany(c, wait); return; }
+                var result = action == "login" ? await Users.Login(body) : await Users.Register(body);
+                if (action == "login" && result.TryGetValue("error", out var err) && (string?)err == "Invalid credentials") loginGuard.Fail(ip, user);
+                await Reply(c, 200, result);
+                return;
+            }
+
+            case "session":
+            {
+                var user = SessionOf(c);
+                if (user == null) { await Fail(c, 401, "Sign in required"); return; }
+                await Ok(c, new() { ["user"] = new Dictionary<string, object?> { ["username"] = user.Username, ["role"] = user.Role } });
+                return;
+            }
+
+            case "logout":
+            {
+                if (c.Request.Method != "POST") { await Fail(c, 405, "POST required"); return; }
+                var token = Bearer(c);
+                if (token != null) Users.EndSession(token);
+                await Ok(c);
+                return;
+            }
+
+            default:
+                await Fail(c, 404, $"Unknown action: {action}");
+                return;
+        }
+    }
+
+    static long ParseIntOr(string s, long def)
+    {
+        var m = Regex.Match(s.TrimStart(), @"^[+-]?\d+");
+        return m.Success && long.TryParse(m.Value, out var v) ? v : (s.Length == 0 ? def : 0);
+    }
+
+    // (start,end) | "unsatisfiable" | null
+    static object? ParseRange(string header, long total)
+    {
+        var m = Regex.Match((header ?? "").Trim(), @"^bytes=(\d*)-(\d*)$");
+        if (!m.Success || (m.Groups[1].Value == "" && m.Groups[2].Value == "")) return null;
+        long start, end;
+        if (m.Groups[1].Value == "")
+        {
+            var n = long.Parse(m.Groups[2].Value);
+            if (n == 0 || total == 0) return "unsatisfiable";
+            start = Math.Max(0, total - n); end = total - 1;
+        }
+        else
+        {
+            start = long.Parse(m.Groups[1].Value);
+            end = m.Groups[2].Value == "" ? total - 1 : Math.Min(long.Parse(m.Groups[2].Value), total - 1);
+            if (start >= total || start > end) return "unsatisfiable";
+        }
+        return (start, end);
+    }
+
+    // ── player saves ──
+
+    void MapSaves()
+    {
+        // Returns null when the request may go on.
+        async Task<Users.SessionUser?> Auth(HttpContext c, bool drain)
+        {
+            async Task Refuse(int s, string e) { if (drain) await Drain(c.Request); await Fail(c, s, e); }
+            var wait = savesLimit.Take(Ip(c));
+            if (wait != 0) { if (drain) await Drain(c.Request); await TooMany(c, wait); return null; }
+            var user = SessionOf(c);
+            if (user == null) { await Refuse(401, "Sign in required"); return null; }
+            if (!Util.SafeAppid(RV(c, "appid"))) { await Refuse(400, "Invalid appid"); return null; }
+            return user;
+        }
+
+        web.MapGet("/api/saves/{appid}", async c =>
+        {
+            var user = await Auth(c, false); if (user == null) return;
+            var rows = saves.Rows(user.Id, RV(c, "appid"));
+            await Ok(c, new() { ["current"] = UserSaves.View(rows.ElementAtOrDefault(0)), ["previous"] = UserSaves.View(rows.ElementAtOrDefault(1)) });
+        });
+
+        web.MapGet("/api/saves/{appid}/data", async c =>
+        {
+            var user = await Auth(c, false); if (user == null) return;
+            var rows = saves.Rows(user.Id, RV(c, "appid"));
+            var row = rows.ElementAtOrDefault(Q(c, "which") == "previous" ? 1 : 0);
+            var path = row == null ? null : Path.Combine(saves.Dir, Path.GetFileName(row.S("file")));
+            if (path == null || !File.Exists(path)) { await Fail(c, 404, "No save on the server"); return; }
+            c.Response.Headers.CacheControl = "no-store";
+            c.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            await Results.File(path, "application/octet-stream", enableRangeProcessing: true, lastModified: File.GetLastWriteTimeUtc(path)).ExecuteAsync(c);
+        });
+
+        web.MapPut("/api/saves/{appid}", async c =>
+        {
+            var user = await Auth(c, true); if (user == null) return;
+            var appid = RV(c, "appid");
+            if (!Db.Any("SELECT 1 FROM depots WHERE appid=?", appid)) { await Drain(c.Request); await Fail(c, 404, "Game not found"); return; }
+            var (status, body) = await saves.Receive(c.Request, user.Id, appid);
+            if (status != 200 && !c.Request.Body.CanSeek) { await Drain(c.Request); }
+            await Reply(c, status, body);
+        });
+    }
+
+    // ── chat ──
+
+    void MapChat()
+    {
+        async Task<bool> ChatAuth(HttpContext c)
+        {
+            if (settings.LanChat || SessionOf(c) != null) return true;
+            await Fail(c, 401, "Unauthorized");
+            return false;
+        }
+        async Task<bool> Limit(HttpContext c, RateLimiter l)
+        {
+            var wait = l.Take(Ip(c));
+            if (wait == 0) return true;
+            await TooMany(c, wait);
+            return false;
+        }
+
+        web.MapPost("/api/chat_message", async c =>
+        {
+            if (!await Limit(c, chatLimit) || !await ChatAuth(c)) return;
+            var body = await Body(c, 64 * 1024);
+            var message = Util.Trunc(J.AsString(J.Get(body, "message")), 4000);
+            if (message.Length == 0) { await Reply(c, 200, new Dictionary<string, object?> { ["success"] = false, ["error"] = "Empty message" }); return; }
+            long clientId = 0;
+            if (J.Get(body, "client_id") is { } cid)
+            {
+                double dv = double.NaN;
+                if (cid.ValueKind == JsonValueKind.Number) dv = cid.GetDouble();
+                else if (cid.ValueKind == JsonValueKind.String && double.TryParse(cid.GetString()!.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var pd)) dv = pd;
+                else if (cid.ValueKind == JsonValueKind.String && cid.GetString()!.Trim().Length == 0) dv = 0;
+                if (!double.IsNaN(dv) && dv == Math.Floor(dv) && Math.Abs(dv) <= 9007199254740991.0) clientId = (long)dv;
+            }
+            var id = Db.Run("INSERT INTO chat_messages (client_id, from_steam_id, from_name, to_steam_id, message, attachment_url, attachment_name, timestamp) VALUES (?,?,?,?,?,?,?,?)",
+                clientId, Util.Trunc(J.AsString(J.Get(body, "from_steam_id")), 32), Util.Trunc(J.AsString(J.Get(body, "from_name")), 64),
+                Util.Trunc(J.AsString(J.Get(body, "to_steam_id")), 32), message, Util.Trunc(J.AsString(J.Get(body, "attachment_url")), 1024),
+                Util.Trunc(J.AsString(J.Get(body, "attachment_name")), 255), Util.Now());
+            Db.Run("DELETE FROM chat_messages WHERE id<=?", id - ChatLogRows);
+            await Ok(c, new() { ["id"] = id });
+        });
+
+        web.MapPost("/api/attachment", async c =>
+        {
+            if (!await Limit(c, attachLimit) || !await ChatAuth(c)) return;
+            await Attachment(c);
+        });
+
+        web.MapGet("/attachments/{filename}", async c =>
+        {
+            var fp = Path.Combine(attachmentsDir, Path.GetFileName(RV(c, "filename")));
+            if (!File.Exists(fp)) { await NotFound(c); return; }
+            foreach (var (k, v) in InertHeaders) c.Response.Headers[k] = v;
+            c.Response.Headers.ContentDisposition = "attachment";
+            Mime.TryGetContentType(fp, out var ct);
+            await Results.File(fp, ct ?? "application/octet-stream", enableRangeProcessing: true, lastModified: File.GetLastWriteTimeUtc(fp)).ExecuteAsync(c);
+        });
+    }
+
+    sealed record Upload(string? FieldName, string? FileName, string? ContentType, string? TempPath, long Size, Dictionary<string, string> Fields, string? Error);
+
+    // Streams the first file part to disk (never more than maxBytes); the text fields come with it.
+    static async Task<Upload> ReadMultipart(HttpContext c, string fileField, string dir, string suffix, long maxBytes, Func<string, string?> fileFilter)
+    {
+        var fields = new Dictionary<string, string>();
+        string? ct = c.Request.ContentType;
+        if (ct == null || !ct.StartsWith("multipart/form-data", StringComparison.OrdinalIgnoreCase))
+            return new Upload(null, null, null, null, 0, fields, null);
+        var boundary = HeaderUtilities.RemoveQuotes(MediaTypeHeaderValue.Parse(ct).Boundary).Value;
+        if (string.IsNullOrEmpty(boundary)) throw new HttpError(400, "Bad request");
+        var reader = new MultipartReader(boundary, c.Request.Body) { BodyLengthLimit = long.MaxValue, HeadersLengthLimit = 64 * 1024 };
+        string? fname = null, ftype = null, temp = null, error = null;
+        long size = 0;
+        MultipartSection? section;
+        while ((section = await reader.ReadNextSectionAsync()) != null)
+        {
+            var cd = ContentDispositionHeaderValue.TryParse(section.ContentDisposition, out var h) ? h : null;
+            if (cd == null) continue;
+            var fieldName = HeaderUtilities.RemoveQuotes(cd.Name).Value ?? "";
+            if (!StringSegment.IsNullOrEmpty(cd.FileName) || !StringSegment.IsNullOrEmpty(cd.FileNameStar))
+            {
+                if (fieldName != fileField || temp != null || error != null) { await section.Body.CopyToAsync(Stream.Null); continue; }
+                fname = (StringSegment.IsNullOrEmpty(cd.FileNameStar) ? HeaderUtilities.RemoveQuotes(cd.FileName) : cd.FileNameStar).Value ?? "";
+                ftype = section.ContentType;
+                error = fileFilter(fname);
+                if (error != null) { await section.Body.CopyToAsync(Stream.Null); continue; }
+                Directory.CreateDirectory(dir);
+                temp = Path.Combine(dir, Util.RandHex(6) + suffix);
+                await using var fs = new FileStream(temp, FileMode.CreateNew, FileAccess.Write);
+                var buf = new byte[81920];
+                int n;
+                while ((n = await section.Body.ReadAsync(buf)) > 0)
+                {
+                    size += n;
+                    if (size > maxBytes) { error = "File too large"; break; }
+                    await fs.WriteAsync(buf.AsMemory(0, n));
+                }
+                if (error != null) { fs.Close(); File.Delete(temp); temp = null; await Drain(c.Request); }
+            }
+            else if (fields.Count < 5)
+            {
+                using var sr = new StreamReader(section.Body, Encoding.UTF8, leaveOpen: true);
+                var text = await sr.ReadToEndAsync();
+                if (text.Length <= 4096) fields[fieldName] = text;
+            }
+        }
+        return new Upload(fileField, fname, ftype, temp, size, fields, error);
+    }
+
+    async Task Attachment(HttpContext c)
+    {
+        Upload up;
+        try { up = await ReadMultipart(c, "file", attachmentsDir, ".upload", 50L * 1024 * 1024, _ => null); }
+        catch (HttpError) { throw; }
+        if (up.Error != null) { await Fail(c, 400, up.Error); return; }
+        if (up.TempPath == null) { await Reply(c, 200, new Dictionary<string, object?> { ["success"] = false, ["error"] = "No file" }); return; }
+        try
+        {
+            var original = up.FileName ?? "";
+            var ext = Path.GetExtension(Path.GetFileName(original.Replace('\\', '/'))).ToLowerInvariant();
+            var name = $"{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}_{Util.RandHex(4)}{(Regex.IsMatch(ext, @"^\.[a-z0-9]{1,15}$") ? ext : "")}";
+            long id; bool full = false;
+            lock (Db.Gate)
+            {
+                var used = Db.Count("SELECT COALESCE(SUM(size), 0) AS n FROM chat_attachments");
+                if (used + up.Size > config.AttachmentMaxTotalMb * 1024 * 1024)
+                {
+                    File.Delete(up.TempPath);
+                    full = true;
+                    id = 0;
+                }
+                else
+                {
+                    File.Move(up.TempPath, Path.Combine(attachmentsDir, name));
+                    id = Db.Run("INSERT INTO chat_attachments (filename, original_name, mime_type, size, uploader, timestamp) VALUES (?,?,?,?,?,?)",
+                        name, Util.Trunc(original, 255), Util.Trunc(up.ContentType ?? "text/plain", 128), up.Size,
+                        Util.Trunc(up.Fields.GetValueOrDefault("uploader"), 64), Util.Now());
+                }
+            }
+            if (full) { await Fail(c, 413, "Attachment storage is full"); return; }
+            await Ok(c, new() { ["id"] = id, ["url"] = $"/attachments/{name}" });
+        }
+        finally { try { if (File.Exists(up.TempPath)) File.Delete(up.TempPath); } catch { } }
+    }
+
+    // ── admin ──
+
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> trailersBusy = new();
+
+    void MapAdmin()
+    {
+        var g = web.MapGroup("/admin/api");
+        g.AddEndpointFilter(async (ctx, next) =>
+        {
+            var c = ctx.HttpContext;
+            var user = SessionOf(c);
+            if (user == null) { await Fail(c, 401, "Sign in required"); return null; }
+            if (user.Role != "admin") { await Fail(c, 403, "Admin rights required"); return null; }
+            return await next(ctx);
+        });
+
+        // Parameters are validated after the body is read, like the Express router did.
+        Func<HttpContext, int, Task<JsonElement?>> bodyOf = (c, limit) => Body(c, limit);
+        async Task<bool> Params(HttpContext c)
+        {
+            if (c.Request.RouteValues.TryGetValue("appid", out var a) && !Util.SafeAppid(a?.ToString())) { await Fail(c, 400, "Invalid appid"); return false; }
+            if (c.Request.RouteValues.TryGetValue("type", out var t) && !Util.SafeImageType(t?.ToString())) { await Fail(c, 400, "Invalid image type"); return false; }
+            return true;
+        }
+        void Route(string method, string pattern, int limit, Func<HttpContext, JsonElement?, Task> h)
+        {
+            RequestDelegate d = async c =>
+            {
+                JsonElement? body = null;
+                if (limit > 0) body = await Body(c, limit);
+                if (!await Params(c)) return;
+                await h(c, body);
+            };
+            g.MapMethods(pattern, [method], d);
+        }
+        const int Json10 = 10 * 1024 * 1024;
+
+        Route("GET", "/depots", Json10, async (c, b) =>
+            await Ok(c, new() { ["depots"] = Db.All("SELECT * FROM depots ORDER BY appid").Select(DepotRow).ToList() }));
+
+        Route("POST", "/depots", Json10, async (c, b) =>
+        {
+            var appid = J.Get(b, "appid"); var name = J.Get(b, "name");
+            var appidS = J.AsString(appid);
+            if (!J.Truthy(appid) || !J.Truthy(name) || !Util.CatalogAppid(appidS))
+            { await Fail(c, 400, "appid and name required (appid: a number, or PREFIX_number such as noid_1, GOG_123)"); return; }
+            var isActive = J.Get(b, "is_active");
+            long active = 1;
+            if (isActive is { } ia)
+            {
+                if (ia.ValueKind != JsonValueKind.Number || !ia.TryGetInt64(out active) || (active != 0 && active != 1)) { await Fail(c, 400, "is_active must be 0 or 1"); return; }
+            }
+            var taken = Db.One("SELECT appid FROM depots WHERE appid=? COLLATE NOCASE", appidS);
+            if (taken != null) { await Reply(c, 200, new Dictionary<string, object?> { ["success"] = false, ["error"] = taken.S("appid") == appidS ? "appid exists" : $"appid exists as {taken.S("appid")}" }); return; }
+            object? Or(string k) => J.Truthy(J.Get(b, k)) ? J.Bind(J.Get(b, k)!.Value) : "";
+            var ry = J.Get(b, "release_year");
+            object? year = J.Truthy(ry) ? J.ParseInt(ry!.Value) : null;
+            Db.Run(@"INSERT INTO depots (appid,name,version,description,dev,genre,release_year,upload_date,is_active) VALUES (?,?,?,?,?,?,?,?,?)",
+                appidS, J.Bind(name!.Value), Or("version"), Or("description"), Or("dev"), Or("genre"), year, Util.Now(), active);
+            Directory.CreateDirectory(depots.Path(appidS!, "images"));
+            Log.Info($"Game added: {appidS} {J.Str(J.Bind(name.Value))}");
+            GameChanged(appidS!);
+            await Ok(c);
+        });
+
+        Route("PUT", "/depots/{appid}", Json10, async (c, b) =>
+        {
+            var appid = RV(c, "appid");
+            string[] fields = ["name", "version", "description", "dev", "genre", "release_year", "launch_commands_json", "gbe_settings_path",
+                "gbe_listen_port", "gbe_offline", "multiplayer", "multiplayer_type", "creators", "collection", "engine", "is_active",
+                "install_steps_json", "save_paths_json", "nemir_settings_path"];
+            if (J.Get(b, "nemir_settings_path") is { } nemir)
+            {
+                var badDir = nemir.ValueKind == JsonValueKind.String ? DepotFiles.DirError(nemir.GetString()) : DepotFiles.DirError(null);
+                if (badDir != null) { await Fail(c, 400, badDir); return; }
+            }
+            var updates = new List<string>(); var vals = new List<object?>();
+            foreach (var f in fields)
+            {
+                if (J.Get(b, f) is not { } v) continue;
+                var (value, error) = Manifest.NormalizeJsonField(f, v);
+                if (error != null) { await Fail(c, 400, error); return; }
+                updates.Add($"{f}=?"); vals.Add(value);
+            }
+            if (updates.Count == 0) { await Ok(c, new() { ["message"] = "nothing to update" }); return; }
+            vals.Add(appid);
+            Db.Run($"UPDATE depots SET {string.Join(",", updates)} WHERE appid=?", vals.ToArray());
+            Log.Info($"Game changed: {appid}");
+            GameChanged(appid);
+            await Ok(c);
+        });
+
+        Route("POST", "/depots/import", Json10, async (c, b) =>
+        {
+            var (imported, skipped) = ImportDepots();
+            await Ok(c, new() { ["imported"] = imported, ["skipped"] = skipped });
+        });
+
+        Route("DELETE", "/depots/{appid}", Json10, async (c, b) =>
+        {
+            var appid = RV(c, "appid");
+            if (!Db.Any("SELECT 1 FROM depots WHERE appid=?", appid)) { await Fail(c, 404, "Game not found"); return; }
+            var warning = await DeleteDepot(appid);
+            await Ok(c, warning == null ? null : new() { ["warning"] = warning });
+        });
+
+        // depot settings files
+        Route("GET", "/depots/{appid}/files", Json10, async (c, b) =>
+        {
+            if (!Db.Any("SELECT 1 FROM depots WHERE appid=?", RV(c, "appid"))) { await Fail(c, 404, "Depot not found"); return; }
+            await Ok(c, new() { ["files"] = DepotFiles.List(Db, RV(c, "appid")) });
+        });
+        Route("PUT", "/depots/{appid}/files", Json10, async (c, b) =>
+        {
+            var appid = RV(c, "appid");
+            if (!Db.Any("SELECT 1 FROM depots WHERE appid=?", appid)) { await Fail(c, 404, "Depot not found"); return; }
+            var path = J.AsString(J.Get(b, "path")); var content = J.AsString(J.Get(b, "content"));
+            var error = DepotFiles.FileError(path, content);
+            if (error != null) { await Fail(c, 400, error); return; }
+            var stored = path!.Replace('\\', '/');
+            lock (Db.Gate)
+            {
+                var files = DepotFiles.List(Db, appid);
+                var old = files.FirstOrDefault(f => f.S("path").ToLowerInvariant() == stored.ToLowerInvariant());
+                if (old == null && files.Count >= DepotFiles.MaxFiles) { error = $"At most {DepotFiles.MaxFiles} files per game"; }
+                else Db.Tx(() =>
+                {
+                    if (old != null) Db.Run("DELETE FROM depot_files WHERE appid=? AND path=?", appid, old["path"]);
+                    Db.Run("INSERT INTO depot_files (appid,path,content) VALUES (?,?,?)", appid, stored, content);
+                });
+            }
+            if (error != null) { await Fail(c, 400, error); return; }
+            GameChanged(appid);
+            await Ok(c);
+        });
+        Route("DELETE", "/depots/{appid}/files", Json10, async (c, b) =>
+        {
+            var appid = RV(c, "appid");
+            if (!Db.Any("SELECT 1 FROM depots WHERE appid=?", appid)) { await Fail(c, 404, "Depot not found"); return; }
+            var path = J.AsString(J.Get(b, "path"));
+            var error = DepotFiles.PathError(path);
+            if (error != null) { await Fail(c, 400, error); return; }
+            var stored = path!.Replace('\\', '/');
+            var old = DepotFiles.List(Db, appid).FirstOrDefault(f => f.S("path").ToLowerInvariant() == stored.ToLowerInvariant());
+            if (old != null) Db.Run("DELETE FROM depot_files WHERE appid=? AND path=?", appid, old["path"]);
+            GameChanged(appid);
+            await Ok(c);
+        });
+
+        MapBuilds(Route);
+
+        // images
+        Route("POST", "/depots/{appid}/images/{type}", 0, async (c, _) =>
+        {
+            var appid = RV(c, "appid"); var type = RV(c, "type");
+            var imgDir = depots.Path(appid, "images");
+            var up = await ReadMultipart(c, "image", imgDir, ".tmp", long.MaxValue,
+                n => type == "trailer" ? (Util.ImageExt(n) == ".mp4" ? null : "The video must be an .mp4 file")
+                    : Util.ImageExts.Contains(Util.ImageExt(n)) ? null : "Image must be png, jpg, jpeg, gif, webp, bmp or ico");
+            if (up.Error != null) { await Fail(c, 400, up.Error); return; }
+            if (up.TempPath == null) { await Fail(c, 400, "No file"); return; }
+            try
+            {
+                if (!Db.Any("SELECT 1 FROM depots WHERE appid=?", appid)) { File.Delete(up.TempPath); TryRmdir(imgDir); TryRmdir(depots.Path(appid)); await Fail(c, 404, "Game not found"); return; }
+                var filename = type + Util.ImageExt(up.FileName!);
+                File.Move(up.TempPath, Path.Combine(imgDir, filename), true);
+                Db.Run("INSERT OR REPLACE INTO depot_images (appid,type,filename) VALUES (?,?,?)", appid, type, filename);
+                GameChanged(appid);
+                await Ok(c, new() { ["filename"] = filename, ["url"] = $"/data/depots/{appid}/images/{filename}" });
+            }
+            finally { try { if (File.Exists(up.TempPath)) File.Delete(up.TempPath); } catch { } }
+        });
+        // For saving a copy: also serves a hidden game's files, which /data does not.
+        Route("GET", "/depots/{appid}/images/{type}", 0, async (c, b) =>
+        {
+            var appid = RV(c, "appid");
+            var row = Db.One("SELECT filename FROM depot_images WHERE appid=? AND type=?", appid, RV(c, "type"));
+            var path = row == null ? null : depots.Path(appid, "images", Path.GetFileName(row.S("filename")));
+            if (path == null || !File.Exists(path)) { await Fail(c, 404, "No such file"); return; }
+            foreach (var (k, v) in InertHeaders) c.Response.Headers[k] = v;
+            Mime.TryGetContentType(path, out var ct);
+            await Results.File(path, ct ?? "application/octet-stream").ExecuteAsync(c);
+        });
+        Route("DELETE", "/depots/{appid}/images/{type}", Json10, async (c, b) =>
+        {
+            var appid = RV(c, "appid"); var type = RV(c, "type");
+            var row = Db.One("SELECT filename FROM depot_images WHERE appid=? AND type=?", appid, type);
+            if (row != null)
+            {
+                try { File.Delete(depots.Path(appid, "images", Path.GetFileName(row.S("filename")))); } catch { }
+                Db.Run("DELETE FROM depot_images WHERE appid=? AND type=?", appid, type);
+                GameChanged(appid);
+            }
+            await Ok(c);
+        });
+
+        Route("POST", "/depots/{appid}/trailer", Json10, async (c, b) =>
+        {
+            var appid = RV(c, "appid");
+            Task Refuse(int status, string error) => Fail(c, status, error);
+            bool Known() => Db.Any("SELECT 1 FROM depots WHERE appid=?", appid);
+            if (!Known()) { await Refuse(404, "Game not found"); return; }
+            if (!trailersBusy.TryAdd(appid, true)) { await Refuse(409, "A trailer for this game is already downloading"); return; }
+            var dir = depots.Path(appid, "images");
+            var temp = Path.Combine(dir, $"trailer.{Guid.NewGuid():N}.tmp");
+            try
+            {
+                Directory.CreateDirectory(dir);
+                await Trailer.Save(J.Truthy(J.Get(b, "url")) ? J.AsString(J.Get(b, "url"))! : "", temp);
+                if (!Known()) { await Refuse(404, "Game not found"); return; }
+                File.Move(temp, Path.Combine(dir, "trailer.mp4"), true);
+                Db.Run("INSERT OR REPLACE INTO depot_images (appid,type,filename) VALUES (?,?,?)", appid, "trailer", "trailer.mp4");
+                Log.Info($"Trailer saved: {appid}");
+                GameChanged(appid);
+                await Ok(c, new() { ["url"] = $"/data/depots/{appid}/images/trailer.mp4" });
+            }
+            catch (Trailer.Failure e) { await Refuse(e.Status, e.Message); }
+            finally
+            {
+                try { File.Delete(temp); } catch { }
+                trailersBusy.TryRemove(appid, out _);
+            }
+        });
+
+        // news
+        Route("GET", "/news", Json10, async (c, b) => await Ok(c, new() { ["news"] = Db.All("SELECT * FROM news ORDER BY created_at DESC") }));
+        Route("POST", "/news", Json10, async (c, b) =>
+        {
+            var title = J.Get(b, "title"); var body = J.Get(b, "body");
+            if (!J.Truthy(title) || !J.Truthy(body)) { await Reply(c, 200, new Dictionary<string, object?> { ["success"] = false, ["error"] = "title and body required" }); return; }
+            var id = Db.Run("INSERT INTO news (title,body,created_at,is_published) VALUES (?,?,?,?)", J.Bind(title!.Value), J.Bind(body!.Value), Util.Now(), J.Truthy(J.Get(b, "is_published")) ? 1 : 0);
+            PushNews();
+            await Ok(c, new() { ["id"] = id });
+        });
+        Route("PUT", "/news/{id}", Json10, async (c, b) =>
+        {
+            object? Nz(string k) => J.Get(b, k) is { } v && J.Truthy(v) ? J.Bind(v) : null;
+            object? pub = null;
+            if (J.Get(b, "is_published") is { } ip) pub = ip.ValueKind switch { JsonValueKind.True => 1L, JsonValueKind.False => 0L, JsonValueKind.Number => J.Bind(ip), JsonValueKind.String => double.TryParse(ip.GetString(), out var d) ? (long)d : 0L, _ => null };
+            Db.Run("UPDATE news SET title=COALESCE(?,title), body=COALESCE(?,body), is_published=COALESCE(?,is_published) WHERE id=?", Nz("title"), Nz("body"), pub, RV(c, "id"));
+            PushNews();
+            await Ok(c);
+        });
+        Route("DELETE", "/news/{id}", Json10, async (c, b) =>
+        {
+            Db.Run("DELETE FROM news WHERE id=?", RV(c, "id"));
+            PushNews();
+            await Ok(c);
+        });
+
+        MapUsers(Route);
+
+        Route("GET", "/settings", Json10, async (c, b) => await Reply(c, 200, SettingsReply()));
+        Route("PUT", "/settings", Json10, async (c, b) =>
+        {
+            if (!Config.ValidSettings(b)) { await Fail(c, 400, "Accepted: registration (open, approval, closed), lanChat (boolean)"); return; }
+            var patch = new Dictionary<string, object?>();
+            foreach (var p in b!.Value.EnumerateObject()) patch[p.Name] = p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString() : p.Value.GetBoolean();
+            Config.SaveSettings(DataDir, patch);
+            if (patch.TryGetValue("registration", out var rg)) settings.Registration = (string)rg!;
+            if (patch.TryGetValue("lanChat", out var lc)) settings.LanChat = (bool)lc!;
+            await Reply(c, 200, SettingsReply());
+        });
+
+        // chat management
+        Route("GET", "/messages", Json10, async (c, b) =>
+            await Ok(c, new() { ["messages"] = Db.All("SELECT * FROM chat_messages ORDER BY timestamp DESC LIMIT 500") }));
+        Route("PUT", "/messages/{id}", Json10, async (c, b) =>
+        {
+            var m = J.Get(b, "message");
+            if (!J.Truthy(m)) { await Reply(c, 200, new Dictionary<string, object?> { ["success"] = false, ["error"] = "Empty message" }); return; }
+            Db.Run("UPDATE chat_messages SET message=? WHERE id=?", J.Bind(m!.Value), RV(c, "id"));
+            await Ok(c);
+        });
+        Route("DELETE", "/messages/{id}", Json10, async (c, b) =>
+        {
+            var row = Db.One("SELECT client_id, from_steam_id FROM chat_messages WHERE id=?", RV(c, "id"));
+            Db.Run("DELETE FROM chat_messages WHERE id=?", RV(c, "id"));
+            if (row != null && row.L("client_id") != 0)
+                Send(Msg("chat_delete", new Dictionary<string, object?> { ["client_id"] = row["client_id"], ["from_steam_id"] = row["from_steam_id"] }, ts: false));
+            await Ok(c);
+        });
+        Route("DELETE", "/messages", Json10, async (c, b) =>
+        {
+            var count = Db.Count("SELECT COUNT(*) AS n FROM chat_messages");
+            Db.Run("DELETE FROM chat_messages");
+            await Ok(c, new() { ["count"] = count });
+        });
+
+        Route("GET", "/attachments", Json10, async (c, b) =>
+            await Ok(c, new() { ["attachments"] = Db.All("SELECT * FROM chat_attachments ORDER BY timestamp DESC LIMIT 500") }));
+        Route("DELETE", "/attachments/{id}", Json10, async (c, b) =>
+        {
+            var row = Db.One("SELECT filename FROM chat_attachments WHERE id=?", RV(c, "id"));
+            if (row != null)
+            {
+                try { File.Delete(Path.Combine(attachmentsDir, Path.GetFileName(row.S("filename")))); } catch { }
+                Db.Run("DELETE FROM chat_attachments WHERE id=?", RV(c, "id"));
+            }
+            await Ok(c);
+        });
+        Route("DELETE", "/attachments", Json10, async (c, b) =>
+        {
+            var rows = Db.All("SELECT filename FROM chat_attachments");
+            foreach (var r in rows) try { File.Delete(Path.Combine(attachmentsDir, Path.GetFileName(r.S("filename")))); } catch { }
+            Db.Run("DELETE FROM chat_attachments");
+            await Ok(c, new() { ["count"] = rows.Count });
+        });
+
+        Route("POST", "/broadcast", Json10, async (c, b) =>
+        {
+            var message = (J.AsString(J.Get(b, "message")) ?? "").Trim();
+            if (message.Length == 0) { await Reply(c, 200, new Dictionary<string, object?> { ["success"] = false, ["error"] = "Empty message" }); return; }
+            await Ok(c, new() { ["sent"] = Broadcast(message) });
+        });
+    }
+
+    static void TryRmdir(string d) { try { Directory.Delete(d); } catch { } }
+
+    Dictionary<string, object?> SettingsReply() => new() { ["success"] = true, ["registration"] = settings.Registration, ["lanChat"] = settings.LanChat };
+
+    void MapUsers(Action<string, string, int, Func<HttpContext, JsonElement?, Task>> Route)
+    {
+        const int L = 10 * 1024 * 1024;
+        Row? Find(string id) => Db.One("SELECT id,status FROM users WHERE id=?", id);
+        Task KeepAnAdmin(HttpContext c) => Fail(c, 409, "The server needs at least one active admin");
+
+        Route("GET", "/users", L, async (c, b) => await Ok(c, new()
+        {
+            ["users"] = Db.All("SELECT id,username,email,steam_id,is_banned,register_date,last_login,role,status FROM users"),
+        }));
+
+        Func<HttpContext, JsonElement?, Task> OnPending(Action<object> action) => async (c, b) =>
+        {
+            var user = Find(RV(c, "id"));
+            if (user == null) { await Fail(c, 404, "User not found"); return; }
+            if (user.SN("status") != "pending") { await Fail(c, 400, "User is not pending"); return; }
+            action(user["id"]!);
+            await Ok(c);
+        };
+        Route("POST", "/users/{id}/approve", L, OnPending(Users.Approve));
+        Route("POST", "/users/{id}/reject", L, OnPending(Users.Reject));
+
+        Route("PUT", "/users/{id}/role", L, async (c, b) =>
+        {
+            var role = J.AsString(J.Get(b, "role"));
+            if (role != "admin" && role != "user") { await Fail(c, 400, "role must be 'admin' or 'user'"); return; }
+            var user = Find(RV(c, "id"));
+            if (user == null) { await Fail(c, 404, "User not found"); return; }
+            if (role != "admin" && Users.IsLastAdmin(user["id"]!)) { await KeepAnAdmin(c); return; }
+            Db.Run("UPDATE users SET role=? WHERE id=?", role, user["id"]);
+            await Ok(c);
+        });
+        Route("POST", "/users/{id}/ban", L, async (c, b) =>
+        {
+            var found = Find(RV(c, "id"))?["id"];
+            if (found != null && Users.IsLastAdmin(found)) { await KeepAnAdmin(c); return; }
+            Users.Ban(found ?? RV(c, "id"));
+            await Ok(c);
+        });
+        Route("POST", "/users/{id}/unban", L, async (c, b) =>
+        {
+            Users.Unban(RV(c, "id"));
+            await Ok(c);
+        });
+    }
+
+    // ── chunked builds ──
+
+    void MapBuilds(Action<string, string, int, Func<HttpContext, JsonElement?, Task>> Route)
+    {
+        // Raw-body routes read the bytes themselves.
+        void Raw(string method, string pattern, Func<HttpContext, Task> h)
+        {
+            g2.MapMethods(pattern, [method], async c =>
+            {
+                if (!await ParamsOk(c)) return;
+                await h(c);
+            });
+        }
+
+        Route("POST", "/depots/{appid}/chunks/missing", 10 * 1024 * 1024, async (c, b) =>
+        {
+            var appid = RV(c, "appid");
+            var hashes = J.Get(b, "hashes");
+            if (hashes is not { ValueKind: JsonValueKind.Array } arr || arr.GetArrayLength() > Builds.MaxHashes
+                || !arr.EnumerateArray().All(h => h.ValueKind == JsonValueKind.String && Util.IsHash(h.GetString())))
+            { await Fail(c, 400, $"\"hashes\" must be at most {Builds.MaxHashes} chunk hashes"); return; }
+            if (DepotOf(appid) == null) { await Fail(c, 404, "Depot not found"); return; }
+            var missing = new List<string>(); var have = new Dictionary<string, object?>();
+            foreach (var hash in arr.EnumerateArray().Select(h => h.GetString()!).Distinct())
+            {
+                var found = Builds.FindChunk(depots, appid, hash);
+                if (found is { Length: not null }) have[hash] = new object[] { found.Size, found.Zstd };
+                else missing.Add(hash);
+            }
+            await Ok(c, new() { ["missing"] = missing, ["have"] = have });
+        });
+
+        Raw("PUT", "/depots/{appid}/chunks/{hash}", async c =>
+        {
+            var appid = RV(c, "appid"); var hash = RV(c, "hash"); var zstd = Q(c, "zstd");
+            byte[] data;
+            try { data = await ReadLimited(c.Request, Builds.ChunkSize); }
+            catch (HttpError e) { await Fail(c, e.Status, e.Message); return; }
+            if (!Util.IsHash(hash)) { await Fail(c, 400, "Invalid hash"); return; }
+            if (zstd != "0" && zstd != "1") { await Fail(c, 400, "Invalid zstd flag"); return; }
+            if (data.Length == 0) { await Fail(c, 400, "Empty chunk"); return; }
+            if (DepotOf(appid) == null) { await Fail(c, 404, "Depot not found"); return; }
+            byte[] plain = data;
+            if (zstd == "1")
+            {
+                try { plain = await Task.Run(() => Builds.Decompress(data, Builds.ChunkSize)); }
+                catch { await Fail(c, 422, "The chunk does not match its name"); return; }
+            }
+            if (Util.Sha256Hex(plain) != hash) { await Fail(c, 422, "The chunk does not match its name"); return; }
+            if (DepotOf(appid) == null) { await Fail(c, 404, "Depot not found"); return; }
+            ChunkInfo? found;
+            lock (Db.Gate)
+            {
+                found = Builds.FindChunk(depots, appid, hash);
+                if (found == null)
+                {
+                    var target = Builds.ChunkPathFor(depots, appid, hash, zstd == "1");
+                    File.Move(Builds.WriteTemp(target, data), target, true);
+                    found = new ChunkInfo(target, data.Length, int.Parse(zstd), zstd == "1" ? null : data.Length);
+                }
+                if (found.Length == null)
+                {
+                    var record = Builds.LengthPathFor(depots, appid, hash);
+                    File.Move(Builds.WriteTemp(record, Encoding.UTF8.GetBytes(plain.Length.ToString())), record, true);
+                }
+            }
+            await Ok(c, new() { ["stored"] = new object[] { found.Size, found.Zstd } });
+        });
+
+        Raw("POST", "/depots/{appid}/build", async c =>
+        {
+            var appid = RV(c, "appid");
+            var depot = DepotOf(appid);
+            if (depot == null) { await Drain(c.Request); await Fail(c, 404, "Depot not found"); return; }
+            byte[] raw;
+            try { raw = await ReadLimited(c.Request, Builds.MaxListBytes); }
+            catch (HttpError e) { await Fail(c, e.Status, e.Message); return; }
+            JsonDocument doc;
+            try { doc = JsonDocument.Parse(raw); } catch { await Fail(c, 400, "Bad file list: not JSON"); return; }
+            using (doc)
+            {
+                var error = Builds.ListError(doc.RootElement);
+                if (error != null) { await Fail(c, 400, $"Bad file list: {error}"); return; }
+                string build;
+                Builds.CheckResult r;
+                lock (Db.Gate)
+                {
+                    r = Builds.CheckList(depots, appid, doc.RootElement);
+                    if (r.Uneven != null || r.Missing.Count > 0) { build = ""; }
+                    else
+                    {
+                        build = Util.Sha256Hex(raw);
+                        var target = Builds.ListPathFor(depots, appid, build);
+                        File.Move(Builds.WriteTemp(target, raw), target, true);
+                        Db.Run("UPDATE depots SET build_id=?, install_size=?, file_size=?, rar_filename='', sha256=NULL, upload_date=? WHERE appid=?",
+                            build, r.InstallSize, r.FileSize, Util.Now(), appid);
+                        Log.Info($"New build of {appid}: {doc.RootElement.GetProperty("files").GetArrayLength()} files, {r.InstallSize} bytes ({r.FileSize} stored)");
+                        Builds.DropUnusedPublic(Db, depots, appid, build, r.Used);
+                        var oldArchive = depot.SN("rar_filename");
+                        if (!string.IsNullOrEmpty(oldArchive)) try { File.Delete(depots.Path(appid, Path.GetFileName(oldArchive))); } catch { }
+                    }
+                }
+                if (r.Uneven != null) { await Fail(c, 400, $"Bad file list: chunk sizes do not add up: {r.Uneven}"); return; }
+                if (r.Missing.Count > 0)
+                {
+                    await Reply(c, 409, new Dictionary<string, object?> { ["success"] = false, ["error"] = "Chunks are missing", ["missing"] = r.Missing.ToList() });
+                    return;
+                }
+                GameChanged(appid);
+                await Ok(c, new() { ["build"] = build });
+            }
+        });
+    }
+
+    RouteGroupBuilder? g2Cache;
+    RouteGroupBuilder g2 => g2Cache ??= GroupFor();
+    RouteGroupBuilder GroupFor()
+    {
+        // Same filter as the JSON admin routes.
+        var g = web.MapGroup("/admin/api");
+        g.AddEndpointFilter(async (ctx, next) =>
+        {
+            var c = ctx.HttpContext;
+            var user = SessionOf(c);
+            if (user == null) { await Fail(c, 401, "Sign in required"); return null; }
+            if (user.Role != "admin") { await Fail(c, 403, "Admin rights required"); return null; }
+            return await next(ctx);
+        });
+        return g;
+    }
+    async Task<bool> ParamsOk(HttpContext c)
+    {
+        if (c.Request.RouteValues.TryGetValue("appid", out var a) && !Util.SafeAppid(a?.ToString())) { await Fail(c, 400, "Invalid appid"); return false; }
+        return true;
+    }
+}

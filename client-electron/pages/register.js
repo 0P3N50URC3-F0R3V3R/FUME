@@ -1,0 +1,118 @@
+'use strict';
+
+const { html } = require('../core/html');
+const auth = require('../core/auth');
+const { authTitlebar } = require('./auth_titlebar');
+const { settingSet } = require('../core/db');
+const { isServerUrl } = require('../core/serverurl');
+
+function render({ error = '', first = false, values = {} } = {}) {
+  return html`<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <title>FUME &mdash; Register</title>
+    <link href="/assets/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet">
+    <link href="/assets/vendor/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet">
+    <link href="/assets/css/style.css" rel="stylesheet">
+</head>
+<body class="fume-auth-page">
+    ${authTitlebar()}
+    <form method="POST" action="/?page=register" class="fume-auth-box">
+        <h1>FUME</h1>
+        <p class="subtitle">${first ? 'Welcome - first start setup' : 'Create Account'}</p>
+
+        ${error !== '' ? html`<div class="error">${error}</div>` : ''}
+
+        <div class="fume-form-row">
+            <label class="fume-label" for="username">Username</label>
+            <input type="text" id="username" name="username" class="fume-input" required autofocus minlength="3">
+        </div>
+
+        <div class="fume-form-row">
+            <label class="fume-label" for="password">Password</label>
+            <input type="password" id="password" name="password" class="fume-input" required minlength="4">
+        </div>
+
+        <div class="fume-form-row">
+            <label class="fume-label" for="confirm">Confirm Password</label>
+            <input type="password" id="confirm" name="confirm" class="fume-input" required minlength="4">
+        </div>
+
+        <div class="fume-form-row">
+            <label class="fume-label" for="email">Email (optional)</label>
+            <input type="email" id="email" name="email" class="fume-input">
+        </div>
+
+        ${first ? html`<div class="fume-form-row">
+            <label class="fume-label" for="persona">Display name (shown to other players)</label>
+            <input type="text" id="persona" name="persona" class="fume-input" value="${values.persona ?? ''}" maxlength="32" placeholder="Same as username">
+        </div>
+        <div class="fume-form-row">
+            <label class="fume-label" for="server_url">Server address</label>
+            <input type="text" id="server_url" name="server_url" class="fume-input" value="${values.server_url ?? ''}" placeholder="http://192.168.0.10:8080">
+            <small class="text-muted-2">Leave empty to set it later in Settings.</small>
+        </div>
+        <div class="fume-form-row">
+            <label class="fume-label" for="language">Language</label>
+            <select id="language" name="language" class="fume-select">
+                <option value="english"${values.language !== 'hungarian' ? ' selected' : ''}>English</option>
+                <option value="hungarian"${values.language === 'hungarian' ? ' selected' : ''}>Magyar</option>
+            </select>
+        </div>
+        <div class="fume-form-row">
+            <label class="fume-label" for="download_path">Games are installed in</label>
+            <input type="text" id="download_path" name="download_path" class="fume-input" value="${values.download_path ?? ''}" placeholder="C:\\Games">
+        </div>` : ''}
+
+        <button type="submit" class="fume-btn primary" style="width:100%; justify-content:center;">${first ? 'Finish setup' : 'Create Account'}</button>
+
+        ${first ? '' : html`<div class="fume-auth-actions">
+            <span style="color: var(--text-muted); font-size: 11px;">Already registered?</span>
+            <a href="/?page=login">Sign In</a>
+        </div>`}
+    </form>
+</body>
+</html>
+`;
+}
+
+function handle(ctx) {
+  const first = !auth.anyUserExists(ctx.db);
+  if (ctx.req.method !== 'POST') return { html: render({ first, values: { language: osLanguage() } }) };
+  const username = String(ctx.body.username ?? '');
+  const password = String(ctx.body.password ?? '');
+  const confirm = String(ctx.body.confirm ?? '');
+  const email = String(ctx.body.email ?? '');
+  const values = { persona: String(ctx.body.persona ?? ''), server_url: String(ctx.body.server_url ?? ''), language: String(ctx.body.language ?? ''), download_path: String(ctx.body.download_path ?? '') };
+  const again = (error) => ({ html: render({ error, first, values }) });
+  if (password !== confirm) return again('Passwords do not match.');
+  const url = values.server_url.trim();
+  if (first && url !== '' && !isServerUrl(url)) return again('Server address must start with http:// or https://');
+  const res = auth.register(ctx.db, { username, password, email: email !== '' ? email : null });
+  if (res.ok) {
+    auth.login(ctx.db, username, password);
+    if (first) {
+      applySetup(ctx.db, res.user_id, values);
+      if (values.server_url.trim() !== '') ctx.services?.remote?.setUrl?.(values.server_url.trim().replace(/\/+$/, ''));
+    }
+    return { status: 302, headers: { Location: '/?page=library' } };
+  }
+  return again(res.error || 'Registration failed.');
+}
+
+function osLanguage() {
+  const locale = String(process.env.LANG || Intl.DateTimeFormat().resolvedOptions().locale || '');
+  return /^hu/i.test(locale) ? 'hungarian' : 'english';
+}
+
+function applySetup(db, userId, values) {
+  const persona = values.persona.trim();
+  if (persona !== '') db.prepare('UPDATE users SET persona_name = ? WHERE id = ?').run(persona.slice(0, 32), userId);
+  if (values.server_url.trim() !== '') settingSet(db, 'server_url', values.server_url.trim().replace(/\/+$/, ''));
+  settingSet(db, 'language', values.language === 'hungarian' ? 'hungarian' : 'english');
+  settingSet(db, 'ui_language', values.language === 'hungarian' ? 'hu' : 'en');
+  if (values.download_path.trim() !== '') settingSet(db, 'download_path', values.download_path.trim());
+}
+
+module.exports = { render, handle };

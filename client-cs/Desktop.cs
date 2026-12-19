@@ -1,0 +1,243 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace Fume;
+
+// Tray icon, overlay hotkey, close behaviour, window geometry and the unread flash (port of core/desktop.js and windowstate.js).
+public sealed class Desktop : IDisposable
+{
+    const int WM_HOTKEY = 0x0312, HotkeyId = 0x4655;
+    [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hWnd, int id, uint mods, uint vk);
+    [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+    readonly Form form; readonly Db db; readonly Services svc;
+    readonly NotifyIcon tray;
+    readonly Icon normal, ok, warning;
+    readonly System.Windows.Forms.Timer flash = new() { Interval = 700 };
+    bool flashOn, unread, quitting, hotkeyOn;
+    string behavior = "tray";
+    bool? lastUnread;
+    public Action OpenWindow = () => { };
+    public Action<string> OpenPage = _ => { };
+    public Action OpenFriends = () => { };
+
+    static Icon LoadIcon(string name)
+    {
+        using var s = typeof(Desktop).Assembly.GetManifestResourceStream("app/" + name);
+        if (s == null) return SystemIcons.Application;
+        using var bmp = new Bitmap(s);
+        using var small = new Bitmap(bmp, new Size(32, 32));
+        return Icon.FromHandle(small.GetHicon());
+    }
+
+    public Desktop(Form form, Db db, Services svc)
+    {
+        this.form = form; this.db = db; this.svc = svc;
+        normal = LoadIcon("Tray.png"); ok = LoadIcon("Tray_OK.png"); warning = LoadIcon("Tray_warning.png");
+        tray = new NotifyIcon { Icon = normal, Text = "FUME", Visible = true };
+        tray.MouseClick += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                if (form.Visible && form.WindowState != FormWindowState.Minimized) HideWindow(); else ShowWindow();
+            }
+            else if (e.Button == MouseButtons.Right) PopMenu();
+        };
+        flash.Tick += (_, _) => { flashOn = !flashOn; Paint(); };
+        form.VisibleChanged += (_, _) => Paint();
+        SetBehavior(db.Get("close_behavior", "tray"));
+        form.FormClosing += OnClosing;
+        form.Activated += async (_, _) => { await Task.Delay(800); RefreshUnread(); };
+        RegisterHotkey(db.Get("fume_overlay_hotkey", "").Trim());
+        form.HandleCreated += (_, _) => RegisterHotkey(db.Get("fume_overlay_hotkey", "").Trim());
+        RestoreBounds();
+        form.Move += (_, _) => ScheduleSave();
+        form.Resize += (_, _) => ScheduleSave();
+        RefreshUnread();
+    }
+
+    // ── tray ──
+
+    void Paint() => tray.Icon = flashOn ? warning : form.Visible ? normal : ok;
+
+    public void RefreshUnread()
+    {
+        try
+        {
+            var u = db.Count("SELECT COUNT(*) AS n FROM notifications WHERE is_read = 0") > 0;
+            if (u == lastUnread) return;
+            lastUnread = u;
+            form.BeginInvoke(() => SetUnread(u));
+        }
+        catch { }
+    }
+
+    void SetUnread(bool u)
+    {
+        unread = u;
+        if (!u) { flash.Stop(); flashOn = false; Paint(); }
+        else if (!flash.Enabled) flash.Start();
+    }
+
+    public void ShowWindow()
+    {
+        if (form.InvokeRequired) { form.BeginInvoke(ShowWindow); return; }
+        if (form.WindowState == FormWindowState.Minimized) form.WindowState = FormWindowState.Normal;
+        form.Show(); form.Activate();
+    }
+
+    void HideWindow() { form.TopMost = false; form.Hide(); }
+
+    void PopMenu()
+    {
+        var menu = new ContextMenuStrip();
+        var games = db.All(@"SELECT appid, name FROM games WHERE exe_path IS NOT NULL AND exe_path != '' AND COALESCE(install_path, '') != '' AND COALESCE(hidden, 0) = 0 ORDER BY install_date DESC LIMIT 5");
+        foreach (var g in games)
+        {
+            var appid = g.S("appid");
+            menu.Items.Add(g.S("name").Replace("&", "&&"), null, async (_, _) => await LaunchFromTray(appid));
+        }
+        if (games.Count > 0) menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(Native.T(db, "Open FUME"), null, (_, _) => ShowWindow());
+        foreach (var (page, label) in new[] { ("store", "Black Market"), ("library", "Library"), ("community", "Community"), ("friends", "Friends"), ("chat", "Chat"), ("downloads", "Downloads"), ("settings", "Settings") })
+            menu.Items.Add(Native.T(db, label), null, (_, _) =>
+            {
+                // Friends and Chat open the small window, not a page of the main one.
+                if (page is "friends" or "chat" && Auth.CurrentUser(db) != null) { OpenFriends(); return; }
+                ShowWindow(); OpenPage(page);
+            });
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(Native.T(db, "Exit FUME"), null, (_, _) => Quit());
+        menu.Show(Cursor.Position);
+    }
+
+    async Task LaunchFromTray(string appid)
+    {
+        var user = Auth.CurrentUser(db);
+        if (user == null) { ShowWindow(); return; }
+        try { await svc.Launcher!.Launch(appid, -1, user); GameStarted(); }
+        catch (Exception e) { MessageBox.Show(e.Message, "FUME", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+    }
+
+    // game_start_action: nothing | minimize | tray | exit
+    public void GameStarted()
+    {
+        var action = db.Get("game_start_action", "nothing");
+        form.BeginInvoke(() =>
+        {
+            if (action == "minimize") form.WindowState = FormWindowState.Minimized;
+            else if (action == "tray") HideWindow();
+            else if (action == "exit") _ = Task.Delay(1500).ContinueWith(_ => { svc.Launcher?.Stop(false); form.BeginInvoke(Quit); });
+        });
+    }
+
+    // ── closing ──
+
+    public void SetBehavior(string v) => behavior = v == "exit" ? "exit" : "tray";
+
+    public void Quit() { quitting = true; form.Close(); }
+
+    void OnClosing(object? sender, FormClosingEventArgs e)
+    {
+        SaveBounds();
+        if (quitting || e.CloseReason is CloseReason.WindowsShutDown or CloseReason.ApplicationExitCall or CloseReason.TaskManagerClosing) return;
+        if (behavior == "exit") { quitting = true; return; }
+        e.Cancel = true;
+        HideWindow();
+    }
+
+    // The in-page close button.
+    public void RequestClose() { if (behavior == "exit") Quit(); else HideWindow(); }
+
+    // ── overlay hotkey ──
+
+    static readonly Dictionary<string, uint> Named = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["space"] = 0x20, ["enter"] = 0x0D, ["return"] = 0x0D, ["tab"] = 0x09, ["escape"] = 0x1B, ["esc"] = 0x1B, ["backspace"] = 0x08, ["delete"] = 0x2E, ["insert"] = 0x2D,
+        ["home"] = 0x24, ["end"] = 0x23, ["pageup"] = 0x21, ["pagedown"] = 0x22, ["up"] = 0x26, ["down"] = 0x28, ["left"] = 0x25, ["right"] = 0x27,
+        ["plus"] = 0xBB, ["="] = 0xBB, ["-"] = 0xBD, [","] = 0xBC, ["."] = 0xBE, ["/"] = 0xBF, [";"] = 0xBA, ["`"] = 0xC0, ["["] = 0xDB, ["]"] = 0xDD, ["\\"] = 0xDC, ["'"] = 0xDE,
+    };
+
+    static bool TryParse(string accel, out uint mods, out uint vk)
+    {
+        mods = 0; vk = 0;
+        foreach (var raw in accel.Split('+'))
+        {
+            var part = raw.Trim();
+            if (part == "") continue;
+            switch (part.ToLowerInvariant())
+            {
+                case "ctrl": case "control": case "commandorcontrol": case "cmdorctrl": case "command": case "cmd": mods |= 0x2; break;
+                case "alt": case "option": mods |= 0x1; break;
+                case "shift": mods |= 0x4; break;
+                case "super": case "meta": case "win": mods |= 0x8; break;
+                default:
+                    if (part.Length == 1 && char.IsLetterOrDigit(part[0])) vk = char.ToUpperInvariant(part[0]);
+                    else if (Regex.IsMatch(part, "^[Ff]([1-9]|1[0-9]|2[0-4])$")) vk = 0x70u + uint.Parse(part[1..]) - 1;
+                    else if (Named.TryGetValue(part, out var n)) vk = n;
+                    else return false;
+                    break;
+            }
+        }
+        return vk != 0;
+    }
+
+    public void RegisterHotkey(string accel)
+    {
+        if (!form.IsHandleCreated) return;
+        if (hotkeyOn) { UnregisterHotKey(form.Handle, HotkeyId); hotkeyOn = false; }
+        if (accel == "") return;
+        if (!TryParse(accel, out var mods, out var vk)) { Log.Warn("Failed to register hotkey (invalid): " + accel); return; }
+        if (RegisterHotKey(form.Handle, HotkeyId, mods | 0x4000, vk)) { hotkeyOn = true; Log.Info("Overlay hotkey registered: " + accel); }
+        else Log.Warn("Failed to register hotkey (conflict?): " + accel);
+    }
+
+    public void RegisterHotkeyAsync(string accel) { if (form.InvokeRequired) form.BeginInvoke(() => RegisterHotkey(accel)); else RegisterHotkey(accel); }
+
+    public bool HandleMessage(ref Message m)
+    {
+        if (m.Msg != WM_HOTKEY || m.WParam.ToInt32() != HotkeyId) return false;
+        if (form.Visible && Form.ActiveForm == form) { form.TopMost = false; form.Hide(); }
+        else { form.TopMost = true; if (form.WindowState == FormWindowState.Minimized) form.WindowState = FormWindowState.Normal; form.Show(); form.Activate(); }
+        return true;
+    }
+
+    // ── window geometry ──
+
+    bool Remember => db.Get("remember_window", "1") == "1";
+    System.Threading.Timer? saveTimer;
+
+    void RestoreBounds()
+    {
+        if (!Remember) return;
+        try
+        {
+            if (JsonNode.Parse(db.Get("window_state", "")) is not JsonObject s) return;
+            int I(string k) => s[k] is JsonValue v && v.TryGetValue<int>(out var i) ? i : int.MinValue;
+            int x = I("x"), y = I("y"), w = I("width"), h = I("height");
+            if (w < 1 || h < 1) return;
+            var r = new Rectangle(x == int.MinValue ? 0 : x, y == int.MinValue ? 0 : y, w, h);
+            form.StartPosition = FormStartPosition.Manual;
+            var area = Screen.AllScreens.Select(sc => sc.WorkingArea).ToList();
+            var visible = x != int.MinValue && area.Any(a => Math.Min(r.Right, a.Right) - Math.Max(r.Left, a.Left) >= 100 && Math.Min(r.Top + 40, a.Bottom) - Math.Max(r.Top, a.Top) >= 20);
+            if (!visible) { var p = Screen.PrimaryScreen!.WorkingArea; r.Width = Math.Min(r.Width, p.Width); r.Height = Math.Min(r.Height, p.Height); r.Location = new(p.X + (p.Width - r.Width) / 2, p.Y + (p.Height - r.Height) / 2); }
+            form.Bounds = r;
+            if (s["maximized"] is JsonValue mv && mv.TryGetValue<bool>(out var mx) && mx) form.WindowState = FormWindowState.Maximized;
+        }
+        catch { }
+    }
+
+    void ScheduleSave() { saveTimer?.Dispose(); saveTimer = new System.Threading.Timer(_ => { try { form.BeginInvoke(SaveBounds); } catch { } }, null, 400, Timeout.Infinite); }
+
+    void SaveBounds()
+    {
+        if (!Remember || !form.IsHandleCreated || form.WindowState == FormWindowState.Minimized) return;
+        var b = form.WindowState == FormWindowState.Normal ? form.Bounds : form.RestoreBounds;
+        try { db.Set("window_state", JsonSerializer.Serialize(new { x = b.X, y = b.Y, width = b.Width, height = b.Height, maximized = form.WindowState == FormWindowState.Maximized })); } catch { }
+    }
+
+    public void Dispose() { saveTimer?.Dispose(); flash.Dispose(); if (hotkeyOn && form.IsHandleCreated) UnregisterHotKey(form.Handle, HotkeyId); tray.Visible = false; tray.Dispose(); }
+}

@@ -1,0 +1,48 @@
+# PHP runtime (too large, not source)
+client/php/
+
+# phpdesktop CEF binaries (not source)
+client/*.dll
+client/*.exe
+client/*.pak
+client/*.dat
+client/*.bin
+client/*.json
+client/locales/
+client/vk_swiftshader_icd.json
+
+# User data (databases, sessions, logs, downloaded games)
+client/data/
+
+# Server databases
+server/databases/
+server/depots/*.rar
+server/depots/**/*.rar
+server/depots/**/*.tmp
+
+# OMC state files
+.omc/state/
+.omc/drafts/
+
+# Temp / OS
+*.tmp
+*.log
+Thumbs.db
+.DS_Store
+
+# Keep settings.json (client config) - exclude data/ only
+!client/settings.json
+
+.superpowers/
+
+# Portable build output (scripts/package.ps1)
+dist/
+
+# Local data and tool output
+client-electron/data/
+.omc/
+graphify-out/
+.claude-session
+.claude-commit-validation.txt
+.scratch_parts.txt
+*.stackdump

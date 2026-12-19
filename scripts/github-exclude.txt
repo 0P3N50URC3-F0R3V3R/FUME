@@ -1,0 +1,41 @@
+# Paths that stay on the Gitea repository only. Read by scripts/sync-github.ps1; see its help for the syntax.
+
+# Goldberg emulator sources, builds and samples (supplied by the user, never published)
+gbe_fork
+sampleemus/
+client-electron/gbe/
+client-electron/test/fixtures/gbe/
+client-electron/test/golden/gbe/
+.gitmodules
+
+# Binaries and archives; they go to GitHub Releases only
+dist/
+*.exe
+*.dll
+*.rar
+*.pak
+
+# Internal AI and tooling state, plans and notes
+.omc/
+.remember/
+.superpowers/
+graphify-out/
+.graphifyignore
+claude-full.bat
+project.txt
+HANDOFF.md
+TODO.md
+docs/superpowers/
+
+# Never source
+node_modules/
+data/
+logs/
+*.log
+*.db
+*.db-wal
+*.db-shm
+*.db.bak*
+config.json
+.env
+*.stackdump

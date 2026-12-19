@@ -1,0 +1,12 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/game_settings.php",
+    "query": {}
+  },
+  "status": 400,
+  "body": {
+    "success": false,
+    "error": "Missing appid"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/games.php",
+    "query": {
+      "appid": "9999"
+    }
+  },
+  "status": 200,
+  "body": {
+    "success": true,
+    "games": []
+  }
+}

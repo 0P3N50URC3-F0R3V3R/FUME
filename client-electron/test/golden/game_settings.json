@@ -1,0 +1,24 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/game_settings.php",
+    "query": {
+      "appid": "1001"
+    }
+  },
+  "status": 200,
+  "body": {
+    "success": true,
+    "local": {
+      "appid": "1001",
+      "launch_preset": "default",
+      "extra_args": "-windowed",
+      "dlc_enabled_json": "{\"5001\":true}",
+      "gbe_listen_port": 47584,
+      "gbe_offline": 0,
+      "disable_overlay": -1,
+      "updated_at": 1700000000
+    },
+    "server": null
+  }
+}

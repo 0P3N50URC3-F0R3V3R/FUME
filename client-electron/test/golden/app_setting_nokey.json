@@ -1,0 +1,11 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/app_setting.php",
+    "query": {}
+  },
+  "status": 200,
+  "body": {
+    "value": null
+  }
+}

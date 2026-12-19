@@ -1,0 +1,24 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/installed_games.php",
+    "query": {}
+  },
+  "status": 200,
+  "body": {
+    "games": [
+      {
+        "appid": "1001",
+        "name": "Alpha Arena",
+        "exe_path": "C:\\FakeGames\\AlphaArena\\alpha.exe",
+        "install_path": "C:\\FakeGames\\AlphaArena"
+      },
+      {
+        "appid": "1002",
+        "name": "beta Racing",
+        "exe_path": "C:\\FakeGames\\BetaRacing\\beta.exe",
+        "install_path": "C:\\FakeGames\\BetaRacing"
+      }
+    ]
+  }
+}

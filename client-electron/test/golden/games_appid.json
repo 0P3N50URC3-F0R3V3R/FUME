@@ -1,0 +1,44 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/games.php",
+    "query": {
+      "appid": "1001"
+    }
+  },
+  "status": 200,
+  "body": {
+    "success": true,
+    "games": [
+      {
+        "id": 1,
+        "appid": "1001",
+        "name": "Alpha Arena",
+        "install_path": "C:\\FakeGames\\AlphaArena",
+        "exe_path": "C:\\FakeGames\\AlphaArena\\alpha.exe",
+        "cover_path": null,
+        "background_path": null,
+        "icon_path": null,
+        "logo_path": null,
+        "banner_path": null,
+        "playtime_minutes": 125,
+        "last_played": 1699996400,
+        "hidden": 0,
+        "version": "1.0.0",
+        "description": "Synthetic arena shooter",
+        "genre": "Action",
+        "dev": "Test Studio",
+        "release_year": 2020,
+        "metadata_cached": 1,
+        "update_available": 0,
+        "incomplete": 0,
+        "playtime_formatted": "2h 5m",
+        "cover_url": "/data_proxy.php?type=cover&appid=1001",
+        "icon_url": "/data_proxy.php?type=icon&appid=1001",
+        "background_url": "/data_proxy.php?type=background&appid=1001",
+        "logo_url": "/data_proxy.php?type=logo&appid=1001",
+        "banner_url": "/data_proxy.php?type=banner&appid=1001"
+      }
+    ]
+  }
+}

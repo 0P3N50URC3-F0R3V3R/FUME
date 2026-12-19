@@ -1,0 +1,6 @@
+{"t":"start","v":1,"tool":"verify","total":2}
+{"t":"depot","i":1,"n":2,"appid":"2020860","name":"Rush Rally 3"}
+{"t":"progress","appid":"2020860","done":3,"total":3}
+{"t":"depot","i":2,"n":2,"appid":"4400","name":"Old Game"}
+{"t":"progress","appid":"4400","done":13,"total":13}
+{"t":"done","code":0,"checked":2,"clean":2,"problems":0,"report":"C:\\fume-fixture\\data\\logs\\verify-20000101-000000.txt"}

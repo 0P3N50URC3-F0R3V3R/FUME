@@ -1,0 +1,6 @@
+{"t":"start","v":1,"tool":"extract","total":4}
+{"t":"progress","done":0,"total":4,"bytes":10}
+{"t":"error","path":"maps/a.bin","message":"Unknown frame descriptor"}
+{"t":"error","path":"maps/b.bin","message":"chunk 5026f8e8d3aade594b17674da02e2b077cf7f278d43a8504ad5fc6574060bd6c is missing"}
+{"t":"progress","done":4,"total":4,"bytes":17}
+{"t":"done","code":2,"files":4,"bad":2,"bytes":17}

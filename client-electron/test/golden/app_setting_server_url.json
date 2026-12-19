@@ -1,0 +1,14 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/app_setting.php",
+    "query": {
+      "key": "server_url"
+    }
+  },
+  "status": 200,
+  "body": {
+    "key": "server_url",
+    "value": ""
+  }
+}

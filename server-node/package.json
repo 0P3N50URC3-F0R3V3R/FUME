@@ -1,0 +1,19 @@
+{
+  "name": "fume-server",
+  "version": "0.9.0",
+  "description": "FUME LAN server — Node.js replaces WAMP (Express + WebSocket + SQLite)",
+  "main": "server.js",
+  "engines": {
+    "node": "^22.15.0 || >=23.8.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --require ./test/helpers/any-appid.js --test"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.0.0",
+    "express": "^4.19.0",
+    "multer": "^2.5.0",
+    "ws": "^8.18.0"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "fume-electron",
+  "version": "0.9.0",
+  "description": "FUME LAN gaming platform - Electron client",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node scripts/run-tests.js",
+    "rebuild": "electron-rebuild -f -w better-sqlite3"
+  },
+  "devDependencies": {
+    "@electron/rebuild": "^4.2.1",
+    "electron": "^45.5.0"
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.2.0",
+    "protobufjs": "^8.4.0",
+    "ws": "^8.20.0"
+  }
+}

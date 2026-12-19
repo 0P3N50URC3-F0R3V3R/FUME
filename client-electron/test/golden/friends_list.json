@@ -1,0 +1,44 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/friends_list.php",
+    "query": {}
+  },
+  "status": 200,
+  "body": {
+    "success": true,
+    "friends": [
+      {
+        "id": 1,
+        "steam_id": "76561197960265730",
+        "display_name": "Friendly Tester",
+        "avatar_path": null,
+        "is_pinned": 1,
+        "added_date": 1699999000,
+        "online": true,
+        "status": "in-game",
+        "current_appid": "1001",
+        "current_game": "Alpha Arena",
+        "ip_address": "10.0.0.2"
+      }
+    ],
+    "lan": [
+      {
+        "steam_id": "76561197960265730",
+        "persona_name": "Friendly Tester",
+        "status": "in-game",
+        "current_appid": "1001",
+        "current_game": "Alpha Arena",
+        "ip_address": "10.0.0.2"
+      },
+      {
+        "steam_id": "76561197960265731",
+        "persona_name": "Zed Stranger",
+        "status": "online",
+        "current_appid": null,
+        "current_game": null,
+        "ip_address": "10.0.0.3"
+      }
+    ]
+  }
+}

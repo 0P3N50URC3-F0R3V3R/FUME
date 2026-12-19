@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FUME &mdash; settings</title>
+<link href="/assets/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet">
+<link href="/assets/vendor/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet">
+<link href="/assets/css/style.css" rel="stylesheet">
+<style>body{overflow:auto;background:var(--bg-primary)} .fume-content{padding:12px;height:auto}</style>
+</head>
+<body class="fume-body" data-page="settings"
+      data-username="testuser"
+      data-steam-id="76561197960265729">
+<div id="toast-container" class="toast-container position-fixed bottom-0 end-0 p-2"></div>
+<div class="fume-page-header">
+    <h2>Settings</h2>
+</div>
+
+<form id="settings-form">
+
+<div class="fume-card mb-2">
+    <div class="fume-card-title">General</div>
+    <div class="fume-form-row">
+        <label class="fume-label">Server URL</label>
+        <input type="text" name="server_url" class="fume-input" value="">
+        <small class="text-muted-2">URL of the FUME server (depot host).</small>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">Language</label>
+        <select name="language" class="fume-select">
+                        <option value="english" selected>English</option>
+                        <option value="german" >German</option>
+                        <option value="french" >French</option>
+                        <option value="spanish" >Spanish</option>
+                        <option value="russian" >Russian</option>
+                        <option value="schinese" >Schinese</option>
+                        <option value="tchinese" >Tchinese</option>
+                        <option value="japanese" >Japanese</option>
+                        <option value="koreana" >Koreana</option>
+                        <option value="polish" >Polish</option>
+                        <option value="portuguese" >Portuguese</option>
+                        <option value="italian" >Italian</option>
+                        <option value="dutch" >Dutch</option>
+                        <option value="hungarian" >Hungarian</option>
+                        <option value="czech" >Czech</option>
+                        <option value="danish" >Danish</option>
+                        <option value="finnish" >Finnish</option>
+                        <option value="norwegian" >Norwegian</option>
+                        <option value="swedish" >Swedish</option>
+                        <option value="romanian" >Romanian</option>
+                        <option value="turkish" >Turkish</option>
+                    </select>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="dev_mode" value="0">
+            <input type="checkbox" name="dev_mode" value="1" checked>
+            Developer Mode (show Logs in sidebar)
+        </label>
+    </div>
+</div>
+
+<div class="fume-card mb-2" style="margin-top:14px;">
+    <div class="fume-card-title">Downloads</div>
+    <div class="fume-form-row">
+        <label class="fume-label">Default Download Path</label>
+        <input type="text" name="download_path" class="fume-input" value="C:\Games">
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">Max Simultaneous Downloads</label>
+        <input type="number" name="max_simultaneous_dl" class="fume-input" min="1" max="8" value="2">
+    </div>
+</div>
+
+<div class="fume-card mb-2" style="margin-top:14px;">
+    <div class="fume-card-title">LAN Discovery</div>
+    <div class="fume-form-row">
+        <label class="fume-label">Beacon Port</label>
+        <input type="number" name="beacon_port" class="fume-input" value="47585">
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">Broadcast Interval (seconds)</label>
+        <input type="number" name="beacon_interval" class="fume-input" min="1" max="60" value="3">
+    </div>
+</div>
+
+<div class="fume-card mb-2" style="margin-top:14px;">
+    <div class="fume-card-title">Goldberg Emulator — Global Defaults</div>
+    <small class="text-muted-2" style="display:block;margin-bottom:10px;">These apply to all games. Per-game overrides can be set via Library → right-click → Properties.</small>
+
+    <div class="fume-card-subtitle" style="margin-top:8px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--text-secondary);">Network</div>
+    <div class="fume-form-row">
+        <label class="fume-label">GBE Listen Port</label>
+        <input type="number" name="gbe_listen_port" class="fume-input" value="47584" min="1024" max="65535">
+        <small class="text-muted-2">Port GBE listens on for LAN multiplayer (default 47584). All players must use the same port.</small>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="gbe_offline" value="0">
+            <input type="checkbox" name="gbe_offline" value="1" >
+            Offline Mode (pretend Steam is offline — some games require this)
+        </label>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="gbe_disable_networking" value="0">
+            <input type="checkbox" name="gbe_disable_networking" value="1" >
+            Disable GBE Networking (disables lobbies and Steam networking interfaces)
+        </label>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="gbe_disable_lobby_creation" value="0">
+            <input type="checkbox" name="gbe_disable_lobby_creation" value="1" >
+            Disable Lobby Creation
+        </label>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="gbe_disable_lan_only" value="0">
+            <input type="checkbox" name="gbe_disable_lan_only" value="1" >
+            Disable LAN-Only Restriction (allow external HTTP requests from game)
+        </label>
+    </div>
+
+    <div class="fume-card-subtitle" style="margin-top:14px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--text-secondary);">General</div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="gbe_enable_account_avatar" value="0">
+            <input type="checkbox" name="gbe_enable_account_avatar" value="1" checked>
+            Enable Account Avatar
+        </label>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="gbe_new_app_ticket" value="0">
+            <input type="checkbox" name="gbe_new_app_ticket" value="1" checked>
+            New App Ticket (modern auth ticket format — disable for very old games)
+        </label>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="gbe_gc_token" value="0">
+            <input type="checkbox" name="gbe_gc_token" value="1" checked>
+            Game Coordinator Token (embed GC token inside auth ticket)
+        </label>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="gbe_record_playtime" value="0">
+            <input type="checkbox" name="gbe_record_playtime" value="1" checked>
+            Record Playtime (saves playtime.txt in GSE Saves folder)
+        </label>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="gbe_enable_voice_chat" value="0">
+            <input type="checkbox" name="gbe_enable_voice_chat" value="1" >
+            Enable Experimental Voice Chat (may cause crashes or performance drop)
+        </label>
+    </div>
+
+    <div class="fume-card-subtitle" style="margin-top:14px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--text-secondary);">Overlay</div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="gbe_disable_overlay" value="0">
+            <input type="checkbox" name="gbe_disable_overlay" value="1" >
+            Disable Overlay (global — can be overridden per-game)
+        </label>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">Overlay Hotkey</label>
+        <input type="text" name="gbe_overlay_hotkey" class="fume-input" value="SHIFT+TAB" style="max-width:180px;">
+        <small class="text-muted-2">e.g. SHIFT+TAB, F12</small>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">Hook Delay (seconds)</label>
+        <input type="number" name="gbe_overlay_hook_delay" class="fume-input" min="0" max="30" value="3" style="max-width:100px;">
+        <small class="text-muted-2">Seconds to wait before hooking renderer (increase if overlay crashes)</small>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="gbe_overlay_achievement_notif" value="0">
+            <input type="checkbox" name="gbe_overlay_achievement_notif" value="1" checked>
+            Show Achievement Notifications in Overlay
+        </label>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="gbe_overlay_friend_notif" value="0">
+            <input type="checkbox" name="gbe_overlay_friend_notif" value="1" checked>
+            Show Friend Notifications in Overlay
+        </label>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="gbe_show_console" value="0">
+            <input type="checkbox" name="gbe_show_console" value="1" >
+            Show GBE Console Window in Game
+        </label>
+    </div>
+</div>
+
+<div class="fume-card mb-2" style="margin-top:14px;">
+    <div class="fume-card-title">Window Behavior</div>
+    <div class="fume-form-row">
+        <label class="fume-label">When pressing Close (✕)</label>
+        <select name="close_behavior" class="fume-select" style="max-width:260px;">
+            <option value="tray"  selected>Minimize to tray (keep running)</option>
+            <option value="exit"  >Exit FUME completely</option>
+        </select>
+    </div>
+</div>
+
+<div class="fume-card mb-2" style="margin-top:14px;">
+    <div class="fume-card-title">FUME Overlay</div>
+    <small class="text-muted-2" style="display:block;margin-bottom:10px;">Global hotkey to show/hide FUME on top of any running game. Works in borderless windowed and most fullscreen games.</small>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="checkbox" id="fume-overlay-enabled" checked>
+            Enable overlay hotkey
+        </label>
+    </div>
+    <div class="fume-form-row" id="fume-overlay-hotkey-row" >
+        <label class="fume-label">Hotkey</label>
+        <input type="text" name="fume_overlay_hotkey" id="fume-overlay-hotkey" class="fume-input"
+               value="F9"
+               style="max-width:180px;" placeholder="F9">
+        <small class="text-muted-2">Examples: F9, Ctrl+Shift+G, F10 — Save to apply.</small>
+    </div>
+    <script>
+    document.getElementById('fume-overlay-enabled').addEventListener('change', function() {
+        const row = document.getElementById('fume-overlay-hotkey-row');
+        const input = document.getElementById('fume-overlay-hotkey');
+        row.style.display = this.checked ? '' : 'none';
+        if (!this.checked) input.value = '';
+    });
+    </script>
+</div>
+
+<div class="fume-card mb-2" style="margin-top:14px;">
+    <div class="fume-card-title">Account / Personas</div>
+    <table class="fume-table">
+        <thead>
+            <tr><th>Username</th><th>Persona</th><th>Steam ID</th><th>Active</th></tr>
+        </thead>
+        <tbody>
+                            <tr>
+                    <td>testuser</td>
+                    <td>Test Persona</td>
+                    <td class="text-muted-2">76561197960265729</td>
+                    <td><span class="text-green">Yes</span></td>
+                </tr>
+                    </tbody>
+    </table>
+    <small class="text-muted-2">To add a persona, register a new account from the login screen.</small>
+</div>
+
+<div style="margin-top:18px;">
+    <button type="submit" class="fume-btn primary"><i class="bi bi-save"></i> Save Settings</button>
+</div>
+</form>
+
+<script>
+document.getElementById('settings-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const data = {};
+    for (const [k, v] of fd.entries()) data[k] = v;
+    try {
+        const r = await fetch('/api/settings_save.php', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify(data)
+        });
+        const j = await r.json();
+        window.fumeToast(j.success ? 'Settings saved' : (j.error || 'Failed'), j.success ? 'success' : 'error');
+        if (j.success && data.server_url && window.fumeNotifyServerUrlChanged) {
+            window.fumeNotifyServerUrlChanged(data.server_url);
+        }
+        if (j.success && window.fumeNotifyOverlayHotkeyChanged) {
+            window.fumeNotifyOverlayHotkeyChanged(data.fume_overlay_hotkey || '');
+        }
+        if (j.success && window.fumeWS) {
+            window.fumeWS.send({ type: 'set_close_behavior', behavior: data.close_behavior || 'tray' });
+        }
+    } catch (err) { window.fumeToast('Network error: ' + err.message, 'error'); }
+});
+</script>
+<script src="/assets/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
+<script src="/assets/js/app.js"></script>
+</body></html>

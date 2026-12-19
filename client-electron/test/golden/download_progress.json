@@ -1,0 +1,33 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/download_progress.php",
+    "query": {}
+  },
+  "status": 200,
+  "body": {
+    "downloads": [
+      {
+        "id": 1,
+        "appid": "2001",
+        "name": "Delta Download",
+        "status": "downloading",
+        "downloaded_bytes": 250000,
+        "total_bytes": 1000000,
+        "pct": 25,
+        "error": null
+      },
+      {
+        "id": 2,
+        "appid": "2002",
+        "name": "Epsilon Failed",
+        "status": "error",
+        "downloaded_bytes": 0,
+        "total_bytes": 500000,
+        "pct": 0,
+        "error": "synthetic failure"
+      }
+    ],
+    "ts": 1795620434
+  }
+}

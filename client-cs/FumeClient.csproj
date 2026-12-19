@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>FUME</AssemblyName>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <InformationalVersion>0.9.0</InformationalVersion>
+    <Version>0.9.0</Version>
+    <RootNamespace>Fume</RootNamespace>
+    <ApplicationIcon>FumeClient.ico</ApplicationIcon>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <WebView2LoaderPreference>Static</WebView2LoaderPreference>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.*" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.*" />
+    <PackageReference Include="BCrypt.Net-Next" Version="4.*" />
+    <PackageReference Include="ZstdSharp.Port" Version="0.8.*" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\client-electron\www\assets\**\*" Exclude="..\client-electron\www\assets\**\.omc\**" LogicalName="assets/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\client-electron\tools\UnRAR.exe" LogicalName="tools/UnRAR.exe" />
+    <EmbeddedResource Include="..\client-electron\tools\7za.exe" LogicalName="tools/7za.exe" />
+    <EmbeddedResource Include="..\client-electron\gbe\**\*" LogicalName="gbe/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\client-electron\Logo.png" LogicalName="app/Logo.png" />
+    <EmbeddedResource Include="..\client-electron\Tray.png" LogicalName="app/Tray.png" />
+    <EmbeddedResource Include="..\client-electron\Tray_OK.png" LogicalName="app/Tray_OK.png" />
+    <EmbeddedResource Include="..\client-electron\Tray_warning.png" LogicalName="app/Tray_warning.png" />
+  </ItemGroup>
+
+</Project>

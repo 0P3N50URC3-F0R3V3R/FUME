@@ -1,0 +1,11 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/notif_count.php",
+    "query": {}
+  },
+  "status": 200,
+  "body": {
+    "unread": 1
+  }
+}

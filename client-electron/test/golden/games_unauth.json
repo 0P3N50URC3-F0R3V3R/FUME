@@ -1,0 +1,12 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/games.php",
+    "query": {}
+  },
+  "status": 401,
+  "body": {
+    "success": false,
+    "error": "Not authenticated"
+  }
+}

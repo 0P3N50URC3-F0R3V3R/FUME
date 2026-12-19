@@ -1,0 +1,105 @@
+namespace Fume;
+
+public static class Routes
+{
+    static Result Redir(string page) => Result.Redirect($"/?page={page}");
+
+    static bool IsServerUrl(string u) { u = u.Trim(); return u == "" || System.Text.RegularExpressions.Regex.IsMatch(u, "^https?://", System.Text.RegularExpressions.RegexOptions.IgnoreCase); }
+
+    public static string UiLang(Db db)
+    {
+        var v = db.Get("ui_language", "auto");
+        if (v is "en" or "hu") return v;
+        return System.Globalization.CultureInfo.CurrentUICulture.Name.StartsWith("hu", StringComparison.OrdinalIgnoreCase) ||
+               System.Globalization.CultureInfo.InstalledUICulture.Name.StartsWith("hu", StringComparison.OrdinalIgnoreCase) ? "hu" : "en";
+    }
+
+    static Result Login(Ctx c)
+    {
+        if (c.Method == "POST")
+        {
+            var username = c.Field("username"); var password = c.Field("password");
+            if (Auth.Login(c.Db, username, password)) return Result.Redirect("/?page=library");
+            return Result.OfHtml(Pages.LoginPage("Invalid username or password.", username));
+        }
+        return Result.OfHtml(Pages.LoginPage("", c.Query.GetValueOrDefault("username", "")));
+    }
+
+    static Result Register(Ctx c)
+    {
+        var first = !Auth.AnyUserExists(c.Db);
+        var osLang = UiLang(c.Db) == "hu" ? "hungarian" : "english";
+        if (c.Method != "POST") return Result.OfHtml(Pages.RegisterPage("", first, new() { ["language"] = osLang }));
+        var username = c.Field("username"); var password = c.Field("password"); var confirm = c.Field("confirm"); var email = c.Field("email");
+        var values = new Dictionary<string, string>
+        {
+            ["persona"] = c.Field("persona"), ["server_url"] = c.Field("server_url"), ["language"] = c.Field("language"), ["download_path"] = c.Field("download_path"),
+        };
+        Result Again(string e) => Result.OfHtml(Pages.RegisterPage(e, first, values));
+        if (password != confirm) return Again("Passwords do not match.");
+        var url = values["server_url"].Trim();
+        if (first && url != "" && !IsServerUrl(url)) return Again("Server address must start with http:// or https://");
+        var res = Auth.Register(c.Db, username, password, email != "" ? email : null);
+        if (!res.ok) return Again(res.error ?? "Registration failed.");
+        Auth.Login(c.Db, username, password);
+        if (first)
+        {
+            var persona = values["persona"].Trim();
+            if (persona != "") c.Db.Run("UPDATE users SET persona_name = ? WHERE id = ?", persona.Length > 32 ? persona[..32] : persona, res.userId);
+            if (url != "") { c.Db.Set("server_url", url.TrimEnd('/')); c.Svc.Remote?.SetUrl(url.TrimEnd((char)47)); }
+            var hu = values["language"] == "hungarian";
+            c.Db.Set("language", hu ? "hungarian" : "english");
+            c.Db.Set("ui_language", hu ? "hu" : "en");
+            if (values["download_path"].Trim() != "") c.Db.Set("download_path", values["download_path"].Trim());
+        }
+        return Result.Redirect("/?page=library");
+    }
+
+    static async Task<Result> Index(Ctx c)
+    {
+        var page = (c.Query.GetValueOrDefault("page") ?? "library").Trim().ToLowerInvariant();
+        if (page == "") page = "library";
+        if (page == "logout") { Auth.Logout(c.Db); return Redir("login"); }
+        if (!Auth.AnyUserExists(c.Db) && page != "register") return Redir("register");
+        if (c.User == null && page is not ("login" or "register")) return Redir("login");
+        if (page == "login") return Login(c);
+        if (page == "register") return Register(c);
+
+        var popup = c.Query.GetValueOrDefault("popup") == "1";
+        if (!popup && !Pages.Titles.ContainsKey(page)) page = "library";
+        var rendered = await RenderPage(page, c);
+        if (popup) return Result.OfHtml(Pages.PopupLayout(page, c.User, rendered ?? PagesMore.LibraryFallback(), UiLang(c.Db)), 200);
+        var role = c.Svc.Account?.GetStatus().Role;
+        var title = page == "admin" && role == "admin" ? "Admin" : Pages.Titles.GetValueOrDefault(page, page);
+        return Result.OfHtml(Pages.Layout(title, page, c.User, rendered ?? Pages.NotYetPorted(page), role, c.Db.Get("cover_3d", "1") != "0", UiLang(c.Db), c.Db.Get("notif_sound", "1") != "0"), rendered == null ? 404 : 200);
+    }
+
+    static async Task<string?> RenderPage(string page, Ctx c) => page switch
+    {
+        "library" => Pages.LibraryBody(),
+        "store" => Pages.StoreBody(c.Svc.Remote, c.Db),
+        "downloads" => PagesMore.Downloads(c.Db),
+        "friends" => PagesMore.Friends(c.Db, c.User, c.Query.GetValueOrDefault("popup") == "1"),
+        "logs" => PagesStatic.Logs(),
+        "console" => PagesStatic.Console(),
+        "notifications" => PagesStatic.Notifications(),
+        "chat" => PagesChat.Chat(c.Db, c.Query),
+        "player" => PagesChat.Player(c.Db, c.User, c.Query.GetValueOrDefault("sid", "")),
+        "community" => PagesProfile.Community(c.Db),
+        "profile" => PagesProfile.Profile(c.Db, c.User),
+        "settings" => PagesSettings.Body(c.Svc, c.Db),
+        "admin" => await PagesAdmin.Body(c.Svc, c.User),
+        "game" => GamePage.Body(c.Query.GetValueOrDefault("appid", "").Trim()),
+        _ => null,
+    };
+
+    public static void Register(Router r)
+    {
+        r.Add(["GET", "POST"], "/", Index);
+        r.Add(["GET", "POST"], "/index.php", Index);
+        r.Add(["GET", "POST"], "/login", Login);
+        r.Add(["GET", "POST"], "/register", Register);
+        Api.Register(r);
+        r.Get("/logout", c => { Auth.Logout(c.Db); return Redir("login"); });
+    }
+}

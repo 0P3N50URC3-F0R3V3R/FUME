@@ -1,0 +1,15 @@
+{"t":"start","v":1,"tool":"verify","total":5}
+{"t":"depot","i":1,"n":5,"appid":"2020860","name":"Rush Rally 3"}
+{"t":"progress","appid":"2020860","done":3,"total":3}
+{"t":"depot","i":2,"n":5,"appid":"4400","name":"Old Game"}
+{"t":"progress","appid":"4400","done":13,"total":13}
+{"t":"depot","i":3,"n":5,"appid":"730","name":"Space Salvage"}
+{"t":"progress","appid":"730","done":4,"total":4}
+{"t":"finding","code":"chunk-corrupt","appid":"730","detail":"the chunk does not unpack (ZSTD_error_prefix_unknown)","path":"chunks/82/82396ec9191a22922e88923ef14b5d225e26e7fc2d1571d0d6cd51920f83880b.z","hash":"82396ec9191a22922e88923ef14b5d225e26e7fc2d1571d0d6cd51920f83880b","fix":"quarantine","hides":true}
+{"t":"finding","code":"chunk-missing","appid":"730","detail":"the chunk is missing or empty","path":"chunks/50/5026f8e8d3aade594b17674da02e2b077cf7f278d43a8504ad5fc6574060bd6c.r","hash":"5026f8e8d3aade594b17674da02e2b077cf7f278d43a8504ad5fc6574060bd6c","fix":"hide","hides":true}
+{"t":"finding","code":"unused","appid":"730","detail":"build.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.json is a build list the current build does not use","path":"build.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.json","fix":"prune","hides":false}
+{"t":"depot","i":4,"n":5,"appid":"9100","name":"Empty One"}
+{"t":"finding","code":"row-no-folder","appid":"9100","detail":"the folder depots/9100 is missing","fix":"hide","hides":true}
+{"t":"depot","i":5,"n":5,"appid":"777","name":"(no game in the database)"}
+{"t":"finding","code":"folder-no-row","appid":"777","detail":"the folder depots/777 has no game in the database","fix":"none","hides":false}
+{"t":"done","code":1,"checked":5,"clean":2,"problems":3,"report":"C:\\fume-fixture\\data\\logs\\verify-20000101-000000.txt"}
