@@ -194,12 +194,10 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
     const profiles = createProfiles({ db, dataDir });
     const users = createUsers({ db, settings, onRemove: (id) => { userSaves.removeUser(id); profiles.removeUser(id); } });
 
-    // Seed welcome news if empty
-    if (!db.prepare('SELECT id FROM news LIMIT 1').get()) {
+    if (fresh) {
         db.prepare('INSERT INTO news (title, body, created_at) VALUES (?,?,?)')
           .run('Welcome to FUME', 'FUME LAN gaming platform. Admins add games from the Server page of the FUME client.', Date.now()/1000|0);
     }
-
 
     function depotImages(appid) {
         const rows = db.prepare('SELECT type, filename FROM depot_images WHERE appid=?').all(appid);

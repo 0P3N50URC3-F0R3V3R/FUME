@@ -323,7 +323,7 @@ public sealed class FumeApp
         profiles = new Profiles(Db, dataDir);
         Users = new Users(Db, settings, id => { saves.RemoveUser(id); profiles.RemoveUser(id); });
 
-        if (!Db.Any("SELECT id FROM news LIMIT 1"))
+        if (fresh)
             Db.Run("INSERT INTO news (title, body, created_at) VALUES (?,?,?)", "Welcome to FUME",
                 "FUME LAN gaming platform. Admins add games from the Server page of the FUME client.", Util.Now());
 
