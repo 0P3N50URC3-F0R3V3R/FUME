@@ -120,6 +120,8 @@ The last active admin cannot be banned or demoted.
 | `DELETE /attachments` | | `{success, count}` |
 | `POST /broadcast` | `message` | `{success, sent}`: pushes `server_broadcast` to all connected clients |
 
+Server update endpoints (`GET /admin/api/update`, `POST /admin/api/update/check`, `POST /admin/api/update/install`) are described in [updates.md](updates.md).
+
 ## 3. Client local API
 
 The client serves its pages and `/api/*.php` in-process (`fume://app/` in the Electron client, an equivalent virtual origin in the C# client); it opens no TCP port. Calls need the signed-in local account; without it they answer HTTP 401 `{"success":false,"error":"Not authenticated"}`, except where noted. Most endpoints accept any method; those that change data require POST (405 `POST required` otherwise). Bodies are form encoded, JSON or multipart.
@@ -213,5 +215,8 @@ The page never holds the server token; these endpoints forward to the server's a
 
 ### Push events
 
-The client pushes these to its pages: `chat`, `chat_delete {id}`, `notification {id, type, data, timestamp}`, `gbe_chat`, `gbe_invite`, `gbe_peer_update`.
+The client pushes these to its pages: `chat`, `chat_delete {id}`, `notification {id, type, data, timestamp}`, `gbe_chat`, `gbe_invite`, `gbe_peer_update`, and `update {state, pct, error}` ([updates.md](updates.md)).
 
+### Updater endpoints
+
+`GET update_status.php`, `POST update_check.php` and `POST update_install.php` are specified in [updates.md](updates.md).

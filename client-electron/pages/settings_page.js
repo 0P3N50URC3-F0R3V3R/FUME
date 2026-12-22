@@ -4,6 +4,8 @@ const { html } = require('../core/html');
 const { NONCE } = require('../core/nonce');
 const { settingGet } = require('../core/db');
 
+const VERSION = require('../package.json').version;
+
 const LANGUAGES = [
   'english', 'german', 'french', 'spanish', 'russian', 'schinese', 'tchinese', 'japanese', 'koreana', 'polish',
   'portuguese', 'italian', 'dutch', 'hungarian', 'czech', 'danish', 'finnish', 'norwegian', 'swedish', 'romanian',
@@ -351,6 +353,19 @@ ${identityNote}<form id="settings-form">
         </label>
         <small class="text-muted-2">Colours in cover art move with the mouse. Off while Windows animations are turned off.</small>
     </div>
+
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="full_motion" value="0">
+            <input type="checkbox" name="full_motion" value="1" ${s('full_motion', '0') === '1' ? 'checked' : ''}>
+            Keep 3D and fade effects when Windows animations are off
+        </label>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">Log files to keep</label>
+        <input type="number" name="log_max_files" class="fume-input" min="1" max="100" style="max-width:100px" value="${s('log_max_files', '10')}">
+        <small class="text-muted-2">The oldest log files are deleted at start.</small>
+    </div>
 </div>
 <!-- fume-cover3d:end -->
 
@@ -366,6 +381,36 @@ ${identityNote}<form id="settings-form">
     </div>
 </div>
 <!-- fume-notif-sound:end -->
+
+<!-- fume-updates:start -->
+<div class="fume-card mb-2" style="margin-top:14px;" id="fume-updates">
+    <div class="fume-card-title">Updates</div>
+    <div class="fume-form-row">
+        <label class="fume-label">Installed version</label>
+        <span data-no-i18n id="update-current">${VERSION}</span>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">Updates</label>
+        <select name="update_mode" class="fume-select" style="max-width:260px;">
+            ${[['auto', 'Auto'], ['ask', 'Ask'], ['ignore', 'Ignore'], ['off', 'Off']]
+                .map(([v, label]) => html`<option value="${v}" ${s('update_mode', 'ask') === v ? 'selected' : ''}>${label}</option>`)}
+        </select>
+        <small class="text-muted-2">Checked when FUME starts. Auto installs at once, Ask lets you decide, Ignore only shows it here, Off never checks by itself.</small>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="update_prerelease" value="0">
+            <input type="checkbox" name="update_prerelease" value="1" ${s('update_prerelease', '0') === '1' ? 'checked' : ''}>
+            Include pre-releases
+        </label>
+    </div>
+    <div class="fume-form-row" style="display:flex;gap:8px">
+        <button type="button" class="fume-btn" id="update-check"><i class="bi bi-arrow-repeat"></i> Check now</button>
+        <button type="button" class="fume-btn primary" id="update-install" style="display:none"><i class="bi bi-download"></i> Install and restart</button>
+    </div>
+    <div id="update-status" class="text-muted-2"></div>
+</div>
+<!-- fume-updates:end -->
 
 <div class="fume-card mb-2" style="margin-top:14px;">
     <div class="fume-card-title">Window Behavior</div>

@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL, password_hash TEXT NOT NULL, steam_id TEXT UNIQUE,
     persona_name TEXT, status TEXT DEFAULT 'online', avatar_path TEXT, email TEXT, custom_note TEXT, profile_background TEXT,
-    vpn_ips TEXT DEFAULT '', is_active INTEGER DEFAULT 0, gbe_name TEXT DEFAULT '', epic_name TEXT DEFAULT ''
+    vpn_ips TEXT DEFAULT '', is_active INTEGER DEFAULT 0, gbe_name TEXT DEFAULT '', epic_name TEXT DEFAULT '', emu_epic_id TEXT DEFAULT '', emu_epic_uid TEXT DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS games (
     id INTEGER PRIMARY KEY AUTOINCREMENT, appid TEXT NOT NULL UNIQUE, name TEXT NOT NULL, install_path TEXT, exe_path TEXT,
@@ -48,12 +48,12 @@ CREATE INDEX IF NOT EXISTS idx_lan_seen ON lan_players (last_seen);
 
     public static readonly Dictionary<string, (string col, string def)[]> ColumnMigrations = new()
     {
-        ["users"] = [("gbe_name", "TEXT DEFAULT ''"), ("epic_name", "TEXT DEFAULT ''")],
+        ["users"] = [("gbe_name", "TEXT DEFAULT ''"), ("epic_name", "TEXT DEFAULT ''"), ("emu_epic_id", "TEXT DEFAULT ''"), ("emu_epic_uid", "TEXT DEFAULT ''")],
         ["games"] = [("server_appid", "TEXT"), ("gbe_settings_path", "TEXT DEFAULT ''"), ("description", "TEXT DEFAULT ''"),
             ("genre", "TEXT DEFAULT ''"), ("dev", "TEXT DEFAULT ''"), ("release_year", "INTEGER"), ("logo_path", "TEXT"),
             ("banner_path", "TEXT"), ("metadata_cached", "INTEGER DEFAULT 0"), ("manifest_json", "TEXT"),
             ("update_available", "INTEGER DEFAULT 0"), ("build_id", "TEXT"), ("incomplete", "INTEGER DEFAULT 0"),
-            ("favorite", "INTEGER DEFAULT 0"), ("category", "TEXT DEFAULT ''")],
+            ("favorite", "INTEGER DEFAULT 0"), ("category", "TEXT DEFAULT ''"), ("kind", "TEXT DEFAULT 'game'")],
         ["downloads"] = [("manifest_json", "TEXT"), ("kind", "TEXT"), ("install_root", "TEXT"), ("repaired", "INTEGER DEFAULT 0")],
         ["chat_messages"] = [("attachment_path", "TEXT"), ("attachment_type", "TEXT"), ("attachment_name", "TEXT")],
     };

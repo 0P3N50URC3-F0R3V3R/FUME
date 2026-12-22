@@ -70,20 +70,20 @@ test('chunkLength', () => {
   assert.equal(chunkLength(CHUNK_SIZE + 5, 1), 5);
 });
 
-test('listFolder lists sorted files and empty folders', (t) => {
+test('listFolder lists sorted files and empty folders', async (t) => {
   const root = tmp(t);
   fs.mkdirSync(path.join(root, 'Game', 'data'), { recursive: true });
   fs.mkdirSync(path.join(root, 'Empty', 'Folder'), { recursive: true });
   fs.writeFileSync(path.join(root, 'Game', 'data', 'z.bin'), '12345');
   fs.writeFileSync(path.join(root, 'Game', 'a.exe'), '');
   fs.writeFileSync(path.join(root, 'b.txt'), 'x');
-  const { files, dirs } = listFolder(root);
+  const { files, dirs } = await listFolder(root);
   assert.deepEqual(files.map((f) => [f.path, f.size]), [['Game/a.exe', 0], ['Game/data/z.bin', 5], ['b.txt', 1]]);
   assert.equal(files[2].mtimeMs, fs.statSync(path.join(root, 'b.txt')).mtimeMs);
   assert.deepEqual(dirs, ['Empty/Folder']);
 });
 
-test('listFolder throws on a junction', (t) => {
+test('listFolder throws on a junction', async (t) => {
   const base = tmp(t);
   const root = path.join(base, 'root');
   const outside = path.join(base, 'outside');
@@ -91,22 +91,22 @@ test('listFolder throws on a junction', (t) => {
   fs.mkdirSync(outside);
   const link = path.join(root, 'sub', 'j');
   fs.symlinkSync(outside, link, 'junction');
-  assert.throws(() => listFolder(root), /link.*sub\/j/);
+  await assert.rejects(() => listFolder(root), /link.*sub\/j/);
 });
 
-test('listFolder throws on an unsafe name', (t) => {
+test('listFolder throws on an unsafe name', async (t) => {
   const root = tmp(t);
   const bad = `\\\\?\\${path.join(root, 'bad')}.`;
   fs.writeFileSync(bad, 'x');
   try {
-    assert.throws(() => listFolder(root), /forbidden segment.*bad\./);
+    await assert.rejects(() => listFolder(root), /forbidden segment.*bad\./);
   } finally {
     fs.unlinkSync(bad);
   }
 });
 
 // Electron's own fs would show an .asar file as a folder.
-test('listFolder lists an .asar archive as one file', (t) => {
+test('listFolder lists an .asar archive as one file', async (t) => {
   const root = tmp(t);
   const json = Buffer.from(JSON.stringify({ files: { 'in.txt': { size: 1, offset: '0' } } }));
   const padded = Math.ceil(json.length / 4) * 4;
@@ -119,7 +119,7 @@ test('listFolder lists an .asar archive as one file', (t) => {
   const asar = path.join(root, 'app.asar');
   fs.writeFileSync(asar, Buffer.concat([head, Buffer.from('y')]));
   try {
-    assert.deepEqual(listFolder(root).files.map((f) => [f.path, f.size]), [['app.asar', head.length + 1]]);
+    assert.deepEqual((await listFolder(root)).files.map((f) => [f.path, f.size]), [['app.asar', head.length + 1]]);
   } finally {
     fs.unlinkSync(asar);
   }

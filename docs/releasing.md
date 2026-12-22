@@ -1,6 +1,6 @@
 # Releasing
 
-FUME lives in two repositories. The private Gitea repository keeps everything. The public GitHub repository `0P3N50URC3-F0R3V3R/FUME` gets clean source only, and its Releases carry the binaries.
+FUME lives in two repositories. The private Gitea repository keeps everything. The public GitHub repository `0P3N50URC3-F0R3V3R/FUME` gets clean source only, and its Releases carry the binaries. Programs update themselves from those Releases ([updates.md](updates.md)).
 
 ## Version number
 
@@ -10,7 +10,7 @@ FUME lives in two repositories. The private Gitea repository keeps everything. T
   - `<Version>` and `<InformationalVersion>` in `client-cs/FumeClient.csproj`, `server-cs/FumeServer.csproj` and `tools-cs/FumeDepotTools.csproj` (plus `IncludeSourceRevisionInInformationalVersion=false`, so the assembly version is exactly the release version);
   - `VERSION` itself.
 - It rejects an invalid version and leaves everything untouched. Running it again changes nothing.
-- Pre-release rules: `0.2.0-rc.1` is lower than `0.2.0`; identifiers compare one by one, numbers before words. A release whose version has a pre-release part is published as a GitHub pre-release and is only offered to programs with **Include pre-releases** turned on.
+- Pre-release rules, which the updater relies on: `0.2.0-rc.1` is lower than `0.2.0`; identifiers compare one by one, numbers before words. A release whose version has a pre-release part is published as a GitHub pre-release and is only offered to programs with **Include pre-releases** turned on.
 
 ## Release assets
 

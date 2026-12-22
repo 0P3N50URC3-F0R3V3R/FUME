@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Net.WebSockets;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -67,9 +68,36 @@ public static class Program
         int port = int.TryParse(portText, out var pp) ? pp : 7070;
         var discoveryPort = Config.DiscoveryPortSetting(dataDir, Environment.GetEnvironmentVariable("DISCOVERY_PORT"));
         Log.Configure(Config.LogLevelSetting(dataDir), Path.Combine(dataDir, "logs", "server.log"));
+        Log.MaxFiles = Config.LogFilesSetting(dataDir);
+
+        var done = new TaskCompletionSource();
+        int stopping = 0;
+        FumeApp? running = null;
+        async void Stop()
+        {
+            if (Interlocked.Exchange(ref stopping, 1) == 1) Environment.Exit(1);
+            try { if (running != null) await running.Close(); Log.Info("Server stopped"); }
+            catch (Exception e) { Log.Error("Shutdown failed:", e); }
+            done.TrySetResult();
+        }
+        var exe = Environment.ProcessPath!;
+        // Read once: the mode and the pre-release switch apply from the next start.
+        var updates = Config.Updates(dataDir);
+        var updater = new UpdateManager(new UpdateManager.Options
+        {
+            Product = "server-dotnet",
+            Version = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0",
+            AppDir = Path.GetDirectoryName(exe)!,
+            Api = Environment.GetEnvironmentVariable("FUME_UPDATE_API"),
+            Settings = () => updates.Settings,
+            Exit = Stop,
+            RelaunchArgs = () => args,
+            Log = (level, message) => { if (level == "warn") Log.Warn(message); else Log.Info(message); },
+        });
+        if (updates.Settings.Mode == "auto" && await updater.Startup()) { await done.Task; return 0; }
 
         FumeApp app;
-        try { app = await FumeApp.Create(dataDir, port, discoveryPort); }
+        try { app = running = await FumeApp.Create(dataDir, port, discoveryPort); app.Updater = updater; app.UpdateSources = (updates.ModeSource, updates.PrereleaseSource); }
         catch (IOException e) when (e.Message.Contains("address already in use", StringComparison.OrdinalIgnoreCase) || e.InnerException is SocketException { SocketErrorCode: SocketError.AddressAlreadyInUse })
         {
             throw new ExpectedError($"Port {port} in use. Try another one: FumeServer.exe {port + 1}");
@@ -84,15 +112,11 @@ public static class Program
         Console.WriteLine($"Data dir:   {dataDir}");
         Log.Info($"Server started on port {app.Port}");
 
-        var done = new TaskCompletionSource();
-        int stopping = 0;
-        async void Stop()
+        _ = Task.Run(async () =>
         {
-            if (Interlocked.Exchange(ref stopping, 1) == 1) Environment.Exit(1);
-            try { await app.Close(); Log.Info("Server stopped"); }
-            catch (Exception e) { Log.Error("Shutdown failed:", e); }
-            done.TrySetResult();
-        }
+            try { await updater.Startup(_ => { Log.Info("Install the update from the Server page of the FUME client."); return Task.CompletedTask; }); }
+            catch (Exception e) { Log.Warn("Update check failed: " + e.Message); }
+        });
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; Stop(); };
         AppDomain.CurrentDomain.ProcessExit += (_, _) => { if (Interlocked.Exchange(ref stopping, 1) == 0) try { app.Close().Wait(3000); } catch { } };
 
@@ -249,6 +273,8 @@ public sealed class FumeApp
     public readonly string DataDir;
     public readonly Db Db;
     public readonly Users Users;
+    public UpdateManager? Updater;
+    public (string Mode, string Prerelease) UpdateSources;
     public int Port { get; private set; }
     public int? DiscoveryPort { get; private set; }
     public int ClientCount => sockets.Count;
@@ -258,6 +284,8 @@ public sealed class FumeApp
     readonly Depots depots;
     readonly string attachmentsDir;
     readonly UserSaves saves;
+    readonly Profiles profiles;
+    readonly RateLimiter profileLimit = new(600, 60_000);
     readonly DepotMeta depotMeta;
     readonly WebApplication web;
     readonly ConcurrentDictionary<WebSocket, SemaphoreSlim> sockets = new();
@@ -292,7 +320,8 @@ public sealed class FumeApp
         settings.Registration = cfg.Registration;
         settings.LanChat = cfg.LanChat;
         saves = new UserSaves(Db, dataDir, cfg.SaveMaxUploadMb, cfg.SaveMaxAccountMb, cfg.SaveMaxTotalMb);
-        Users = new Users(Db, settings, id => saves.RemoveUser(id));
+        profiles = new Profiles(Db, dataDir);
+        Users = new Users(Db, settings, id => { saves.RemoveUser(id); profiles.RemoveUser(id); });
 
         if (!Db.Any("SELECT id FROM news LIMIT 1"))
             Db.Run("INSERT INTO news (title, body, created_at) VALUES (?,?,?)", "Welcome to FUME",
@@ -435,7 +464,7 @@ public sealed class FumeApp
         {
             ["appid"] = appid, ["name"] = d["name"], ["version"] = d["version"], ["description"] = d["description"],
             ["file_size"] = d["file_size"], ["rar_filename"] = d["rar_filename"], ["dev"] = d["dev"], ["genre"] = d["genre"],
-            ["release_year"] = d["release_year"], ["is_active"] = d.L("is_active") == 1, ["upload_date"] = d["upload_date"],
+            ["release_year"] = d["release_year"], ["kind"] = d.SN("kind") == "tool" ? "tool" : "game", ["is_active"] = d.L("is_active") == 1, ["upload_date"] = d["upload_date"],
             ["multiplayer"] = d.L("multiplayer") == 1, ["multiplayer_type"] = d["multiplayer_type"], ["creators"] = d["creators"],
             ["collection"] = d["collection"], ["engine"] = d["engine"],
             ["launch_commands"] = Manifest.ParseJsonArray(d.SN("launch_commands_json")),
@@ -684,6 +713,7 @@ public sealed class FumeApp
         web.MapGet("/api/{action}", async c => await HandleAction(c, RV(c, "action")));
 
         MapSaves();
+        MapProfiles();
         MapChat();
         MapAdmin();
     }
@@ -929,6 +959,70 @@ public sealed class FumeApp
         });
     }
 
+    // ── player profiles ──
+
+    void MapProfiles()
+    {
+        async Task<Users.SessionUser?> Auth(HttpContext c)
+        {
+            var wait = profileLimit.Take(Ip(c));
+            if (wait != 0) { await Drain(c.Request); await TooMany(c, wait); return null; }
+            var user = SessionOf(c);
+            if (user == null) { await Drain(c.Request); await Fail(c, 401, "Sign in required"); }
+            return user;
+        }
+        static long Id(HttpContext c) => long.TryParse(RV(c, "id"), out var id) ? id : 0;
+
+        web.MapGet("/api/profile", async c =>
+        {
+            var user = await Auth(c); if (user == null) return;
+            await Ok(c, new() { ["profile"] = profiles.Full(user.Id) });
+        });
+        web.MapPut("/api/profile", async c =>
+        {
+            var user = await Auth(c); if (user == null) return;
+            var body = await Body(c, 512 * 1024); if (body == null) return;
+            profiles.Save(user.Id, body);
+            await Ok(c);
+        });
+        web.MapPut("/api/profile/avatar", async c =>
+        {
+            var user = await Auth(c); if (user == null) return;
+            using var ms = new MemoryStream();
+            var buffer = new byte[81920]; int n;
+            while ((n = await c.Request.Body.ReadAsync(buffer)) > 0)
+            {
+                if (ms.Length + n > Profiles.MaxAvatar) { await Drain(c.Request); await Fail(c, 413, "request entity too large"); return; }
+                ms.Write(buffer, 0, n);
+            }
+            var bytes = ms.ToArray();
+            if (Profiles.ImageType(bytes) == null) { await Fail(c, 400, "Invalid image file"); return; }
+            profiles.SaveAvatar(user.Id, bytes);
+            await Ok(c);
+        });
+        web.MapGet("/api/users", async c =>
+        {
+            if (await Auth(c) == null) return;
+            await Ok(c, new() { ["users"] = profiles.Search(Q(c, "q") ?? "") });
+        });
+        web.MapGet("/api/users/{id}", async c =>
+        {
+            if (await Auth(c) == null) return;
+            if (profiles.Full(Id(c)) is { } found) await Ok(c, new() { ["user"] = found });
+            else await Fail(c, 404, "Unknown player");
+        });
+        web.MapGet("/api/users/{id}/avatar", async c =>
+        {
+            if (await Auth(c) == null) return;
+            var bytes = profiles.Avatar(Id(c));
+            if (bytes == null) { await Fail(c, 404, "No avatar"); return; }
+            c.Response.Headers.CacheControl = "no-store";
+            c.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            c.Response.ContentType = Profiles.ImageType(bytes) ?? "application/octet-stream";
+            await c.Response.Body.WriteAsync(bytes);
+        });
+    }
+
     // ── chat ──
 
     void MapChat()
@@ -1125,13 +1219,15 @@ public sealed class FumeApp
             {
                 if (ia.ValueKind != JsonValueKind.Number || !ia.TryGetInt64(out active) || (active != 0 && active != 1)) { await Fail(c, 400, "is_active must be 0 or 1"); return; }
             }
+            var kind = J.Get(b, "kind") is { } k ? J.AsString(k) : "game";
+            if (kind is not ("game" or "tool")) { await Fail(c, 400, "kind must be game or tool"); return; }
             var taken = Db.One("SELECT appid FROM depots WHERE appid=? COLLATE NOCASE", appidS);
             if (taken != null) { await Reply(c, 200, new Dictionary<string, object?> { ["success"] = false, ["error"] = taken.S("appid") == appidS ? "appid exists" : $"appid exists as {taken.S("appid")}" }); return; }
             object? Or(string k) => J.Truthy(J.Get(b, k)) ? J.Bind(J.Get(b, k)!.Value) : "";
             var ry = J.Get(b, "release_year");
             object? year = J.Truthy(ry) ? J.ParseInt(ry!.Value) : null;
-            Db.Run(@"INSERT INTO depots (appid,name,version,description,dev,genre,release_year,upload_date,is_active) VALUES (?,?,?,?,?,?,?,?,?)",
-                appidS, J.Bind(name!.Value), Or("version"), Or("description"), Or("dev"), Or("genre"), year, Util.Now(), active);
+            Db.Run(@"INSERT INTO depots (appid,name,version,description,dev,genre,release_year,upload_date,is_active,kind) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                appidS, J.Bind(name!.Value), Or("version"), Or("description"), Or("dev"), Or("genre"), year, Util.Now(), active, kind);
             Directory.CreateDirectory(depots.Path(appidS!, "images"));
             Log.Info($"Game added: {appidS} {J.Str(J.Bind(name.Value))}");
             GameChanged(appidS!);
@@ -1142,13 +1238,14 @@ public sealed class FumeApp
         {
             var appid = RV(c, "appid");
             string[] fields = ["name", "version", "description", "dev", "genre", "release_year", "launch_commands_json", "gbe_settings_path",
-                "gbe_listen_port", "gbe_offline", "multiplayer", "multiplayer_type", "creators", "collection", "engine", "is_active",
+                "gbe_listen_port", "gbe_offline", "multiplayer", "multiplayer_type", "creators", "collection", "engine", "is_active", "kind",
                 "install_steps_json", "save_paths_json", "nemir_settings_path"];
             if (J.Get(b, "nemir_settings_path") is { } nemir)
             {
                 var badDir = nemir.ValueKind == JsonValueKind.String ? DepotFiles.DirError(nemir.GetString()) : DepotFiles.DirError(null);
                 if (badDir != null) { await Fail(c, 400, badDir); return; }
             }
+            if (J.Get(b, "kind") is { } kv && J.AsString(kv) is not ("game" or "tool")) { await Fail(c, 400, "kind must be game or tool"); return; }
             var updates = new List<string>(); var vals = new List<object?>();
             foreach (var f in fields)
             {
@@ -1230,7 +1327,7 @@ public sealed class FumeApp
             var appid = RV(c, "appid"); var type = RV(c, "type");
             var imgDir = depots.Path(appid, "images");
             var up = await ReadMultipart(c, "image", imgDir, ".tmp", long.MaxValue,
-                n => type == "trailer" ? (Util.ImageExt(n) == ".mp4" ? null : "The video must be an .mp4 file")
+                n => Util.VideoTypes.Contains(type) ? (Util.ImageExt(n) == ".mp4" ? null : "The video must be an .mp4 file")
                     : Util.ImageExts.Contains(Util.ImageExt(n)) ? null : "Image must be png, jpg, jpeg, gif, webp, bmp or ico");
             if (up.Error != null) { await Fail(c, 400, up.Error); return; }
             if (up.TempPath == null) { await Fail(c, 400, "No file"); return; }
@@ -1275,6 +1372,8 @@ public sealed class FumeApp
             Task Refuse(int status, string error) => Fail(c, status, error);
             bool Known() => Db.Any("SELECT 1 FROM depots WHERE appid=?", appid);
             if (!Known()) { await Refuse(404, "Game not found"); return; }
+            var slot = J.Truthy(J.Get(b, "slot")) ? J.AsString(J.Get(b, "slot"))! : "trailer";
+            if (!Util.VideoTypes.Contains(slot)) { await Refuse(400, "Invalid image type"); return; }
             if (!trailersBusy.TryAdd(appid, true)) { await Refuse(409, "A trailer for this game is already downloading"); return; }
             var dir = depots.Path(appid, "images");
             var temp = Path.Combine(dir, $"trailer.{Guid.NewGuid():N}.tmp");
@@ -1283,11 +1382,11 @@ public sealed class FumeApp
                 Directory.CreateDirectory(dir);
                 await Trailer.Save(J.Truthy(J.Get(b, "url")) ? J.AsString(J.Get(b, "url"))! : "", temp);
                 if (!Known()) { await Refuse(404, "Game not found"); return; }
-                File.Move(temp, Path.Combine(dir, "trailer.mp4"), true);
-                Db.Run("INSERT OR REPLACE INTO depot_images (appid,type,filename) VALUES (?,?,?)", appid, "trailer", "trailer.mp4");
+                File.Move(temp, Path.Combine(dir, slot + ".mp4"), true);
+                Db.Run("INSERT OR REPLACE INTO depot_images (appid,type,filename) VALUES (?,?,?)", appid, slot, slot + ".mp4");
                 Log.Info($"Trailer saved: {appid}");
                 GameChanged(appid);
-                await Ok(c, new() { ["url"] = $"/data/depots/{appid}/images/trailer.mp4" });
+                await Ok(c, new() { ["url"] = $"/data/depots/{appid}/images/{slot}.mp4" });
             }
             catch (Trailer.Failure e) { await Refuse(e.Status, e.Message); }
             finally
@@ -1335,6 +1434,22 @@ public sealed class FumeApp
             if (patch.TryGetValue("registration", out var rg)) settings.Registration = (string)rg!;
             if (patch.TryGetValue("lanChat", out var lc)) settings.LanChat = (bool)lc!;
             await Reply(c, 200, SettingsReply());
+        });
+
+        Dictionary<string, object?> UpdateReply()
+        {
+            var o = Updater!.Status();
+            o["success"] = true; o["modeSource"] = UpdateSources.Mode; o["prereleaseSource"] = UpdateSources.Prerelease;
+            return o;
+        }
+        Route("GET", "/update", Json10, async (c, b) => await Reply(c, 200, UpdateReply()));
+        Route("POST", "/update/check", Json10, async (c, b) => { await Updater!.Check(); await Reply(c, 200, UpdateReply()); });
+        // Answers at once: the server leaves when it has staged the update, and the page polls GET /update.
+        Route("POST", "/update/install", Json10, async (c, b) =>
+        {
+            try { _ = Updater!.Install().ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted); }
+            catch (UpdateException e) { await Fail(c, 400, e.Message); return; }
+            await Ok(c);
         });
 
         // chat management

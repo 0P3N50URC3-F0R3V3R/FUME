@@ -168,7 +168,7 @@ const configDir = (content) => {
     return { d, file, drop: () => fs.rmSync(d, { recursive: true, force: true }) };
 };
 const CLOSED = { adminPass: 'keep-me', registration: 'closed', lanChat: false, discovery_port: 5002, server_name: 'Box', attachment_max_total_mb: 2048,
-    server_id: '0123456789abcdef0123456789abcdef', log_level: 'info', save_max_upload_mb: 256, save_max_account_mb: 1024, save_max_total_mb: 20480 };
+    server_id: '0123456789abcdef0123456789abcdef', log_level: 'info', save_max_upload_mb: 256, save_max_account_mb: 1024, save_max_total_mb: 20480, update_mode: 'ask', update_prerelease: 0 };
 
 test('a BOM-prefixed config keeps registration closed and the password', async () => {
     const { loadConfig, discoveryPortSetting, saveSettings } = require('../src/config');

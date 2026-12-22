@@ -24,6 +24,20 @@
     const featured = document.getElementById('store-featured');
     const sortEl  = document.getElementById('store-sort');
     const pagerEl = document.getElementById('store-pager');
+    const pagers = [document.getElementById('store-pager-top'), pagerEl].filter(Boolean);
+    const toolsEl = document.getElementById('store-tools');
+    let toolsOnly = window.localStorage?.getItem('fume.storeTools') === '1';
+    const shown = () => allGames.filter(g => (g.kind === 'tool') === toolsOnly);
+    if (toolsEl) {
+        toolsEl.checked = toolsOnly;
+        toolsEl.addEventListener('change', () => {
+            toolsOnly = toolsEl.checked;
+            window.localStorage?.setItem('fume.storeTools', toolsOnly ? '1' : '0');
+            currentPage = 0;
+            buildGenreFilter();
+            renderStore();
+        });
+    }
 
     async function applyGames(games, online) {
         if (offline) offline.style.display = online ? 'none' : 'block';
@@ -88,7 +102,7 @@
     function buildGenreFilter() {
         const genresEl = document.getElementById('store-genres');
         if (!genresEl) return;
-        const genres = window.fumeGenres(allGames.map(g => g.genre || '').join(';')).sort((a, b) => a.localeCompare(b));
+        const genres = window.fumeGenres(shown().map(g => g.genre || '').join(';')).sort((a, b) => a.localeCompare(b));
         if (!genres.some(g => g.toLowerCase() === currentGenre)) currentGenre = 'all';
         const active = g => (g === currentGenre ? ' active' : '');
         genresEl.innerHTML = `<button class="fume-btn${active('all')}" data-genre="all">All</button>` +
@@ -131,7 +145,7 @@
 
     function renderStore() {
         if (!allGames.length) return;
-        let list = allGames;
+        let list = shown();
         if (currentGenre !== 'all') {
             list = list.filter(g => window.fumeGenres(g.genre).some(x => x.toLowerCase() === currentGenre));
         }
@@ -222,14 +236,25 @@
 
     function renderPager(total) {
         pageCount = Math.ceil(total / PAGE_SIZE);
-        if (!pagerEl) return;
         const pages = pageCount;
-        pagerEl.hidden = pages <= 1;
-        if (pages <= 1) return;
-        pagerEl.innerHTML = `<button type="button" class="fume-btn" data-go="${currentPage - 1}"${currentPage <= 0 ? ' disabled' : ''}>Prev</button>` +
-            `<span>Page ${currentPage + 1} of ${pages} (${total} games)</span>` +
-            `<button type="button" class="fume-btn" data-go="${currentPage + 1}"${currentPage >= pages - 1 ? ' disabled' : ''}>Next</button>`;
-        pagerEl.querySelectorAll('[data-go]').forEach(btn => btn.addEventListener('click', () => goToPage(Number(btn.getAttribute('data-go')))));
+        const button = (to, label, title, off, current) =>
+            `<button type="button" class="fume-btn${current ? ' active' : ''}" data-go="${to}"${title ? ` title="${title}"` : ''}${off ? ' disabled' : ''}>${label}</button>`;
+        const first = currentPage <= 0;
+        const last = currentPage >= pages - 1;
+        const markup = pages <= 1 ? '' : button(0, '&laquo;', 'First page', first) + button(currentPage - 1, '&lsaquo;', 'Previous page', first) +
+            window.fumePageList(currentPage, pages).map(n => (n === null ? '<span>&hellip;</span>' : button(n, n + 1, '', false, n === currentPage))).join('') +
+            button(currentPage + 1, '&rsaquo;', 'Next page', last) + button(pages - 1, '&raquo;', 'Last page', last) +
+            `<input type="number" class="fume-input fume-pager-jump" min="1" max="${pages}" placeholder="Go to" aria-label="Go to page">` +
+            `<span>Page ${currentPage + 1} of ${pages} (${total} games)</span>`;
+        for (const el of pagers) {
+            el.hidden = pages <= 1;
+            el.innerHTML = markup;
+            el.querySelectorAll('[data-go]').forEach(btn => btn.addEventListener('click', () => goToPage(Number(btn.getAttribute('data-go')))));
+            el.querySelectorAll('.fume-pager-jump').forEach(box => box.addEventListener('change', () => {
+                const n = Math.round(Number(box.value));
+                if (n >= 1) goToPage(Math.min(n, pages) - 1);
+            }));
+        }
     }
 
     function openGame(appid) {

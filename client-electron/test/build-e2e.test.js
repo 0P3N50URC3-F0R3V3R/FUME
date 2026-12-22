@@ -99,7 +99,7 @@ test.after(async () => {
 async function upload() {
   events.length = 0;
   puts.length = 0;
-  assert.deepEqual(uploader.start('e2e', SOURCE), { ok: true });
+  assert.deepEqual(await uploader.start('e2e', SOURCE), { ok: true });
   const end = await waitFor(() => events.find((e) => ['done', 'error', 'cancelled'].includes(e.status)), 60000);
   assert.equal(end.status, 'done', end.error);
 }

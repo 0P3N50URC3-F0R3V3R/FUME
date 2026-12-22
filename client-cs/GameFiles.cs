@@ -224,6 +224,15 @@ public static class Identity
         try { return ((ReadNemir(file).doc as JsonObject)?["EOSEmu"] as JsonObject)?["User"] as JsonObject ?? []; } catch { return []; }
     }
 
+    // The player's own IDs from the profile win over the per-game pair.
+    public static Row OwnIds(Row user, Row pair)
+    {
+        var row = new Row();
+        row["epic_id"] = IsId(user.SN("emu_epic_id")) ? user.S("emu_epic_id") : pair.S("epic_id");
+        row["epic_product_id"] = IsId(user.SN("emu_epic_uid")) ? user.S("emu_epic_uid") : pair.S("epic_product_id");
+        return row;
+    }
+
     public static Row EnsureGameIdentity(Db db, string appid, string? adoptFrom = null)
     {
         var row = IdRow(db, appid);

@@ -42,6 +42,17 @@ const COVER3D_BLOCK = /<!-- fume-cover3d:start -->[\s\S]*?<!-- fume-cover3d:end 
 // And for the notification sound.
 const NOTIF_SOUND_BLOCK = /<!-- fume-notif-sound:start -->[\s\S]*?<!-- fume-notif-sound:end -->/g;
 
+// And for the Epic IDs on the profile.
+const EPICIDS_BLOCK = /<!-- fume-epicids:start -->[\s\S]*?<!-- fume-epicids:end -->/g;
+
+const PROFILE_UPDATE_BLOCK = /<!-- fume-profile-update:start -->[\s\S]*?<!-- fume-profile-update:end -->/g;
+
+const PLAYTIME_BLOCK = /<!-- fume-playtime:start -->[\s\S]*?<!-- fume-playtime:end -->/g;
+const PLAYERS_BLOCK = /<!-- fume-players:start -->[\s\S]*?<!-- fume-players:end -->/g;
+
+// And for the updater.
+const UPDATES_BLOCK = /<!-- fume-updates:start -->[\s\S]*?<!-- fume-updates:end -->/g;
+
 // The frame around a page is no longer the PHP one (frame.test.js covers it); popups are compared whole.
 const MAIN = /<main class="fume-content" id="main-content">[\s\S]*<\/main>/;
 
@@ -60,14 +71,15 @@ const MAINT_BLOCK = /<!-- fume-maint:start -->[\s\S]*?<!-- fume-maint:end -->/g;
 function stripDeviations(slug, page) {
   // Translation markers and, on a Hungarian system, the translation script.
   page = page.replaceAll(' data-no-i18n', '').replace(/<script src="\/assets\/js\/i18n\.js"><\/script>\s*/g, '');
-  page = page.replace(MAINT_BLOCK, '');
+  page = page.replace(MAINT_BLOCK, '').replace(/<!-- fume-(tools|kind):start -->[\s\S]*?<!-- fume-\1:end -->/g, '');
   // Player names link to their profile.
   page = page.replace(/<a class="fume-profile-link" href="[^"]*">([\s\S]*?)<\/a>/g, '$1');
   const playing = page.match(PLAYING_BLOCK) || [];
   assert.equal(playing.length, slug === 'community' ? 1 : 0, 'playing block count');
-  page = page.replace(PLAYING_BLOCK, '');
+  page = page.replace(PLAYING_BLOCK, '').replace(PLAYERS_BLOCK, '');
   const blocks = page.match(DISCOVER_BLOCK) || [];
   assert.equal(blocks.length, slug === 'settings' ? 1 : 0, 'discover block count');
+  if (slug === 'profile') return page.replace(EPICIDS_BLOCK, '').replace(PROFILE_UPDATE_BLOCK, '').replace(PLAYTIME_BLOCK, '');
   if (slug !== 'settings') return page;
   assert.match(blocks[0], /id="fume-find-server"/);
   assert.ok(blocks[0].includes('/api/discover.php'));
@@ -83,7 +95,11 @@ function stripDeviations(slug, page) {
   const notifSound = page.match(NOTIF_SOUND_BLOCK) || [];
   assert.equal(notifSound.length, 1, 'notif sound block count');
   assert.match(notifSound[0], /name="notif_sound"/);
-  return page.replace(DISCOVER_BLOCK, '').replace(LOCATIONS_BLOCK, '').replace(SAVE_SYNC_BLOCK, '').replace(COVER3D_BLOCK, '').replace(NOTIF_SOUND_BLOCK, '');
+  const updates = page.match(UPDATES_BLOCK) || [];
+  assert.equal(updates.length, 1, 'updates block count');
+  assert.match(updates[0], /name="update_mode"/);
+  assert.match(updates[0], /name="update_prerelease"/);
+  return page.replace(DISCOVER_BLOCK, '').replace(LOCATIONS_BLOCK, '').replace(SAVE_SYNC_BLOCK, '').replace(COVER3D_BLOCK, '').replace(NOTIF_SOUND_BLOCK, '').replace(UPDATES_BLOCK, '');
 }
 
 // Golden HTML was captured from the retired PHP app against the same synthetic seed.
@@ -93,7 +109,7 @@ for (const [name, qs, slug, custom] of CASES) {
     if (custom) customize(db);
     const res = await call('GET', '/?' + qs);
     assert.equal(res.status, 200);
-    const got = normalizeHtml(stripDeviations(slug, content(name, await res.text())));
+    const got = normalizeHtml(stripDeviations(slug, content(name, await res.text()))).split(`FUME ${require('../package.json').version}`).join('FUME 1.0.0').split(`FUME Console ${require('../package.json').version}`).join('FUME Console 1.0.0');
     const want = deviate(name, slug, normalizeHtml(content(name, fs.readFileSync(path.join(GOLDEN, `${name}.html`), 'utf8'))));
     assert.equal(got, want);
   });

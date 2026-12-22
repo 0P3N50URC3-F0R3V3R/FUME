@@ -30,6 +30,8 @@ const migrations = [
         addColumn(db, 'depots', 'build_id', 'TEXT');
         addColumn(db, 'depots', 'install_size', 'INTEGER DEFAULT 0');
     },
+    // Tools (dedicated servers, modding tools) are listed apart from games.
+    db => addColumn(db, 'depots', 'kind', "TEXT DEFAULT 'game'"),
 ];
 
 function runMigrations(db, { fresh = false } = {}) {

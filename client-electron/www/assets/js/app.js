@@ -29,6 +29,15 @@
     }
     window.fumeEscape = escapeHtml;
 
+    // Page numbers (from 0) a pager offers: both ends and two on each side of the current one; null is a gap.
+    window.fumePageList = (page, pages) => {
+        const near = [...Array(pages).keys()].filter(n => n === 0 || n === pages - 1 || Math.abs(n - page) <= 2);
+        return near.flatMap((n, i) => {
+            const skipped = i ? n - near[i - 1] - 1 : 0;
+            return skipped === 0 ? [n] : skipped === 1 ? [n - 1, n] : [null, n];
+        });
+    };
+
     // Server-supplied rich text. The output is built from scratch: only these tags, never with
     // attributes, and everything else is escaped text, so it is safe to assign to innerHTML.
     const SAFE_TAGS = new Set(['h1', 'h2', 'blockquote', 'b', 'i', 'u', 'em', 'strong', 'br', 'p', 'ul', 'ol', 'li', 'h3', 'h4', 'code']);

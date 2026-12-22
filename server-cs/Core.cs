@@ -20,6 +20,18 @@ public static class Log
     static string? file;
     static long maxBytes = 10 * 1024 * 1024;
     static readonly object gate = new();
+    public static int MaxFiles = 5;
+
+    // server.log -> .1 -> .2 ...; MaxFiles counts the current file too.
+    static void Rotate()
+    {
+        var last = MaxFiles - 1;
+        for (var i = last + 1; File.Exists($"{file}.{i}"); i++) File.Delete($"{file}.{i}");
+        if (last == 0) { File.Delete(file!); return; }
+        File.Delete($"{file}.{last}");
+        for (var i = last - 1; i > 0; i--) if (File.Exists($"{file}.{i}")) File.Move($"{file}.{i}", $"{file}.{i + 1}");
+        File.Move(file!, file + ".1", true);
+    }
 
     public static string Level => level;
     public static bool SetLevel(string l)
@@ -46,7 +58,7 @@ public static class Log
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(file)!);
                 var fi = new FileInfo(file);
-                if (fi.Exists && fi.Length > 0 && fi.Length + line.Length > maxBytes) File.Move(file, file + ".1", true);
+                if (fi.Exists && fi.Length > 0 && fi.Length + line.Length > maxBytes) Rotate();
                 File.AppendAllText(file, line + "\n");
             }
             catch { }
@@ -287,6 +299,10 @@ CREATE TABLE IF NOT EXISTS sessions (
     user_id    INTEGER NOT NULL,
     expires_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS user_profiles (
+    user_id INTEGER PRIMARY KEY, persona TEXT DEFAULT '', bio TEXT DEFAULT '', steam_id TEXT DEFAULT '', epic_id TEXT DEFAULT '',
+    epic_uid TEXT DEFAULT '', games_json TEXT DEFAULT '[]', total INTEGER DEFAULT 0, updated INTEGER DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS user_saves (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id    INTEGER NOT NULL,
@@ -354,6 +370,8 @@ CREATE TABLE IF NOT EXISTS chat_messages (
                 AddColumn(db, "depots", "build_id", "TEXT");
                 AddColumn(db, "depots", "install_size", "INTEGER DEFAULT 0");
             },
+            // Tools (dedicated servers, modding tools) are listed apart from games.
+            () => AddColumn(db, "depots", "kind", "TEXT DEFAULT 'game'"),
         };
         var v = db.UserVersion();
         while (v < migrations.Count)
@@ -435,8 +453,10 @@ public static class Util
         return System.Text.RegularExpressions.Regex.IsMatch(s, @"^(\d{1,12}|[A-Za-z]{2,12}_\d{1,12})$");
     }
 
+    // A game has up to five videos.
+    public static readonly string[] VideoTypes = ["trailer", "trailer2", "trailer3", "trailer4", "trailer5"];
     public static readonly string[] ImageTypes = ["icon", "cover", "background", "logo", "banner", "depth",
-        "screenshot1", "screenshot2", "screenshot3", "screenshot4", "screenshot5", "screenshot6", "trailer"];
+        "screenshot1", "screenshot2", "screenshot3", "screenshot4", "screenshot5", "screenshot6", .. VideoTypes];
     public static readonly string[] ImageExts = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico"];
     public static bool SafeImageType(string? s) => s != null && ImageTypes.Contains(s);
     public static string ImageExt(string name)
@@ -444,7 +464,7 @@ public static class Util
         var n = Path.GetFileName(name.Replace('\\', '/'));
         return n.LastIndexOf('.') <= 0 ? "" : Path.GetExtension(n).ToLowerInvariant();
     }
-    public static bool SafeImageName(string? s) => s != null && s.IndexOfAny(['\\', '/', ':', '\0']) < 0 && (ImageExts.Contains(ImageExt(s)) || s == "trailer.mp4");
+    public static bool SafeImageName(string? s) => s != null && s.IndexOfAny(['\\', '/', ':', '\0']) < 0 && (ImageExts.Contains(ImageExt(s)) || System.Text.RegularExpressions.Regex.IsMatch(s, @"^trailer[2-5]?\.mp4$"));
 
     public static string FmtBytes(long b)
     {

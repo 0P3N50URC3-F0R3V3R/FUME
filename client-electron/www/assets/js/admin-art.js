@@ -43,7 +43,7 @@
 
     // game(): { appid, name }. used(slot, url) is told what is now on the server (for a picture, its thumbnail).
     // freeShots(): the screenshot slots with no picture.
-    function panel(h, { game, used, freeShots }) {
+    function panel(h, { game, used, freeShots, freeVideo }) {
         const { el, button, note, input, select } = h;
         const box = el('div');
         const results = el('div');
@@ -125,14 +125,16 @@
             const save = button('Use this trailer', async () => {
                 if (!chosen) return window.fumeToast('Pick a trailer first', 'error');
                 const { url } = chosen;
+                const slot = freeVideo ? freeVideo() : 'trailer';
+                if (!slot) return window.fumeToast('All 5 video places are full. Remove one first.', 'error');
                 save.disabled = true;
                 save.textContent = 'The server is downloading it...';
-                const r = await call({ action: 'trailer', appid: game().appid, url });
+                const r = await call({ action: 'trailer', appid: game().appid, url, slot });
                 save.disabled = false;
                 save.textContent = 'Use this trailer';
                 if (!r) return;
                 window.fumeToast('Trailer saved to the server', 'success');
-                used?.('trailer', url, r.url);
+                used?.(slot, url, r.url);
             }, 'primary');
             const thumbs = list.map((c) => {
                 const pick = el('button', { type: 'button', className: 'fume-art-pick', title: c.name }, el('img', { src: c.thumb, alt: c.name, loading: 'lazy' }));

@@ -10,7 +10,9 @@ const path     = require('path');
 const os       = require('os');
 const crypto   = require('crypto');
 const { pipeline } = require('stream');
+const { createProfiles } = require('./profiles');
 const { loadConfig, validSettings, saveSettings } = require('./config');
+const { createServerUpdater } = require('./updates');
 const { createUsers } = require('./users');
 const { createUserSaves } = require('./usersaves');
 const { runMigrations } = require('./migrations');
@@ -24,8 +26,10 @@ const { saveTrailer } = require('./trailer');
 const { createRateLimiter, createLoginGuard, tooMany, perIp } = require('./ratelimit');
 
 const CHAT_LOG_ROWS = 10000;
+// A game has up to five videos.
+const VIDEO_TYPES = ['trailer', 'trailer2', 'trailer3', 'trailer4', 'trailer5'];
 const IMAGE_TYPES = ['icon', 'cover', 'background', 'logo', 'banner', 'depth',
-                     'screenshot1', 'screenshot2', 'screenshot3', 'screenshot4', 'screenshot5', 'screenshot6', 'trailer'];
+                     'screenshot1', 'screenshot2', 'screenshot3', 'screenshot4', 'screenshot5', 'screenshot6', ...VIDEO_TYPES];
 const IMAGE_EXT   = /^\.(png|jpe?g|gif|webp|bmp|ico)$/;
 const INERT_HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': 'sandbox' };
 const imageExt =(name) => path.extname(path.basename(name)).toLowerCase();
@@ -41,7 +45,7 @@ function catalogAppid(s) {
     return typeof s === 'string' && /^(\d{1,12}|[A-Za-z]{2,12}_\d{1,12})$/.test(s);
 }
 function safeImageType(s) { return IMAGE_TYPES.includes(s); }
-function safeImageName(s) { return typeof s === 'string' && !/[\\/:\0]/.test(s) && (IMAGE_EXT.test(imageExt(s)) || s === 'trailer.mp4'); }
+function safeImageName(s) { return typeof s === 'string' && !/[\\/:\0]/.test(s) && (IMAGE_EXT.test(imageExt(s)) || /^trailer[2-5]?\.mp4$/.test(s)); }
 
 function initSchema(db) {
     db.exec(`
@@ -97,6 +101,10 @@ CREATE TABLE IF NOT EXISTS sessions (
     token      TEXT PRIMARY KEY,
     user_id    INTEGER NOT NULL,
     expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS user_profiles (
+    user_id INTEGER PRIMARY KEY, persona TEXT DEFAULT '', bio TEXT DEFAULT '', steam_id TEXT DEFAULT '', epic_id TEXT DEFAULT '',
+    epic_uid TEXT DEFAULT '', games_json TEXT DEFAULT '[]', total INTEGER DEFAULT 0, updated INTEGER DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS user_saves (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -155,10 +163,11 @@ function parseRange(header, total) {
     return { start, end };
 }
 
-async function createApp({ dataDir, port = 0, discoveryPort, trailer } = {}) {
+async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } = {}) {
     if (!dataDir) throw new Error('dataDir required');
     dataDir = path.resolve(dataDir);
     const config = loadConfig(dataDir);
+    updater ??= createServerUpdater({ dataDir, exit: () => process.exit(0) });
 
     const DEPOTS_DIR      = path.join(dataDir, 'depots');
     const ATTACHMENTS_DIR = path.join(dataDir, 'attachments');
@@ -182,7 +191,8 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer } = {}) {
 
     const settings = { registration: config.registration, lanChat: config.lanChat };
     const userSaves = createUserSaves({ db, dataDir, maxUploadMb: config.save_max_upload_mb, maxAccountMb: config.save_max_account_mb, maxTotalMb: config.save_max_total_mb });
-    const users = createUsers({ db, settings, onRemove: userSaves.removeUser });
+    const profiles = createProfiles({ db, dataDir });
+    const users = createUsers({ db, settings, onRemove: (id) => { userSaves.removeUser(id); profiles.removeUser(id); } });
 
     // Seed welcome news if empty
     if (!db.prepare('SELECT id FROM news LIMIT 1').get()) {
@@ -214,6 +224,7 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer } = {}) {
             dev:              d.dev,
             genre:            d.genre,
             release_year:     d.release_year,
+            kind:             d.kind === 'tool' ? 'tool' : 'game',
             is_active:        d.is_active === 1,
             upload_date:      d.upload_date,
             multiplayer:      d.multiplayer === 1,
@@ -337,6 +348,7 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer } = {}) {
     const attachLimit = perIp(perMinute(20));
 
     userSaves.mount(app, { sessionOf, safeAppid, limit: perIp(perMinute(120)) });
+    profiles.mount(app, { sessionOf, limit: perIp(perMinute(600)) });
 
     const api = (req, res, next) => { handleAction(req, res).catch(next); };
     app.get('/api.php', api);
@@ -561,7 +573,7 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer } = {}) {
     });
     // fileFilter runs before destination, so a rejected upload creates nothing.
     const upload = multer({ storage, limits: { fileSize: Infinity }, fileFilter: (req, file, cb) => {
-        const trailer = req.params.type === 'trailer';
+        const trailer = VIDEO_TYPES.includes(req.params.type);
         if (trailer ? imageExt(file.originalname) === '.mp4' : IMAGE_EXT.test(imageExt(file.originalname))) cb(null, true);
         else cb(new Error(trailer ? 'The video must be an .mp4 file' : 'Image must be png, jpg, jpeg, gif, webp, bmp or ico'));
     } });
@@ -581,19 +593,21 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer } = {}) {
     });
 
     adminRouter.post('/depots', (req, res) => {
-        const { appid, name, version, description, dev, genre, release_year, is_active = 1 } = req.body;
+        const { appid, name, version, description, dev, genre, release_year, is_active = 1, kind = 'game' } = req.body;
         if (!appid || !name || !catalogAppid(appid))
             return res.status(400).json({ success: false, error: 'appid and name required (appid: a number, or PREFIX_number such as noid_1, GOG_123)' });
         if (is_active !== 0 && is_active !== 1)
             return res.status(400).json({ success: false, error: 'is_active must be 0 or 1' });
+        if (kind !== 'game' && kind !== 'tool')
+            return res.status(400).json({ success: false, error: 'kind must be game or tool' });
         // Windows folders ignore case, so two such appids would share one depot folder.
         const taken = db.prepare('SELECT appid FROM depots WHERE appid=? COLLATE NOCASE').get(appid);
         if (taken)
             return res.json({ success: false, error: taken.appid === appid ? 'appid exists' : `appid exists as ${taken.appid}` });
-        db.prepare(`INSERT INTO depots (appid,name,version,description,dev,genre,release_year,upload_date,is_active)
-                    VALUES (?,?,?,?,?,?,?,?,?)`)
+        db.prepare(`INSERT INTO depots (appid,name,version,description,dev,genre,release_year,upload_date,is_active,kind)
+                    VALUES (?,?,?,?,?,?,?,?,?,?)`)
           .run(appid, name, version||'', description||'', dev||'', genre||'',
-               release_year ? parseInt(release_year) : null, Date.now()/1000|0, is_active);
+               release_year ? parseInt(release_year) : null, Date.now()/1000|0, is_active, kind);
         fs.mkdirSync(depotPath(appid, 'images'), { recursive: true });
         log.info(`Game added: ${appid} ${JSON.stringify(name)}`);
         gameChanged(appid);
@@ -604,9 +618,11 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer } = {}) {
         const { appid } = req.params;
         const fields = ['name','version','description','dev','genre','release_year',
                         'launch_commands_json','gbe_settings_path','gbe_listen_port','gbe_offline',
-                        'multiplayer','multiplayer_type','creators','collection','engine','is_active',
+                        'multiplayer','multiplayer_type','creators','collection','engine','is_active','kind',
                         'install_steps_json','save_paths_json','nemir_settings_path'];
         const nemir = req.body.nemir_settings_path;
+        if (req.body.kind !== undefined && req.body.kind !== 'game' && req.body.kind !== 'tool')
+            return res.status(400).json({ success: false, error: 'kind must be game or tool' });
         const badDir = nemir === undefined ? null : dirError(nemir);
         if (badDir) return res.status(400).json({ success: false, error: badDir });
         const updates = [];
@@ -706,6 +722,8 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer } = {}) {
         const { appid } = req.params;
         const refuse = (status, error) => res.status(status).json({ success: false, error });
         if (!knownGame(appid)) return refuse(404, 'Game not found');
+        const slot = req.body?.slot || 'trailer';
+        if (!VIDEO_TYPES.includes(slot)) return refuse(400, 'Invalid image type');
         if (trailersBusy.has(appid)) return refuse(409, 'A trailer for this game is already downloading');
         trailersBusy.add(appid);
         const dir = depotPath(appid, 'images');
@@ -714,11 +732,11 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer } = {}) {
             fs.mkdirSync(dir, { recursive: true });
             await saveTrailer(String(req.body?.url ?? ''), temp, trailer);
             if (!knownGame(appid)) return refuse(404, 'Game not found');
-            fs.renameSync(temp, path.join(dir, 'trailer.mp4'));
-            db.prepare('INSERT OR REPLACE INTO depot_images (appid,type,filename) VALUES (?,?,?)').run(appid, 'trailer', 'trailer.mp4');
+            fs.renameSync(temp, path.join(dir, `${slot}.mp4`));
+            db.prepare('INSERT OR REPLACE INTO depot_images (appid,type,filename) VALUES (?,?,?)').run(appid, slot, `${slot}.mp4`);
             log.info(`Trailer saved: ${appid}`);
             gameChanged(appid);
-            res.json({ success: true, url: `/data/depots/${appid}/images/trailer.mp4` });
+            res.json({ success: true, url: `/data/depots/${appid}/images/${slot}.mp4` });
         })().catch(next).finally(() => {
             fs.rmSync(temp, { force: true });
             trailersBusy.delete(appid);
@@ -761,6 +779,21 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer } = {}) {
         saveSettings(dataDir, req.body);
         Object.assign(settings, req.body);
         res.json(settingsReply());
+    });
+
+    adminRouter.get('/update', (req, res) => res.json({ success: true, ...updater.status() }));
+    adminRouter.post('/update/check', async (req, res) => {
+        await updater.check();
+        res.json({ success: true, ...updater.status() });
+    });
+    // Answers at once: the server leaves when it has staged the update, and the page polls GET /update.
+    adminRouter.post('/update/install', (req, res) => {
+        try {
+            updater.install().catch(() => {});
+        } catch (err) {
+            return res.status(400).json({ success: false, error: err.message });
+        }
+        res.json({ success: true });
     });
 
     // Chat message management

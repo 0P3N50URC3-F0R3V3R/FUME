@@ -96,6 +96,7 @@ test('full run: calls in order, game created hidden, published only after upload
   assert.equal(p.uploads[0].file, FILE);
   assert.equal(p.uploads[0].after, 3, 'the upload starts after the game and its files are saved');
   assert.ok(p.buttons('Upload icon').length, 'image uploads');
+  assert.equal(p.buttons('Upload video').length, 5, 'the wizard has the video places too');
 
   await p.click('Next');
   assert.match(p.step(), /Publish/);

@@ -62,6 +62,12 @@ public sealed class Config
         return DefaultDiscoveryPort;
     }
 
+    public static int LogFilesSetting(string dir)
+    {
+        try { if (ReadFile(Path.Combine(dir, "config.json"))?["log_max_files"] is JsonValue v && v.TryGetValue<int>(out var n) && n is >= 1 and <= 100) return n; } catch { }
+        return 5;
+    }
+
     public static string LogLevelSetting(string dir)
     {
         try
@@ -82,9 +88,28 @@ public sealed class Config
             n++;
             if (p.Name == "registration") { if (p.Value.ValueKind != JsonValueKind.String || !RegistrationModes.Contains(p.Value.GetString())) return false; }
             else if (p.Name == "lanChat") { if (p.Value.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return false; }
+            else if (p.Name == "update_mode") { if (p.Value.ValueKind != JsonValueKind.String || !UpdateModes.Contains(p.Value.GetString())) return false; }
+            else if (p.Name == "update_prerelease") { if (p.Value.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return false; }
             else return false;
         }
         return n > 0;
+    }
+
+    static readonly string[] UpdateModes = ["auto", "ask", "ignore", "off"];
+
+    // The environment wins over config.json. Must not write config.json.
+    public static (UpdateSettings Settings, string ModeSource, string PrereleaseSource) Updates(string dir)
+    {
+        JsonObject stored;
+        try { stored = ReadFile(Path.Combine(dir, "config.json")) ?? new JsonObject(); } catch { stored = new JsonObject(); }
+        static bool? Flag(string? v) => v is "0" or "false" ? false : v is "1" or "true" ? true : null;
+        var envMode = Environment.GetEnvironmentVariable("FUME_UPDATE_MODE");
+        var cfgMode = stored["update_mode"] is JsonValue mv && mv.TryGetValue<string>(out var ms) ? ms : null;
+        var (mode, modeSource) = UpdateModes.Contains(envMode) ? (envMode!, "env") : UpdateModes.Contains(cfgMode) ? (cfgMode!, "config") : ("ask", "default");
+        var envPre = Flag(Environment.GetEnvironmentVariable("FUME_UPDATE_PRERELEASE"));
+        var cfgPre = Flag(stored["update_prerelease"]?.ToString().ToLowerInvariant());
+        var (pre, preSource) = envPre is { } e ? (e, "env") : cfgPre is { } c ? (c, "config") : (false, "default");
+        return (new UpdateSettings(mode, pre), modeSource, preSource);
     }
 
     public static void SaveSettings(string dir, Dictionary<string, object?> patch)
@@ -664,6 +689,7 @@ public sealed class DepotMeta(Db db, Depots depots)
         ["collection"] = Text, ["engine"] = Text, ["gbe_settings_path"] = Text, ["nemir_settings_path"] = Text, ["rar_filename"] = Text,
         ["launch_commands_json"] = Text, ["install_steps_json"] = Text, ["save_paths_json"] = Text,
         ["release_year"] = J.IsSafeInt, ["upload_date"] = Count, ["file_size"] = Count, ["install_size"] = Count,
+        ["kind"] = v => v.ValueKind == JsonValueKind.String && v.GetString() is "game" or "tool",
         ["is_active"] = Flag, ["multiplayer"] = Flag, ["gbe_offline"] = Flag,
         ["gbe_listen_port"] = v => Count(v) && J.AsLong(v) <= 65535,
         ["sha256"] = Hash, ["build_id"] = Hash,

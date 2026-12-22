@@ -14,7 +14,7 @@ public sealed class ServerAccount
     const string Setting = "server_account", Known = "server_accounts";
     const int TimeoutMs = 15_000;
 
-    public sealed record Session(string LocalUser, string Url, string ServerId, string Token, string Username, string Role);
+    public sealed record Session(string LocalUser, string Url, string ServerId, string Token, string Username, string Role, string Password = "");
     public sealed record Status(string Url, bool SignedIn, string? Username, string? Role);
     public sealed record CallResult(int Status, JsonObject Data);
 
@@ -33,11 +33,16 @@ public sealed class ServerAccount
     static string Seal(string s) => Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(s), null, DataProtectionScope.CurrentUser));
     static string Unseal(string s) => Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(s), null, DataProtectionScope.CurrentUser));
 
-    static JsonObject ToJson(Session s) => new() { ["localUser"] = s.LocalUser, ["url"] = s.Url, ["serverId"] = s.ServerId, ["secret"] = Seal(s.Token), ["username"] = s.Username, ["role"] = s.Role };
+    static JsonObject ToJson(Session s)
+    {
+        var o = new JsonObject { ["localUser"] = s.LocalUser, ["url"] = s.Url, ["serverId"] = s.ServerId, ["secret"] = Seal(s.Token), ["username"] = s.Username, ["role"] = s.Role };
+        if (s.Password != "") o["pass"] = Seal(s.Password);
+        return o;
+    }
     static Session? FromJson(JsonNode? n)
     {
         if (n is not JsonObject o) return null;
-        return new(GameUtil.Str(o["localUser"]), GameUtil.Str(o["url"]), GameUtil.Str(o["serverId"]), Unseal(GameUtil.Str(o["secret"])), GameUtil.Str(o["username"]), GameUtil.Str(o["role"]));
+        return new(GameUtil.Str(o["localUser"]), GameUtil.Str(o["url"]), GameUtil.Str(o["serverId"]), Unseal(GameUtil.Str(o["secret"])), GameUtil.Str(o["username"]), GameUtil.Str(o["role"]), GameUtil.Str(o["pass"]) is { Length: > 0 } pass ? Unseal(pass) : "");
     }
 
     void LoadKnown()
@@ -74,7 +79,7 @@ public sealed class ServerAccount
     public Dictionary<string, string> AuthHeaders() => Current() is { } s ? new() { ["Authorization"] = "Bearer " + s.Token } : [];
 
     // null when the server cannot be reached.
-    public async Task<CallResult?> Call(string path, HttpMethod? method = null, object? json = null, HttpContent? body = null, Dictionary<string, string>? headers = null, int timeout = TimeoutMs, bool fresh = false)
+    public async Task<CallResult?> Call(string path, HttpMethod? method = null, object? json = null, HttpContent? body = null, Dictionary<string, string>? headers = null, int timeout = TimeoutMs, bool fresh = false, bool retried = false)
     {
         var auth = AuthHeaders();
         var h = new Dictionary<string, string>(headers ?? []);
@@ -87,7 +92,15 @@ public sealed class ServerAccount
         JsonObject? data = null;
         try { data = JsonNode.Parse(await r.Content.ReadAsStringAsync(limit.Token)) as JsonObject; }
         catch { if (limit.IsCancellationRequested) return null; }
-        if ((int)r.StatusCode == 401 && auth.ContainsKey("Authorization") && Current() != null) Save(null);
+        if ((int)r.StatusCode == 401 && auth.ContainsKey("Authorization") && Current() is { } ended && !path.StartsWith("/api.php?action=login"))
+        {
+            // A session ends after some days: a remembered password starts the next one. It is forgotten only when the
+            // server refuses it, not when the server cannot answer.
+            (bool ok, string? error)? again = ended.Password != "" && !retried ? await SignIn(ended.Username, ended.Password, true) : null;
+            if (again is not { } a || a.error is "Invalid credentials" or "Banned") Save(null);
+            // A stream is already used up.
+            else if (a.ok && body == null) return await Call(path, method, json, null, headers, timeout, fresh, true);
+        }
         return new((int)r.StatusCode, data ?? []);
     }
 
@@ -95,23 +108,23 @@ public sealed class ServerAccount
 
     static (bool ok, string? error) Failure(CallResult? r) => (false, r == null ? "Server is not reachable" : GameUtil.Str(r.Data["error"]) is { Length: > 0 } e ? e : $"Server error {r.Status}");
 
-    public async Task<(bool ok, string? error)> SignIn(string username, string password)
+    public async Task<(bool ok, string? error)> SignIn(string username, string password, bool remember = false)
     {
         var localUser = LocalUserId(); var url = remote.Url;
         var r = await Call("/api.php?action=login", HttpMethod.Post, new { username, password }, fresh: true);
         if (r == null || !GameUtil.Truthy(r.Data["success"])) return Failure(r);
         if (url != remote.Url || localUser != LocalUserId()) return (false, "The server address changed. Try again.");
         var user = r.Data["user"] as JsonObject;
-        Save(new(localUser, url, PinnedId(url), GameUtil.Str(r.Data["token"]), GameUtil.Str(user?["username"]), GameUtil.Str(user?["role"])));
+        Save(new(localUser, url, PinnedId(url), GameUtil.Str(r.Data["token"]), GameUtil.Str(user?["username"]), GameUtil.Str(user?["role"]), remember ? password : ""));
         return (true, null);
     }
 
-    public async Task<(bool ok, string? error, bool pending)> Register(string username, string password)
+    public async Task<(bool ok, string? error, bool pending)> Register(string username, string password, bool remember = false)
     {
         var r = await Call("/api.php?action=register", HttpMethod.Post, new { username, password }, fresh: true);
         if (r == null || !GameUtil.Truthy(r.Data["success"])) { var f = Failure(r); return (false, f.error, false); }
         if (GameUtil.Truthy(r.Data["pending"])) return (true, null, true);
-        var s = await SignIn(username, password);
+        var s = await SignIn(username, password, remember);
         return (s.ok, s.error, false);
     }
 

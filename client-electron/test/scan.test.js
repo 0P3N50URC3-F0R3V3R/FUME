@@ -404,3 +404,17 @@ test('scanFolder refuses a link inside the folder and stops when aborted', () =>
   fs.symlinkSync(outside, path.join(folder, 'link'), 'junction');
   await assert.rejects(scanFolder({ folder }), /folder contains a link: link/);
 }));
+
+test('steam_appid.txt anywhere in a game gives the appid, the emulator settings one first', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fume-appid-'));
+  try {
+    writeTree(tmp, { 'bin/x64/steam_appid.txt': '620\n', 'steam_appid.txt': '\uFEFF480\r\n' });
+    assert.equal((await scanFolder({ folder: tmp })).appid, '480');
+    writeTree(tmp, { 'steam_appid.txt': '1337' });
+    assert.equal((await scanFolder({ folder: tmp })).appid, '620');
+    writeTree(tmp, { 'deep/er/steam_settings/steam_appid.txt': '440' });
+    assert.equal((await scanFolder({ folder: tmp })).appid, '440');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

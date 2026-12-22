@@ -1,13 +1,13 @@
 'use strict';
 
 const path = require('node:path');
-const { phpString, logWarn, SCREENSHOTS } = require('../core/functions');
+const { phpString, logWarn, SCREENSHOTS, VIDEOS } = require('../core/functions');
 const { settingGet, settingSet } = require('../core/db');
 const artwork = require('../core/artwork');
 const { NOT_AUTH, err } = require('./_util');
 
 const METHODS = ['GET', 'POST', 'PUT', 'DELETE'];
-const ADMIN_PATH = /^(depots|news|users|settings|messages|attachments|broadcast)(\/[A-Za-z0-9_-]+){0,2}$/;
+const ADMIN_PATH = /^(depots|news|users|settings|update|messages|attachments|broadcast)(\/[A-Za-z0-9_-]+){0,2}$/;
 const REMOVE_IMAGE = /^depots\/[A-Za-z0-9_-]+\/images\/[a-z0-9]+$/;
 const IMAGE_TYPES = ['icon', 'cover', 'background', 'logo', 'banner', 'depth', ...SCREENSHOTS];
 const MAX_IMAGE = 20 * 1024 * 1024;
@@ -42,7 +42,7 @@ async function adminImage(ctx) {
   const appid = phpString(ctx.body.appid);
   const type = phpString(ctx.body.type);
   const file = ctx.files.image;
-  const video = type === 'trailer';
+  const video = VIDEOS.includes(type);
   if (!/^[A-Za-z0-9_-]+$/.test(appid) || !(video || IMAGE_TYPES.includes(type)) || !file) return err(400, 'Unknown admin request');
   if (file.size > (video ? MAX_VIDEO : MAX_IMAGE)) return err(400, video ? 'Video too large (max 500 MB)' : 'Image too large (max 20 MB)');
   return sendImage(ctx, appid, type, new Blob([await file.arrayBuffer()], { type: file.type }), path.basename(String(file.name)));
@@ -51,7 +51,7 @@ async function adminImage(ctx) {
 async function sendImage(ctx, appid, type, blob, name) {
   const form = new FormData();
   form.append('image', blob, name);
-  const timeout = type === 'trailer' ? 10 * 60_000 : 60_000;
+  const timeout = VIDEOS.includes(type) ? 10 * 60_000 : 60_000;
   return relay(await ctx.services.account.call(`/admin/api/depots/${appid}/images/${type}`, { method: 'POST', body: form, timeout }));
 }
 
@@ -70,7 +70,7 @@ async function adminDownload(ctx) {
   }
   const appid = phpString(ctx.query.appid ?? '');
   const type = phpString(ctx.query.type ?? '');
-  if (!/^[A-Za-z0-9_-]+$/.test(appid) || !(type === 'trailer' || IMAGE_TYPES.includes(type))) return err(400, 'Unknown admin request');
+  if (!/^[A-Za-z0-9_-]+$/.test(appid) || !(VIDEOS.includes(type) || IMAGE_TYPES.includes(type))) return err(400, 'Unknown admin request');
   const r = await ctx.services.account.download(`/admin/api/depots/${appid}/images/${type}`);
   if (!r) return err(502, 'Server is not reachable');
   if (!r.ok) return err(r.status, 'No such file');
@@ -107,9 +107,10 @@ async function adminArtwork(ctx) {
     if (action === 'trailer') {
       const appid = phpString(ctx.body.appid);
       const url = phpString(ctx.body.url);
-      if (!/^[A-Za-z0-9_-]+$/.test(appid) || !artwork.allowed(url)) return err(400, 'Unknown admin request');
+      const slot = phpString(ctx.body.slot) || 'trailer';
+      if (!/^[A-Za-z0-9_-]+$/.test(appid) || !VIDEOS.includes(slot) || !artwork.allowed(url)) return err(400, 'Unknown admin request');
       // The server downloads it: minutes on a slow line.
-      return relay(await ctx.services.account.call(`/admin/api/depots/${appid}/trailer`, { method: 'POST', json: { url }, timeout: 11 * 60_000 }));
+      return relay(await ctx.services.account.call(`/admin/api/depots/${appid}/trailer`, { method: 'POST', json: { url, slot }, timeout: 11 * 60_000 }));
     }
     if (action === 'use') {
       const appid = phpString(ctx.body.appid);

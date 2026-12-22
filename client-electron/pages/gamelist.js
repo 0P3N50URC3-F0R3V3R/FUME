@@ -12,6 +12,7 @@ function gameList(selectedAppid = '') {
         <button data-filter="recent">Recently Played</button>
         <button data-filter="hidden">Hidden</button>
     </div>
+    <!-- fume-kind:start --><select id="library-kind" class="fume-select" hidden><option value="game">Games</option><option value="tool">Tools</option><option value="">All types</option></select><!-- fume-kind:end -->
     <select id="library-category" class="fume-select" hidden></select>
     <ul id="gamelist-items"></ul>
 </aside>`;

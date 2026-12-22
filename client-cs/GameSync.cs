@@ -159,10 +159,10 @@ public static class GameSync
             object? year = depot["release_year"] is JsonValue yv ? (yv.TryGetValue<long>(out var yl) ? yl : yv.TryGetValue<string>(out var ys) ? ys : null) : null;
             object? P(string k) => paths.TryGetValue(k, out var v) ? v : null;
             db.Run(@"UPDATE games SET cover_path = COALESCE(?, cover_path), background_path = COALESCE(?, background_path), icon_path = COALESCE(?, icon_path),
-                     logo_path = COALESCE(?, logo_path), banner_path = COALESCE(?, banner_path), description = ?, genre = ?, dev = ?, release_year = ?,
+                     logo_path = COALESCE(?, logo_path), banner_path = COALESCE(?, banner_path), description = ?, genre = ?, dev = ?, release_year = ?, kind = ?,
                      gbe_settings_path = CASE WHEN ? != '' THEN ? ELSE gbe_settings_path END,
                      metadata_cached = CASE WHEN ? = 1 THEN 1 ELSE metadata_cached END WHERE appid = ?",
-                P("cover"), P("background"), P("icon"), P("logo"), P("banner"), Str(depot["description"]), Str(depot["genre"]), Str(depot["dev"]), year,
+                P("cover"), P("background"), P("icon"), P("logo"), P("banner"), Str(depot["description"]), Str(depot["genre"]), Str(depot["dev"]), year, Str(depot["kind"]) == "tool" ? "tool" : "game",
                 gbe, gbe, failed.Count == 0 ? 1 : 0, appid);
             Log.Info($"[cache_metadata] cached {appid} cover={(paths.ContainsKey("cover") ? "yes" : "no")}");
             if (failed.Count == 0) return (true, errors);

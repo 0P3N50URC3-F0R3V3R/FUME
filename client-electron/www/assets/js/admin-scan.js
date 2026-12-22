@@ -11,6 +11,7 @@
     const SUGGESTED = { launch: 'Suggested: launch', install: 'Suggested: install step', ignore: '' };
     const VARIABLES_HINT = 'Variables, replaced per player at launch: {PlayerName} {PlayerSteamID} {UBIID} {EpicUID} {EpicPID}. Work in launch arguments and in edited config files.';
     const STAGES = { listing: 'Listing the files', reading: 'Reading config files' };
+    const stageText = (p) => (STAGES[p.stage] || 'Scanning') + (p.count ? ' (' + p.count + ')' : '');
 
     const str = (v) => (typeof v === 'string' ? v : v === undefined || v === null ? '' : String(v));
     const slashed = (p) => str(p).replace(/\\/g, '/');
@@ -288,5 +289,5 @@
         };
     }
 
-    window.fumeScanUi = { VARIABLES_HINT, MAX_ACTIONS, STAGES, toEditor, fromEditor, choicesFrom, toBodies, limitError, actionsView, fileEditor, filesView, emulatorView };
+    window.fumeScanUi = { VARIABLES_HINT, MAX_ACTIONS, STAGES, stageText, toEditor, fromEditor, choicesFrom, toBodies, limitError, actionsView, fileEditor, filesView, emulatorView };
 })();

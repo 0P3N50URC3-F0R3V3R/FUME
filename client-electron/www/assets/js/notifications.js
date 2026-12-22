@@ -21,6 +21,7 @@
         let msg, type = 'info';
         switch (n.type) {
             case 'download_complete': msg = 'Download complete: ' + d.name; type = 'success'; break;
+            case 'download_failed': msg = 'Installing ' + d.name + ' stopped: ' + d.error; type = 'error'; break;
             case 'verify_complete': msg = 'Verified ' + d.name + ': ' + d.repaired + ' file(s) repaired'; type = 'success'; break;
             case 'player_online':    msg = d.name + ' is now online'; break;
             case 'invite':           msg = 'Invite from ' + d.from; break;
@@ -29,6 +30,7 @@
             case 'save_backup':      msg = 'Saves backed up: ' + d.name; type = 'success'; break;
             case 'save_uploaded':    msg = 'Saves uploaded to the server: ' + d.name; type = 'success'; break;
             case 'save_upload_failed': msg = 'Saves of ' + d.name + ' were not uploaded: ' + d.error; type = 'error'; break;
+            case 'update_available': msg = 'Update available: ' + d.version + (d.prerelease ? ' (pre-release)' : '') + '. See Settings.'; break;
             case 'saves_found':      msg = d.name + ' already had saves; they were kept. See its game page.'; break;
             default:                 msg = n.type;
         }

@@ -51,6 +51,7 @@ async function profileUpdate(ctx) {
       fs.writeFileSync(dst, toPng(buf));
       ctx.db.prepare('UPDATE users SET avatar_path = ? WHERE id = ?').run(dst, user.id);
       logInfo('Avatar updated for ' + user.username);
+      ctx.services?.profile?.sync({ avatar: true });
       return { json: { success: true, avatar: '/data_proxy.php?type=avatar&u=' + phpUrlencode(user.username) } };
     }
 
@@ -69,6 +70,13 @@ async function profileUpdate(ctx) {
         params.push(emuName(input[f]));
       }
     }
+    for (const f of ['emu_epic_id', 'emu_epic_uid']) {
+      if (!Object.hasOwn(input, f)) continue;
+      const id = phpTrim(phpString(input[f])).toLowerCase();
+      if (id !== '' && !/^[0-9a-f]{32}$/.test(id)) return err(400, 'Epic IDs must be 32 hexadecimal characters');
+      sets.push(`${f} = ?`);
+      params.push(id);
+    }
     if (Object.hasOwn(input, 'steam_id')) {
       let steamId = phpTrim(phpString(input.steam_id));
       // The stored value passes unchecked: older accounts may hold IDs outside today's range.
@@ -81,6 +89,7 @@ async function profileUpdate(ctx) {
     if (sets.length === 0) return err(400, 'No fields to update');
     ctx.db.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).run(...params, user.id);
     logInfo('Profile updated: ' + user.username);
+    ctx.services?.profile?.sync();
     return { json: { success: true } };
   } catch (e) {
     logError('api/profile_update: ' + e.message);

@@ -1804,3 +1804,25 @@ test('verify is refused for an archive install, a newer build on the server, and
   await e.srv.publish('b1');
   await assert.rejects(e.dl.verify('b1'), { status: 409, message: /update the game first/ });
 });
+
+test('a drive that fills up while extracting stops the extraction and tells the player', async (t) => {
+  let free = 1e12;
+  let stopped = false;
+  // Like an unpacker that would go on for ever on a full drive: it only ends when it is stopped.
+  const extractFn = (u, a, d, onPct, { signal }) => new Promise((resolve, reject) => {
+    free = 1024;
+    signal.addEventListener('abort', () => {
+      stopped = true;
+      reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+    });
+  });
+  const e = await mkEnv(t, { g1: { name: 'G', file: bytes(5000) } }, { extractFn, statfs: async () => ({ bavail: free, bsize: 1 }) });
+  const { id } = await e.dl.enqueue('g1');
+  await e.dl.onIdle();
+  assert.ok(stopped);
+  assert.equal(e.row(id).status, 'error');
+  assert.equal(e.row(id).error_msg, 'Not enough disk space on the game drive');
+  const note = e.db.prepare("SELECT data_json FROM notifications WHERE type = 'download_failed'").get();
+  assert.equal(JSON.parse(note.data_json).name, 'G');
+  assert.ok(fs.existsSync(e.part('g1')));
+});

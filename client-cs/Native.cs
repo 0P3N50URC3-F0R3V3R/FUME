@@ -11,6 +11,8 @@ public static class Native
         ["Sign-in, settings, library and cached data are erased and FUME restarts. Installed game files stay on disk."] =
             "A bejelentkezés, a beállítások, a könyvtár és a gyorsítótár törlődik, majd a FUME újraindul. A telepített játékok fájljai a lemezen maradnak.",
         ["Save Attachment"] = "Melléklet mentése", ["Export saves"] = "Mentések exportálása", ["Import saves"] = "Mentések importálása",
+        ["FUME update"] = "FUME-frissítés", ["Install now"] = "Telepítés most", ["Later"] = "Később", ["A new version of FUME is available"] = "Elérhető a FUME új verziója",
+        ["Version"] = "Verzió", ["pre-release"] = "előzetes kiadás",
         ["Pick the game's folder"] = "Válaszd ki a játék mappáját", ["Pick a folder to install games into"] = "Válassz mappát a játékok telepítéséhez",
     };
 

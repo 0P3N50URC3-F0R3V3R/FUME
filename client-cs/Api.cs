@@ -203,7 +203,7 @@ public static class Api
         try
         {
             var sql = @"SELECT id, appid, name, install_path, exe_path, cover_path, background_path, icon_path, logo_path, banner_path, playtime_minutes,
-                last_played, hidden, version, description, genre, dev, release_year, metadata_cached, update_available, incomplete, build_id, favorite, category FROM games";
+                last_played, hidden, version, description, genre, dev, release_year, metadata_cached, update_available, incomplete, build_id, favorite, category, kind FROM games";
             var where = new List<string>(); var prm = new List<object?>();
             if (!showHidden && filter == "") where.Add("hidden = 0");
             if (filter != "") { where.Add("appid = ?"); prm.Add(filter); }
@@ -216,6 +216,8 @@ public static class Api
                 var g = rows[i];
                 g["exe_missing"] = missing[i];
                 g["from_build"] = !string.IsNullOrEmpty(g.SN("build_id"));
+                // A game is the usual thing: only a tool says what it is.
+                if (g.SN("kind") != "tool") g.Remove("kind");
                 g.Remove("build_id");
                 var appid = GameUtil.UrlEncode(g.S("appid"));
                 g["playtime_formatted"] = GameUtil.FormatMinutes(g.L("playtime_minutes"));

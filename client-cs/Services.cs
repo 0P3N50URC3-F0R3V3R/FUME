@@ -14,6 +14,7 @@ public sealed class Services
     public Downloader? Downloader;
     public Launcher? Launcher;
     public ServerAccount? Account;
+    public ProfileSync? Profile;
     public SaveSync? SaveSync;
     public Beacon? Beacon;
     public GbeNet? Gbe;
@@ -23,4 +24,5 @@ public sealed class Services
     public Desktop? Desktop;
     public Uploader? Uploader;
     public Scanner? Scanner;
+    public UpdateManager? Update;
 }

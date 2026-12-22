@@ -10,6 +10,8 @@ Both servers and both clients keep their data in a `data\` folder beside the pro
 | `FUME_DATA_DIR` | Electron client, C# client | Data folder of the client, including Electron's cache and cookies (`data\electron`). |
 | `PORT` | servers | HTTP and WebSocket port (default 7070). The first command-line argument does the same. |
 | `DISCOVERY_PORT` | servers | UDP port for "Find server" (default 47586). |
+| `FUME_UPDATE_MODE`, `FUME_UPDATE_PRERELEASE` | servers | Override `update_mode` and `update_prerelease` from `config.json`. |
+| `FUME_UPDATE_API` | all four | Base URL of the release API used by the updater ([updates.md](updates.md)). |
 | `FUME_ANY_APPID` | tests only | Lets tests use any App ID. |
 | `FUME_GH` | `scripts/release.ps1` | Path of `gh.exe`. |
 
@@ -50,6 +52,8 @@ Created with defaults at the first start. Edit it with the server stopped, excep
 | `save_max_account_mb` | `1024` | Server saves per account. |
 | `save_max_total_mb` | `20480` | Server saves, all accounts. |
 | `attachment_max_total_mb` | `2048` | Chat attachment storage. |
+| `update_mode` | `ask` | `auto`, `ask`, `ignore` or `off` ([updates.md](updates.md)). `FUME_UPDATE_MODE` overrides it. |
+| `update_prerelease` | `0` | `1` offers pre-releases. `FUME_UPDATE_PRERELEASE` overrides it. |
 | `server_id` | generated | Random 32-hex identity that lets clients recognise the server at any address. Do not copy it to another server. |
 
 ## Client settings
@@ -69,7 +73,7 @@ Settings are rows of the `app_settings` table (`key`, `value`), written by the S
 | `close_behavior` (`tray` or `exit`), `game_start_action` (`nothing`, `minimize`, `tray`, `exit`), `remember_window`, `fume_overlay_hotkey` | window and tray behaviour |
 | `gbe_listen_port`, `gbe_offline`, `gbe_disable_networking`, `gbe_disable_lobby_creation`, `gbe_disable_lan_only`, `gbe_disable_overlay`, `gbe_show_console`, `gbe_enable_account_avatar`, `gbe_new_app_ticket`, `gbe_gc_token`, `gbe_record_playtime`, `gbe_enable_voice_chat`, `gbe_overlay_hotkey`, `gbe_overlay_hook_delay`, `gbe_overlay_achievement_notif`, `gbe_overlay_friend_notif` | defaults for the optional emulator integration; the per-game editor overrides some of them |
 
-Other keys the client stores itself: `install_locations` and `download_path` (install folders and the default), `server_id` and `server_id_url` (the pinned server identity), `session_user_id`, `sgdb_key` (online artwork key, never sent to a page), `shortcut_<appid>`, `save_paths_<appid>`, `store_cache_*` (offline store cache).
+Other keys the client stores itself: `install_locations` and `download_path` (install folders and the default), `server_id` and `server_id_url` (the pinned server identity), `session_user_id`, `sgdb_key` (online artwork key, never sent to a page), `shortcut_<appid>`, `save_paths_<appid>`, `store_cache_*` (offline store cache). The updater adds `update_mode` (`auto`, `ask`, `ignore`, `off`; default `ask`) and `update_prerelease` ([updates.md](updates.md)).
 
 Install folders default to `C:\Games`. Game paths are stored as absolute paths, so moving the client folder does not move games.
 

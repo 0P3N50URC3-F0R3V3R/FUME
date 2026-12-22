@@ -43,8 +43,8 @@ function listProblem(files, dirs) {
   return bytes > MAX_LIST_BYTES ? `The file list of this game is larger than ${MAX_LIST_BYTES / 1024 ** 2} MiB` : null;
 }
 
-function inventory(root, emptyError) {
-  const found = listFolder(root);
+async function inventory(root, emptyError, signal) {
+  const found = await listFolder(root, { signal });
   if (!found.files.length) throw new Error(emptyError);
   const problem = listProblem(found.files, found.dirs);
   if (problem) throw new Error(problem);
@@ -264,7 +264,7 @@ function createUploader({ account, push = null, unrarPath, tmpDir, parallel = 3,
       if (found) await send(job, source, found);
       else {
         await unpackArchive(job, source);
-        await send(job, job.work, inventory(job.work, 'The archive has no files'));
+        await send(job, job.work, await inventory(job.work, 'The archive has no files', job.ctrl.signal));
       }
     } finally {
       if (job.work) discard(job.work);
@@ -313,14 +313,19 @@ function createUploader({ account, push = null, unrarPath, tmpDir, parallel = 3,
   }
 
   // mode: 'resume' sends what the server lacks; 'fresh' sends every chunk again; 'check' only counts what the server lacks.
-  function start(appid, source, { mode = 'resume', publish = false } = {}) {
+  async function start(appid, source, { mode = 'resume', publish = false } = {}) {
     const refuse = (error) => ({ ok: false, error });
     const who = account.status();
     if (!who.signedIn || who.role !== 'admin') return refuse('Admin rights required');
     if (!/^[A-Za-z0-9_-]+$/.test(appid) || typeof source !== 'string') return refuse('Unknown game');
     if (!['resume', 'fresh', 'check'].includes(mode)) mode = 'resume';
-    const known = jobs.get(appid);
-    if (known && (known.running || waiting.includes(known))) return refuse(known.running ? 'This game is already uploading' : 'This game is already in the queue');
+    const busy = () => {
+      const known = jobs.get(appid);
+      if (known && (known.running || waiting.includes(known))) return refuse(known.running ? 'This game is already uploading' : 'This game is already in the queue');
+      return null;
+    };
+    const taken = busy();
+    if (taken) return taken;
     let stat;
     try {
       stat = fs.statSync(source);
@@ -330,10 +335,13 @@ function createUploader({ account, push = null, unrarPath, tmpDir, parallel = 3,
     let found = null;
     if (stat.isDirectory()) {
       try {
-        found = inventory(source, 'The folder is empty');
+        found = await inventory(source, 'The folder is empty');
       } catch (e) {
         return refuse(e.message);
       }
+      // Another start of the same game may have got in while the folder was read.
+      const raced = busy();
+      if (raced) return raced;
     } else if (!stat.isFile()) return refuse('The folder or file cannot be read');
     else if (!ARCHIVE.test(path.extname(source))) return refuse('Pick a folder or a .rar, .zip or .7z file');
     else if (stat.size === 0) return refuse('The file is empty');

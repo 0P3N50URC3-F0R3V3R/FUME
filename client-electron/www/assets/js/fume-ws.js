@@ -54,7 +54,7 @@
         if (!base) return games;
         return (games || []).map(g => {
             const out = { ...g };
-            const art = ['cover','icon','background','logo','banner','depth','screenshot1','screenshot2','screenshot3','screenshot4','screenshot5','screenshot6','trailer'];
+            const art = ['cover','icon','background','logo','banner','depth','screenshot1','screenshot2','screenshot3','screenshot4','screenshot5','screenshot6','trailer','trailer2','trailer3','trailer4','trailer5'];
             for (const k of art.map(a => a + '_url')) {
                 if (out[k] && out[k].startsWith('/')) out[k] = base + out[k];
             }

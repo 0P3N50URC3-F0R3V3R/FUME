@@ -100,6 +100,7 @@ async function cacheGame(ctx, appid) {
              genre            = @genre,
              dev              = @dev,
              release_year     = @year,
+             kind             = @kind,
              gbe_settings_path= CASE WHEN @gbe != '' THEN @gbe ELSE gbe_settings_path END,
              metadata_cached  = CASE WHEN @ok = 1 THEN 1 ELSE metadata_cached END
          WHERE appid = @a`
@@ -113,6 +114,7 @@ async function cacheGame(ctx, appid) {
       genre: phpString(nn(depot.genre, '')),
       dev: phpString(nn(depot.dev, '')),
       year: typeof year === 'number' || typeof year === 'string' ? year : null,
+      kind: depot.kind === 'tool' ? 'tool' : 'game',
       gbe: gbeRelPath,
       ok: failed.length === 0 ? 1 : 0,
       a: appid,

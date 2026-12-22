@@ -1,6 +1,6 @@
 'use strict';
 
-const { phpTrim, phpInt, formatBytes, isObject, phpEmpty, SCREENSHOTS } = require('../core/functions');
+const { phpTrim, phpInt, formatBytes, isObject, phpEmpty, SCREENSHOTS, VIDEOS } = require('../core/functions');
 const { NOT_AUTH, err, remoteGet, serverUrl } = require('./_util');
 
 const nn = (v, d) => (v === undefined || v === null ? d : v);
@@ -18,7 +18,7 @@ async function storeDetail(ctx) {
     const imgs = isObject(d.images) ? d.images : {};
 
     const imgUrls = {};
-    for (const type of ['icon', 'cover', 'background', 'logo', 'banner', 'depth', 'trailer', ...SCREENSHOTS]) {
+    for (const type of ['icon', 'cover', 'background', 'logo', 'banner', 'depth', ...VIDEOS, ...SCREENSHOTS]) {
       const fn = nn(imgs[type], null);
       if (fn !== null) imgUrls[type + '_url'] = base + fn;
     }

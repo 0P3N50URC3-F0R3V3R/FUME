@@ -366,6 +366,19 @@ public static class PagesSettings
         </label>
         <small class="text-muted-2">Colours in cover art move with the mouse. Off while Windows animations are turned off.</small>
     </div>
+
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="full_motion" value="0">
+            <input type="checkbox" name="full_motion" value="1" {{Sel("full_motion","0","1","checked")}}>
+            Keep 3D and fade effects when Windows animations are off
+        </label>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">Log files to keep</label>
+        <input type="number" name="log_max_files" class="fume-input" min="1" max="100" style="max-width:100px" value="{{S("log_max_files","10")}}">
+        <small class="text-muted-2">The oldest log files are deleted at start.</small>
+    </div>
 </div>
 <!-- fume-cover3d:end -->
 
@@ -381,6 +394,38 @@ public static class PagesSettings
     </div>
 </div>
 <!-- fume-notif-sound:end -->
+
+<!-- fume-updates:start -->
+<div class="fume-card mb-2" style="margin-top:14px;" id="fume-updates">
+    <div class="fume-card-title">Updates</div>
+    <div class="fume-form-row">
+        <label class="fume-label">Installed version</label>
+        <span data-no-i18n id="update-current">{{UpdateService.Version}}</span>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">Updates</label>
+        <select name="update_mode" class="fume-select" style="max-width:260px;">
+            <option value="auto" {{Sel("update_mode","ask","auto","selected")}}>Auto</option>
+            <option value="ask" {{Sel("update_mode","ask","ask","selected")}}>Ask</option>
+            <option value="ignore" {{Sel("update_mode","ask","ignore","selected")}}>Ignore</option>
+            <option value="off" {{Sel("update_mode","ask","off","selected")}}>Off</option>
+        </select>
+        <small class="text-muted-2">Checked when FUME starts. Auto installs at once, Ask lets you decide, Ignore only shows it here, Off never checks by itself.</small>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">
+            <input type="hidden" name="update_prerelease" value="0">
+            <input type="checkbox" name="update_prerelease" value="1" {{Sel("update_prerelease","0","1","checked")}}>
+            Include pre-releases
+        </label>
+    </div>
+    <div class="fume-form-row" style="display:flex;gap:8px">
+        <button type="button" class="fume-btn" id="update-check"><i class="bi bi-arrow-repeat"></i> Check now</button>
+        <button type="button" class="fume-btn primary" id="update-install" style="display:none"><i class="bi bi-download"></i> Install and restart</button>
+    </div>
+    <div id="update-status" class="text-muted-2"></div>
+</div>
+<!-- fume-updates:end -->
 
 <div class="fume-card mb-2" style="margin-top:14px;">
     <div class="fume-card-title">Window Behavior</div>
@@ -506,7 +551,7 @@ document.getElementById('settings-form').addEventListener('submit', async (e) =>
         "gbe_enable_account_avatar", "gbe_new_app_ticket", "gbe_gc_token",
         "gbe_record_playtime", "gbe_enable_voice_chat",
         "gbe_overlay_hotkey", "gbe_overlay_hook_delay", "fume_overlay_hotkey", "close_behavior", "game_start_action", "remember_window", "auto_sync",
-        "gbe_overlay_achievement_notif", "gbe_overlay_friend_notif",
+        "gbe_overlay_achievement_notif", "gbe_overlay_friend_notif", "update_mode", "update_prerelease", "full_motion", "log_max_files",
     ];
 
     public static Result Save(Ctx c)
@@ -520,6 +565,9 @@ document.getElementById('settings-form').addEventListener('submit', async (e) =>
         else foreach (var kv in c.Form) input[kv.Key] = kv.Value;
         if (input.Count == 0) return Err(400, "No settings provided");
         if (input.TryGetValue("server_url", out var url) && !Remote.IsServerUrl(url)) return Err(400, "Server URL must start with http:// or https://");
+        if (input.TryGetValue("log_max_files", out var lm) && !System.Text.RegularExpressions.Regex.IsMatch(lm, @"^([1-9]\d?|100)$")) return Err(400, "Log files to keep must be 1 to 100");
+        if (input.TryGetValue("update_mode", out var um) && um is not ("auto" or "ask" or "ignore" or "off")) return Err(400, "Updates must be auto, ask, ignore, off");
+        if (input.TryGetValue("update_prerelease", out var up) && up is not ("0" or "1")) return Err(400, "Pre-releases must be 0 or 1");
         try
         {
             c.Db.Tx(() =>

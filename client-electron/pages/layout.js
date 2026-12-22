@@ -11,13 +11,17 @@ const TABS = [
   ['community', 'Community'],
 ];
 
+const { avatarFile } = require('../core/profilesync');
+
 const PAGE_SCRIPTS = {
   library: ['gamelist.js', 'gamelist-resize.js', 'library.js'],
   store: 'store.js',
-  profile: ['description.js', 'profile.js'],
+  profile: ['description.js', 'profile.js', 'updates.js'],
   downloads: 'downloads.js',
   chat: 'chat.js',
   game: ['gamelist.js', 'gamelist-resize.js', 'description.js', 'game.js'],
+  settings: 'updates.js',
+  players: ['description.js', 'players.js'],
   admin: ['description.js', 'admin-scan.js', 'admin-art.js', 'admin-wizard.js', 'admin.js'],
 };
 
@@ -32,15 +36,16 @@ const STATUSES = [
 ];
 
 function avatarUrlFor(user) {
-  if (user && user.avatar_path && fs.existsSync(user.avatar_path)) {
-    return '/data_proxy.php?type=avatar&u=' + phpUrlencode(user.username);
-  }
+  const stat = user && fs.statSync(avatarFile(user.username), { throwIfNoEntry: false });
+  if (stat) return '/data_proxy.php?type=avatar&u=' + phpUrlencode(user.username) + '&v=' + Math.floor(stat.mtimeMs);
+  // The stored path also counts: the picture is then where an older version put it.
+  if (user?.avatar_path && fs.existsSync(user.avatar_path)) return '/data_proxy.php?type=avatar&u=' + phpUrlencode(user.username);
   return '/assets/img/default_avatar.png';
 }
 
 // Port of render_layout(). `active` is the page slug, `body` the page's inner html
 // (an html`` value or a string of trusted markup). Returns an html string.
-function layout({ title, active, user, body, serverRole = null, cover3d = true, lang = 'en', notifSound = true }) {
+function layout({ title, active, user, body, serverRole = null, cover3d = true, fullMotion = false, lang = 'en', notifSound = true }) {
   const tabs = [...TABS, ['admin', serverRole === 'admin' ? 'Admin' : 'Server'], ['console', 'Console']];
   const tab = active === 'game' ? 'library' : active;
   const persona = user?.persona_name ?? user?.username ?? 'Player';
@@ -58,7 +63,7 @@ function layout({ title, active, user, body, serverRole = null, cover3d = true, 
     <link href="/assets/vendor/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet">
     <link href="/assets/css/style.css" rel="stylesheet">
 </head>
-<body class="fume-body" data-page="${active}" data-username="${user?.username ?? ''}" data-steam-id="${user?.steam_id ?? ''}"${cover3d ? '' : html.raw(' data-cover3d="off"')}${notifSound ? '' : html.raw(' data-notif-sound="off"')}>
+<body class="fume-body" data-page="${active}" data-username="${user?.username ?? ''}" data-steam-id="${user?.steam_id ?? ''}"${cover3d ? '' : html.raw(' data-cover3d="off"')}${fullMotion ? html.raw(' data-motion="full"') : ''}${notifSound ? '' : html.raw(' data-notif-sound="off"')}>
 
 <div id="fume-backdrop"></div>
 

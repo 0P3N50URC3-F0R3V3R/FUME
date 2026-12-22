@@ -7,7 +7,8 @@ if (typeof require('zlib').zstdDecompress !== 'function') {
 const path = require('path');
 const readline = require('readline');
 const { createApp, initSchema } = require('./src/app');
-const { discoveryPortSetting, logLevelSetting } = require('./src/config');
+const { discoveryPortSetting, logLevelSetting, logFilesSetting } = require('./src/config');
+const { createServerUpdater } = require('./src/updates');
 const { createCommands } = require('./src/commands');
 const log = require('./src/log');
 
@@ -38,14 +39,18 @@ async function makeAdmin(username, password) {
 async function serve() {
     const port = parseInt(process.env.PORT || args[0] || '7070', 10);
     const discoveryPort = discoveryPortSetting(dataDir, process.env.DISCOVERY_PORT);
-    log.configure({ level: logLevelSetting(dataDir), file: path.join(dataDir, 'logs', 'server.log') });
+    log.configure({ level: logLevelSetting(dataDir), file: path.join(dataDir, 'logs', 'server.log'), maxFiles: logFilesSetting(dataDir) });
     process.on('uncaughtException', (err) => {
         log.error('Server crashed:', err);
         process.exit(1);
     });
+    let stopServer = () => process.exit(0);
+    const updater = createServerUpdater({ dataDir, exit: () => stopServer() });
+    // An automatic update replaces the files before anything listens.
+    if (updater.status().mode === 'auto' && await updater.startup()) return;
     let app;
     try {
-        app = await createApp({ dataDir, port, discoveryPort });
+        app = await createApp({ dataDir, port, discoveryPort, updater });
     } catch (err) {
         if (err.code === 'EADDRINUSE') throw Object.assign(new Error(`Port ${port} in use. Try another one: start.bat ${port + 1} (portable) or node server.js ${port + 1} (development)`), { expected: true });
         if (err.code === 'CONFIG_INVALID') err.expected = true;
@@ -59,10 +64,12 @@ async function serve() {
     if (app.discoveryPort) console.log(`Discovery:  UDP ${app.discoveryPort}`);
     console.log(`Data dir:   ${dataDir}`);
     log.info(`Server started on port ${app.port}`);
-    listen(app);
+    stopServer = listen(app);
+    updater.startup().catch((err) => log.warn('Update check failed:', err.message));
 }
 
 // Closing the database removes its -wal and -shm files, so every way out goes through close().
+// Returns the function that stops the server.
 function listen(app) {
     let stopping;
     const stop = () => {
@@ -91,6 +98,7 @@ function listen(app) {
         }).catch((err) => log.error('Command failed:', err));
     });
     console.log('Type "help" for the console commands.');
+    return stop;
 }
 
 async function main() {

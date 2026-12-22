@@ -13,11 +13,12 @@ public static class Chunks
     public sealed record Folder(List<Found> Files, List<string> Dirs);
     public sealed class Found { public string Path = ""; public long Size; public long MtimeMs; public List<string> Hashes = []; }
 
-    public static Folder ListFolder(string root)
+    public static Folder ListFolder(string root, CancellationToken ct = default, Action<int>? onProgress = null)
     {
         var files = new List<Found>(); var dirs = new List<string>();
         void Walk(string dir, string prefix)
         {
+            ct.ThrowIfCancellationRequested();
             var names = Directory.GetFileSystemEntries(dir).Select(Path.GetFileName).ToList();
             if (names.Count == 0 && prefix != "") dirs.Add(prefix[..^1]);
             foreach (var name in names)
@@ -29,7 +30,7 @@ public static class Chunks
                 var attr = File.GetAttributes(full);
                 if ((attr & FileAttributes.ReparsePoint) != 0) throw new IOException($"folder contains a link: {rel}");
                 if ((attr & FileAttributes.Directory) != 0) Walk(full, rel + "/");
-                else { var fi = new FileInfo(full); files.Add(new Found { Path = rel, Size = fi.Length, MtimeMs = new DateTimeOffset(fi.LastWriteTimeUtc).ToUnixTimeMilliseconds() }); }
+                else { var fi = new FileInfo(full); files.Add(new Found { Path = rel, Size = fi.Length, MtimeMs = new DateTimeOffset(fi.LastWriteTimeUtc).ToUnixTimeMilliseconds() }); if (files.Count % 500 == 0) onProgress?.Invoke(files.Count); }
             }
         }
         Walk(root, "");
@@ -370,20 +371,20 @@ public sealed class Uploader : IDisposable
     }
 
     // mode: 'resume' sends what the server lacks; 'fresh' sends every chunk again; 'check' only counts what the server lacks.
-    public (bool ok, string? error) Start(string appid, string source, string mode = "resume", bool publish = false)
+    public async Task<(bool ok, string? error)> Start(string appid, string source, string mode = "resume", bool publish = false)
     {
         var who = account.GetStatus();
         if (!who.SignedIn || who.Role != "admin") return (false, "Admin rights required");
         if (!Regex.IsMatch(appid, "^[A-Za-z0-9_-]+$")) return (false, "Unknown game");
         if (mode is not ("resume" or "fresh" or "check")) mode = "resume";
-        lock (gate)
-        {
-            if (jobs.TryGetValue(appid, out var known) && (known.Running || waiting.Contains(known))) return (false, known.Running ? "This game is already uploading" : "This game is already in the queue");
-        }
+        string? Busy() { lock (gate) return jobs.TryGetValue(appid, out var known) && (known.Running || waiting.Contains(known)) ? known.Running ? "This game is already uploading" : "This game is already in the queue" : null; }
+        if (Busy() is { } taken) return (false, taken);
         Chunks.Folder? found = null; long total = 0;
         if (Directory.Exists(source))
         {
-            try { found = Inventory(source, "The folder is empty"); total = Total(found.Files); } catch (Exception e) { return (false, e.Message); }
+            try { found = await Task.Run(() => Inventory(source, "The folder is empty")); total = Total(found.Files); } catch (Exception e) { return (false, e.Message); }
+            // Another start of the same game may have got in while the folder was read.
+            if (Busy() is { } raced) return (false, raced);
         }
         else if (!File.Exists(source)) return (false, "The folder or file cannot be read");
         else if (!ArchiveExt.IsMatch(Path.GetExtension(source))) return (false, "Pick a folder or a .rar, .zip or .7z file");
@@ -538,20 +539,25 @@ public sealed class Scanner : IDisposable
         Classify(entries, out var exes, out var configPaths, out var hidden, out var gbe, out var nemir);
         var files = entries.Where(e => !e.Dir).GroupBy(e => e.Path.ToLowerInvariant()).ToDictionary(g => g.Key, g => g.First());
         E? GbeFile(string name) => gbe.Count > 0 && files.TryGetValue(InFolder(gbe[0], $"steam_settings/{name}").ToLowerInvariant(), out var e) ? e : null;
-        var mainIni = GbeFile("configs.main.ini"); var appidFile = GbeFile("steam_appid.txt"); var portFile = GbeFile("settings/listen_port.txt"); var offlineFile = GbeFile("offline.txt");
+        var mainIni = GbeFile("configs.main.ini"); var portFile = GbeFile("settings/listen_port.txt"); var offlineFile = GbeFile("offline.txt");
+        // The emulator's own file first, then any other one, the shallowest first.
+        var others = entries.Where(e => !e.Dir && Regex.IsMatch(e.Path, @"(^|/)steam_appid\.txt$", RegexOptions.IgnoreCase) && !Example.IsMatch(e.Path)).ToList();
+        others.Sort((a, b) => ShallowFirst(a.Path, b.Path));
+        var appidFiles = new[] { GbeFile("steam_appid.txt") }.Concat(others).Where(e => e != null).Cast<E>().Distinct().Take(20).ToList();
         var gog = entries.FirstOrDefault(e => !e.Dir && Regex.IsMatch(e.Path, @"(^|/)goggame-\d+\.(info|hashdb)$", RegexOptions.IgnoreCase));
         var gogId = gog != null ? Regex.Match(gog.Path, @"goggame-(\d+)\.", RegexOptions.IgnoreCase).Groups[1].Value : null;
         var configs = configPaths.Select(p => files[p.ToLowerInvariant()]).ToList();
-        var wanted = configs.Take(MaxConfigs).Concat(new[] { mainIni, appidFile, portFile }.Where(e => e != null).Cast<E>()).Where(e => e.Size <= Overrides.MaxBytes).ToList();
+        var wanted = configs.Take(MaxConfigs).Concat(new[] { mainIni, portFile }.Where(e => e != null).Cast<E>()).Concat(appidFiles).Where(e => e.Size <= Overrides.MaxBytes).ToList();
 
         JsonObject Report(string name, Func<E, Read> readEntry)
         {
             Read ReadE(E? e) => e != null ? readEntry(e) : NotRead(null);
-            var appid = (ReadE(appidFile).Content ?? "").TrimStart('﻿').Trim();
+            var appid = appidFiles.Select(e => (ReadE(e).Content ?? "").TrimStart('\uFEFF').Trim())
+                .FirstOrDefault(id => Regex.IsMatch(id, @"^\d+$") && id != "1337" && id != "0");
             var (port, offline) = Connectivity(ReadE(mainIni).Content);
             if (port == null && long.TryParse((ReadE(portFile).Content ?? "").Trim(), out var old) && old is > 0 and < 65536) port = old;
             if (offline == null && offlineFile != null) offline = true;
-            var o = new JsonObject { ["name"] = Regex.Replace(name, "[._]", " ").Trim(), ["appid"] = Regex.IsMatch(appid, @"^\d+$") && appid != "1337" ? appid : null };
+            var o = new JsonObject { ["name"] = Regex.Replace(name, "[._]", " ").Trim(), ["appid"] = appid };
             if (gogId != null) o["gog_id"] = gogId;
             o["exes"] = new JsonArray(exes.Select(x => (JsonNode)new JsonObject { ["path"] = x.Path, ["size"] = x.Size, ["kind"] = x.Kind, ["suggest"] = x.Suggest }).ToArray());
             o["configs"] = new JsonArray(configs.Select((e, i) =>
@@ -590,9 +596,14 @@ public sealed class Scanner : IDisposable
             if (isFolder)
             {
                 Progress("listing");
-                await Task.Yield(); ct.ThrowIfCancellationRequested();
-                var inv = Chunks.ListFolder(source);
-                var (_, report) = Plan([.. inv.Files.Select(f => new E(f.Path, f.Size, false)), .. inv.Dirs.Select(d => new E(d, 0, true))]);
+                // Off the UI thread: the walk of a big folder takes long.
+                var context = SynchronizationContext.Current;
+                void Counted(int count) => context?.Post(_ => { if (!ct.IsCancellationRequested) push("scan", new Dictionary<string, object?> { ["stage"] = "listing", ["count"] = count }); }, null);
+                var (_, report) = await Task.Run(() =>
+                {
+                    var inv = Chunks.ListFolder(source, ct, Counted);
+                    return Plan([.. inv.Files.Select(f => new E(f.Path, f.Size, false)), .. inv.Dirs.Select(d => new E(d, 0, true))]);
+                }, ct);
                 Progress("reading");
                 await Task.Yield(); ct.ThrowIfCancellationRequested();
                 scan = report(Path.GetFileName(Path.GetFullPath(source)), e => { if (e.Size > Overrides.MaxBytes) return NotRead("Larger than 256 KB"); try { return ReadText(Path.Combine(source, e.Path.Replace('/', '\\'))); } catch { return NotRead("Could not be read"); } });

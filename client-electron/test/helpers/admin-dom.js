@@ -89,6 +89,7 @@ function adminScript(responses, fume = {}, localStorage = undefined) {
       fumeToast: (m) => toasts.push(m),
       addEventListener(type, fn) { pushes['window:' + type] = fn; },
     },
+    setTimeout: (fn) => setTimeout(fn, 0),
     location: { reload() {} },
     confirm: () => true,
     TextEncoder,

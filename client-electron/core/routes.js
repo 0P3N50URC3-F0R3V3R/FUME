@@ -13,6 +13,7 @@ const TITLES = {
   library: 'Library',
   store: 'Black Market',
   community: 'Community',
+  players: 'Players',
   downloads: 'Downloads',
   console: 'Console',
   logs: 'Logs',
@@ -46,7 +47,7 @@ async function index(ctx) {
     auth.logout(ctx.db);
     return redirect('login');
   }
-  if (!auth.anyUserExists(ctx.db) && page !== 'register') return redirect('register');
+  if (!auth.anyUserExists(ctx.db) && page !== 'register' && page !== 'login') return redirect('register');
   if (!ctx.user && page !== 'login' && page !== 'register') return redirect('login');
 
   if (page === 'login') return loginPage.handle(ctx);
@@ -65,7 +66,7 @@ async function index(ctx) {
   }
   const serverRole = ctx.services?.account?.status().role;
   const title = page === 'admin' && serverRole === 'admin' ? 'Admin' : TITLES[page];
-  return { status, html: layout({ title, active: page, user: ctx.user, body: rendered.body, serverRole, cover3d: settingGet(ctx.db, 'cover_3d', '1') !== '0', notifSound: settingGet(ctx.db, 'notif_sound', '1') !== '0', lang: uiLang(ctx.db) }) };
+  return { status, html: layout({ title, active: page, user: ctx.user, body: rendered.body, serverRole, cover3d: settingGet(ctx.db, 'cover_3d', '1') !== '0', fullMotion: settingGet(ctx.db, 'full_motion', '0') === '1', notifSound: settingGet(ctx.db, 'notif_sound', '1') !== '0', lang: uiLang(ctx.db) }) };
 }
 
 function registerRoutes(router) {

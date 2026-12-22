@@ -125,7 +125,7 @@ function uploader(a = account, extra = {}) {
 async function upload(source, { appid, a, extra } = {}) {
   appid ??= await newGame();
   const run = uploader(a, extra);
-  assert.deepEqual(run.u.start(appid, source), { ok: true });
+  assert.deepEqual(await run.u.start(appid, source), { ok: true });
   return { ...run, appid, end: await run.done(appid) };
 }
 
@@ -193,7 +193,7 @@ test('cancelling while an archive unpacks removes the temp folder', async (t) =>
 
   const appid = await newGame();
   const { u, events, done } = uploader();
-  assert.deepEqual(u.start(appid, file), { ok: true });
+  assert.deepEqual(await u.start(appid, file), { ok: true });
   // 7za reports no progress through a pipe until it is done, so the folder itself is watched.
   const unpacking = () => fs.existsSync(TMP) && fs.readdirSync(TMP).find((name) => fs.existsSync(path.join(TMP, name, 'big.bin')));
   const work = await waitFor(unpacking, 60000, 2);
@@ -222,7 +222,7 @@ test('a cancelled upload sends only the missing chunks the next time', async () 
   let first;
   const s1 = spy((kind, s) => { if (kind === 'put' && s.puts.length === 2) first.u.cancel(appid); });
   first = uploader(s1.account, { parallel: 1 });
-  first.u.start(appid, source);
+  await first.u.start(appid, source);
   assert.equal((await first.done(appid)).status, 'cancelled');
 
   const s2 = spy();
@@ -239,12 +239,12 @@ test('check counts what the server lacks without sending; start over sends every
   let first;
   const s1 = spy((kind, st) => { if (kind === 'put' && st.puts.length === 2) first.u.cancel(appid); });
   first = uploader(s1.account, { parallel: 1 });
-  first.u.start(appid, source);
+  await first.u.start(appid, source);
   assert.equal((await first.done(appid)).status, 'cancelled');
 
   const sc = spy();
   const checker = uploader(sc.account, { parallel: 1 });
-  checker.u.start(appid, source, { mode: 'check' });
+  await checker.u.start(appid, source, { mode: 'check' });
   const checked = await checker.done(appid);
   assert.equal(checked.status, 'checked', checked.error);
   assert.equal(sc.puts.length, 0);
@@ -253,7 +253,7 @@ test('check counts what the server lacks without sending; start over sends every
 
   const sf = spy();
   const full = uploader(sf.account, { parallel: 1 });
-  full.u.start(appid, source, { mode: 'fresh' });
+  await full.u.start(appid, source, { mode: 'fresh' });
   assert.equal((await full.done(appid)).status, 'done');
   assert.equal(sf.puts.length, 5);
   await assertStored(appid, source);
@@ -365,26 +365,26 @@ test('refuses non-admins, wrong files, empty or linked folders and a second uplo
   const source = folder(small(2));
   const { u } = uploader(spy(() => sleep(200)).account);
   const player = { status: () => ({ signedIn: true, role: 'user' }) };
-  assert.equal(uploader(player).u.start('900', source).error, 'Admin rights required');
-  assert.equal(u.start('../x', source).error, 'Unknown game');
-  assert.equal(u.start('900', folder({ 'x.exe': 'x' }) + path.sep + 'x.exe').error, 'Pick a folder or a .rar, .zip or .7z file');
-  assert.equal(u.start('900', path.join(ROOT, 'missing.rar')).error, 'The folder or file cannot be read');
-  assert.equal(u.start('900', path.join(ROOT, 'missing folder')).error, 'The folder or file cannot be read');
-  assert.equal(u.start('900', folder({ 'e.rar': '' }) + path.sep + 'e.rar').error, 'The file is empty');
-  assert.equal(u.start('900', folder({ 'only/empty/': null })).error, 'The folder is empty');
+  assert.equal((await uploader(player).u.start('900', source)).error, 'Admin rights required');
+  assert.equal((await u.start('../x', source)).error, 'Unknown game');
+  assert.equal((await u.start('900', folder({ 'x.exe': 'x' }) + path.sep + 'x.exe')).error, 'Pick a folder or a .rar, .zip or .7z file');
+  assert.equal((await u.start('900', path.join(ROOT, 'missing.rar'))).error, 'The folder or file cannot be read');
+  assert.equal((await u.start('900', path.join(ROOT, 'missing folder'))).error, 'The folder or file cannot be read');
+  assert.equal((await u.start('900', folder({ 'e.rar': '' }) + path.sep + 'e.rar')).error, 'The file is empty');
+  assert.equal((await u.start('900', folder({ 'only/empty/': null }))).error, 'The folder is empty');
   const linked = folder(small(1));
   fs.symlinkSync(source, path.join(linked, 'inner'), 'junction');
-  assert.equal(u.start('900', linked).error, 'folder contains a link: inner');
+  assert.equal((await u.start('900', linked)).error, 'folder contains a link: inner');
   fs.unlinkSync(path.join(linked, 'inner'));
   assert.deepEqual(u.list(), []);
 
-  assert.equal(u.start('900', source).ok, true);
-  assert.equal(u.start('900', source).error, 'This game is already uploading');
+  assert.equal((await u.start('900', source)).ok, true);
+  assert.equal((await u.start('900', source)).error, 'This game is already uploading');
   assert.equal(u.list()[0].filename, 'My Game (1999)');
   await u.stop();
 });
 
-test('what the server would refuse is refused before anything is sent, naming the file', () => {
+test('what the server would refuse is refused before anything is sent, naming the file', async () => {
   const file = (rel, size = 1) => ({ path: rel, size });
   const problem = (files, dirs = []) => listProblem(files, dirs);
   assert.equal(problem([file('a/b.txt')], ['c']), null);
@@ -401,7 +401,7 @@ test('what the server would refuse is refused before anything is sent, naming th
   assert.equal(problem(wide), 'The file list of this game is larger than 64 MiB');
 
   const source = folder({ 'bad\u0085name': 'x' });
-  assert.equal(uploader().u.start('900', source).error, 'path has a forbidden character: bad\u0085name');
+  assert.equal((await uploader().u.start('900', source)).error, 'path has a forbidden character: bad\u0085name');
 });
 
 test('compressed bytes count each chunk once, also the ones the server already had', async () => {
@@ -418,10 +418,10 @@ test('a second upload waits for the first and a cancelled queued one never start
   const gate = Promise.withResolvers();
   const s = spy(async (kind) => { if (kind === 'put') await gate.promise; });
   const { u, events, done } = uploader(s.account, { parallel: 1 });
-  assert.deepEqual(u.start(a, folder(small(2))), { ok: true });
-  assert.deepEqual(u.start(b, folder(small(2))), { ok: true });
-  assert.deepEqual(u.start(c, folder(small(2))), { ok: true });
-  assert.equal(u.start(b, folder(small(2))).error, 'This game is already in the queue');
+  assert.deepEqual(await u.start(a, folder(small(2))), { ok: true });
+  assert.deepEqual(await u.start(b, folder(small(2))), { ok: true });
+  assert.deepEqual(await u.start(c, folder(small(2))), { ok: true });
+  assert.equal((await u.start(b, folder(small(2)))).error, 'This game is already in the queue');
   assert.deepEqual(u.list().map((j) => [j.appid, j.status === 'queued']), [[a, false], [b, true], [c, true]]);
   u.cancel(b);
   assert.equal(u.list()[1].status, 'cancelled');
@@ -437,7 +437,7 @@ test('a second upload waits for the first and a cancelled queued one never start
 test('publish: true makes the game visible once its upload is done', async () => {
   const appid = await newGame();
   const { u, events } = uploader();
-  assert.deepEqual(u.start(appid, folder(small(1)), { publish: true }), { ok: true });
+  assert.deepEqual(await u.start(appid, folder(small(1)), { publish: true }), { ok: true });
   await waitFor(() => events.find((e) => e.appid === appid && e.published), 120000);
   const depot = (await account.call('/admin/api/depots', { method: 'GET' })).data.depots.find((g) => g.appid === appid);
   assert.ok(depot.is_active);

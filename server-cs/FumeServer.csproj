@@ -6,8 +6,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>FumeServer</AssemblyName>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
-    <InformationalVersion>0.9.0</InformationalVersion>
-    <Version>0.9.0</Version>
+    <InformationalVersion>0.10.0</InformationalVersion>
+    <Version>0.10.0</Version>
     <RootNamespace>Fume</RootNamespace>
     <InvariantGlobalization>true</InvariantGlobalization>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
@@ -23,6 +23,10 @@
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
     <DebugType>none</DebugType>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\client-cs\Updater.cs" Link="Updater.cs" />
+  </ItemGroup>
 
   <ItemGroup>
     <!-- A local publish folder must not be packed into the next one. -->

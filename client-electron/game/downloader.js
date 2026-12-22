@@ -195,6 +195,9 @@ async function sha256File(file, signal, onBytes) {
   return h.digest('hex');
 }
 
+// Below this an extraction is stopped.
+const LOW_SPACE = 32 * 1024 * 1024;
+
 const DISK_ERRORS = new Set(['ENOSPC', 'EACCES', 'EPERM', 'EBUSY', 'EIO', 'EROFS', 'ENOENT', 'EISDIR', 'ENOTDIR', 'EMFILE', 'ENFILE', 'ENAMETOOLONG', 'EFBIG', 'EDQUOT']);
 
 function createDownloader({ db, remote, push, tmpDir, dataDir = defaultDataDir(), unrarPath, extractFn = extract, installStepsFn = runInstallSteps, statfs = fs.promises.statfs, now = Date.now, sleep = defaultSleep, stallMs = 30000, saves = {}, isRunning = () => false, onInstalled = () => {} }) {
@@ -458,6 +461,9 @@ function createDownloader({ db, remote, push, tmpDir, dataDir = defaultDataDir()
       logError(`[dl#${id}] ${e.message}`);
       try {
         setRow(id, { status: 'error', error_msg: e.message, finished_at: Math.floor(now() / 1000) });
+        if (/^Not enough disk space/.test(e.message)) {
+          notify('download_failed', { name: getRow(id).game_name, appid, error: e.message }, Math.floor(now() / 1000));
+        }
       } catch {}
     }
   }
@@ -489,6 +495,23 @@ function createDownloader({ db, remote, push, tmpDir, dataDir = defaultDataDir()
     if (dlFree < size * 2) throw new Error(shortage(size * 2, dlFree));
     const tmpFree = await freeBytes(tmpDir);
     if (tmpFree < remaining) throw new Error(shortage(remaining, tmpFree));
+  }
+
+  // The unpacker answers its own "disk full, retry?" and goes on, so the free space is watched while it runs.
+  async function watchSpace(root, job, fn) {
+    const full = new AbortController();
+    const low = async () => (await freeBytes(root).catch(() => Infinity)) < LOW_SPACE;
+    const timer = setInterval(async () => {
+      if (await low()) full.abort();
+    }, 500);
+    try {
+      await fn(AbortSignal.any([job.ctrl.signal, full.signal]));
+    } catch (e) {
+      if (!job.ctrl.signal.aborted && (full.signal.aborted || await low())) throw diskError({ code: 'ENOSPC' });
+      throw diskError(e);
+    } finally {
+      clearInterval(timer);
+    }
   }
 
   function progressWriter(id) {
@@ -813,7 +836,7 @@ function createDownloader({ db, remote, push, tmpDir, dataDir = defaultDataDir()
     fs.mkdirSync(installRoot, { recursive: true });
     job.phase = { name: 'extracting', pct: 0 };
     try {
-      await extractFn(unrarPath, part, installRoot, (pct) => { job.phase.pct = pct; }, { signal: job.ctrl.signal, exclude: kept.exclude });
+      await watchSpace(installRoot, job, (signal) => extractFn(unrarPath, part, installRoot, (pct) => { job.phase.pct = pct; }, { signal, exclude: kept.exclude }));
       await finishInstall(id, job, row, manifest, installRoot, { bytes: size, part, patterns, existing: kept.keep });
     } catch (e) {
       await kept.failed().catch((err) => logWarn(`[dl#${id}] ${err.message}`));

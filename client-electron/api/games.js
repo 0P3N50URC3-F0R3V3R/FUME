@@ -13,7 +13,7 @@ async function games(ctx) {
   try {
     let sql = `SELECT id, appid, name, install_path, exe_path, cover_path, background_path,
                       icon_path, logo_path, banner_path, playtime_minutes, last_played, hidden,
-                      version, description, genre, dev, release_year, metadata_cached, update_available, incomplete, build_id, favorite, category
+                      version, description, genre, dev, release_year, metadata_cached, update_available, incomplete, build_id, favorite, category, kind
                FROM games`;
     const where = [];
     const params = [];
@@ -29,6 +29,8 @@ async function games(ctx) {
     for (const [i, g] of rows.entries()) {
       g.exe_missing = missing[i];
       g.from_build = !!g.build_id;
+      // A game is the usual thing: only a tool says what it is.
+      if (g.kind !== 'tool') delete g.kind;
       delete g.build_id;
       const appid = phpUrlencode(g.appid);
       g.playtime_formatted = formatMinutes(phpInt(g.playtime_minutes));

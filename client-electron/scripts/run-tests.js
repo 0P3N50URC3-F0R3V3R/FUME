@@ -23,7 +23,7 @@ const dataDir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'fume-test
 const r = spawnSync(electron, args, {
   cwd: root,
   stdio: 'inherit',
-  env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', TZ: 'UTC', FUME_DATA_DIR: dataDir, FUME_ANY_APPID: '1' },
+  env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', TZ: 'UTC', FUME_DATA_DIR: dataDir, FUME_ANY_APPID: '1', FUME_UPDATE_API: 'http://updates.invalid' },
 });
 fs.rmSync(dataDir, { recursive: true, force: true });
 process.exit(r.status === null ? 1 : r.status);

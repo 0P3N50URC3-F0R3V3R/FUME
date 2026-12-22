@@ -20,7 +20,9 @@ CREATE TABLE IF NOT EXISTS users (
     vpn_ips            TEXT DEFAULT '',
     is_active          INTEGER DEFAULT 0,
     gbe_name           TEXT DEFAULT '',
-    epic_name          TEXT DEFAULT ''
+    epic_name          TEXT DEFAULT '',
+    emu_epic_id        TEXT DEFAULT '',
+    emu_epic_uid       TEXT DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS games (
@@ -134,6 +136,8 @@ const COLUMN_MIGRATIONS = {
   users: {
     gbe_name: "TEXT DEFAULT ''",
     epic_name: "TEXT DEFAULT ''",
+    emu_epic_id: "TEXT DEFAULT ''",
+    emu_epic_uid: "TEXT DEFAULT ''",
   },
   games: {
     server_appid: 'TEXT',
@@ -151,6 +155,7 @@ const COLUMN_MIGRATIONS = {
     incomplete: 'INTEGER DEFAULT 0',
     favorite: 'INTEGER DEFAULT 0',
     category: "TEXT DEFAULT ''",
+    kind: "TEXT DEFAULT 'game'",
   },
   downloads: {
     manifest_json: 'TEXT',

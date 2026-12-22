@@ -14,8 +14,10 @@ public static class Pages
     public static readonly Dictionary<string, string[]> PageScripts = new()
     {
         ["library"] = ["gamelist.js", "gamelist-resize.js", "library.js"],
+        ["settings"] = ["updates.js"],
+        ["players"] = ["description.js", "players.js"],
         ["store"] = ["store.js"],
-        ["profile"] = ["description.js", "profile.js"],
+        ["profile"] = ["description.js", "profile.js", "updates.js"],
         ["downloads"] = ["downloads.js"],
         ["chat"] = ["chat.js"],
         ["game"] = ["gamelist.js", "gamelist-resize.js", "description.js", "game.js"],
@@ -24,15 +26,20 @@ public static class Pages
 
     public static readonly Dictionary<string, string> Titles = new()
     {
-        ["library"] = "Library", ["store"] = "Black Market", ["community"] = "Community", ["downloads"] = "Downloads",
+        ["library"] = "Library", ["store"] = "Black Market", ["community"] = "Community", ["players"] = "Players", ["downloads"] = "Downloads",
         ["console"] = "Console", ["logs"] = "Logs", ["chat"] = "Chat", ["friends"] = "Friends", ["profile"] = "Profile",
         ["settings"] = "Settings", ["game"] = "Game Details", ["admin"] = "Server", ["notifications"] = "Notifications", ["player"] = "Player",
     };
 
     public static string AvatarUrl(Row? user)
     {
-        var p = user?.SN("avatar_path");
-        if (!string.IsNullOrEmpty(p) && File.Exists(p)) return "/data_proxy.php?type=avatar&u=" + WebUtility.UrlEncode(user!.S("username"));
+        if (user == null) return "/assets/img/default_avatar.png";
+        var url = "/data_proxy.php?type=avatar&u=" + WebUtility.UrlEncode(user.S("username"));
+        var file = new FileInfo(ProfileSync.AvatarFile(user.S("username")));
+        if (file.Exists) return url + "&v=" + new DateTimeOffset(file.LastWriteTimeUtc).ToUnixTimeMilliseconds();
+        // The stored path also counts: the picture is then where an older version put it.
+        var p = user.SN("avatar_path");
+        if (!string.IsNullOrEmpty(p) && File.Exists(p)) return url;
         return "/assets/img/default_avatar.png";
     }
 
@@ -64,7 +71,7 @@ public static class Pages
 ";
     }
 
-    public static string Layout(string title, string active, Row? user, string body, string? serverRole, bool cover3d, string lang, bool notifSound = true)
+    public static string Layout(string title, string active, Row? user, string body, string? serverRole, bool cover3d, string lang, bool notifSound = true, bool fullMotion = false)
     {
         var tabs = Tabs.Append((slug: "admin", label: serverRole == "admin" ? "Admin" : "Server")).Append((slug: "console", label: "Console")).ToList();
         var tab = active == "game" ? "library" : active;
@@ -84,7 +91,7 @@ public static class Pages
     <link href=""/assets/vendor/bootstrap-icons/bootstrap-icons.min.css"" rel=""stylesheet"">
     <link href=""/assets/css/style.css"" rel=""stylesheet"">
 </head>
-<body class=""fume-body"" data-page=""{E(active)}"" data-username=""{E(user?.SN("username"))}"" data-steam-id=""{E(user?.SN("steam_id"))}""{(cover3d ? "" : " data-cover3d=\"off\"")}{(notifSound ? "" : " data-notif-sound=\"off\"")}>
+<body class=""fume-body"" data-page=""{E(active)}"" data-username=""{E(user?.SN("username"))}"" data-steam-id=""{E(user?.SN("steam_id"))}""{(cover3d ? "" : " data-cover3d=\"off\"")}{(fullMotion ? " data-motion=\"full\"" : "")}{(notifSound ? "" : " data-notif-sound=\"off\"")}>
 
 <div id=""fume-backdrop""></div>
 
@@ -221,7 +228,7 @@ document.getElementById('wc-close').addEventListener('click', fumeWinClose);
     <link href=""/assets/vendor/bootstrap-icons/bootstrap-icons.min.css"" rel=""stylesheet"">
     <link href=""/assets/css/style.css"" rel=""stylesheet"">";
 
-    public static string LoginPage(string error = "", string username = "") => $@"<!DOCTYPE html>
+    public static string LoginPage(string error = "", string username = "", bool first = false, string serverUrl = "") => $@"<!DOCTYPE html>
 <html lang=""en"" data-bs-theme=""dark"">
 <head>
     {AuthHead}
@@ -231,9 +238,14 @@ document.getElementById('wc-close').addEventListener('click', fumeWinClose);
     {AuthTitlebar()}
     <form method=""POST"" action=""/?page=login"" class=""fume-auth-box"">
         <h1>FUME</h1>
-        <p class=""subtitle"">Sign In</p>
+        <p class=""subtitle"">{(first ? "Sign in with your server account" : "Sign In")}</p>
 
         {(error != "" ? $"<div class=\"error\">{E(error)}</div>" : "")}
+
+        {(first ? $@"<div class=""fume-form-row"">
+            <label class=""fume-label"" for=""server_url"">Server address</label>
+            <input type=""text"" id=""server_url"" name=""server_url"" class=""fume-input"" required value=""{E(serverUrl)}"" placeholder=""http://192.168.0.10:8080"">
+        </div>" : "")}
 
         <div class=""fume-form-row"">
             <label class=""fume-label"" for=""username"">Username</label>
@@ -247,15 +259,15 @@ document.getElementById('wc-close').addEventListener('click', fumeWinClose);
 
         <div class=""fume-form-row"">
             <label style=""color: var(--text-secondary); font-size:12px;"">
-                <input type=""checkbox"" name=""remember""> Remember me
+                <input type=""checkbox"" name=""remember""> Remember me and sign in to the server
             </label>
         </div>
 
         <button type=""submit"" class=""fume-btn primary"" style=""width:100%; justify-content:center;"">Sign In</button>
 
         <div class=""fume-auth-actions"">
-            <span style=""color: var(--text-muted); font-size: 11px;"">No account?</span>
-            <a href=""/?page=register"">Register</a>
+            <span style=""color: var(--text-muted); font-size: 11px;"">{(first ? "First time here?" : "No account?")}</span>
+            <a href=""/?page=register"">{(first ? "Create a new account" : "Register")}</a>
         </div>
     </form>
 </body>
@@ -323,10 +335,10 @@ document.getElementById('wc-close').addEventListener('click', fumeWinClose);
 
         <button type=""submit"" class=""fume-btn primary"" style=""width:100%; justify-content:center;"">{(first ? "Finish setup" : "Create Account")}</button>
 
-        {(first ? "" : @"<div class=""fume-auth-actions"">
-            <span style=""color: var(--text-muted); font-size: 11px;"">Already registered?</span>
+        <div class=""fume-auth-actions"">
+            <span style=""color: var(--text-muted); font-size: 11px;"">{(first ? "Already have an account on a server?" : "Already registered?")}</span>
             <a href=""/?page=login"">Sign In</a>
-        </div>")}
+        </div>
     </form>
 </body>
 </html>
@@ -342,6 +354,7 @@ document.getElementById('wc-close').addEventListener('click', fumeWinClose);
         <button data-filter=""recent"">Recently Played</button>
         <button data-filter=""hidden"">Hidden</button>
     </div>
+    <!-- fume-kind:start --><select id=""library-kind"" class=""fume-select"" hidden><option value=""game"">Games</option><option value=""tool"">Tools</option><option value="""">All types</option></select><!-- fume-kind:end -->
     <select id=""library-category"" class=""fume-select"" hidden></select>
     <ul id=""gamelist-items""></ul>
 </aside>";
@@ -428,6 +441,7 @@ document.getElementById('wc-close').addEventListener('click', fumeWinClose);
         <i class=""bi bi-search""></i>
         <input type=""text"" id=""store-search"" class=""fume-input"" placeholder=""Search depot..."" autocomplete=""off"">
     </div>
+    <!-- fume-tools:start --><label class=""text-muted-2""><input type=""checkbox"" id=""store-tools""> Show tools</label><!-- fume-tools:end -->
     <span style=""flex:1""></span>
 </div>
 
@@ -436,6 +450,7 @@ document.getElementById('wc-close').addEventListener('click', fumeWinClose);
     <button type=""button"" id=""store-view-list"" class=""fume-btn"" title=""List view""><i class=""bi bi-list-ul""></i></button>
 </div>
 
+<!-- fume-tools:start --><div id=""store-pager-top"" class=""fume-pager"" hidden></div><!-- fume-tools:end -->
 <div id=""store-grid"" class=""fume-grid fume-cards"">
     <div class=""fume-empty-state"">
         <i class=""bi bi-arrow-repeat""></i>

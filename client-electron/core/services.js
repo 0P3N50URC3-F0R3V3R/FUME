@@ -9,6 +9,7 @@ async function startServices(services, { db, push, dataDir, rootDir, convertAvat
   services.push = push;
   services.remote = require('../net/remote').createRemote({ db, push });
   services.account = require('./serveraccount').createServerAccount({ db, remote: services.remote, secrets });
+  services.profile = require('./profilesync').createProfileSync({ db, account: services.account });
   const unrarPath = path.join(rootDir, 'tools', 'UnRAR.exe');
   const saveOptions = { dataDir, folders, unrarPath };
   const sync = require('../game/savesync').createSaveSync({ db, account: services.account, push, ...saveOptions });
@@ -38,7 +39,12 @@ async function startServices(services, { db, push, dataDir, rootDir, convertAvat
     beacon: services.beacon,
     dataDir,
     convertAvatar,
-    hooks: { onGameExit: require('../game/saves').createExitHook({ db, push, dataDir, folders, sync }) },
+    hooks: {
+      onGameExit: ((saveHook) => async (appid) => {
+        await saveHook(appid);
+        await services.profile.sync();
+      })(require('../game/saves').createExitHook({ db, push, dataDir, folders, sync })),
+    },
     gbeDir: path.join(rootDir, 'gbe'),
   });
   // Games installed by the PHP build have no cached launch manifest: fill them in the background

@@ -25,6 +25,7 @@
             action,
             username: document.getElementById('srv-user').value,
             password: document.getElementById('srv-pass').value,
+            remember: !!document.getElementById('srv-remember')?.checked,
         });
         if (!data.success) return fail(data);
         if (data.pending) return window.fumeToast('Account created. An admin has to approve it before you can sign in.', 'info');
@@ -101,6 +102,15 @@
     const SAVE_TOKENS = ['{install}', '%USERPROFILE%', '%APPDATA%', '%LOCALAPPDATA%', '%DOCUMENTS%', '%SAVEDGAMES%'];
     const SAVE_HINT = 'A folder or file the game keeps saves in, below the picked place; * and ? are allowed in a name. Installs and updates never overwrite what is there.';
 
+    const SAVE_VARIABLES = [
+        '{install} = the game folder',
+        '%USERPROFILE% = C:\\Users\\<player> (LocalLow: %USERPROFILE%\\AppData\\LocalLow)',
+        '%APPDATA% = ...\\AppData\\Roaming',
+        '%LOCALAPPDATA% = ...\\AppData\\Local',
+        '%DOCUMENTS% = the Documents folder, also when moved',
+        '%SAVEDGAMES% = the Saved Games folder, also when moved',
+    ];
+
     // Rows for the JSON array of save paths. An untouched row gives back its string exactly: old backups name it.
     function savePaths(list) {
         const rows = el('div');
@@ -120,6 +130,8 @@
                 if (value !== undefined && from.value === token && name.value === rest) return value;
                 const typed = name.value.trim().replace(/^[\\/]+/, '');
                 if (!typed) return null;
+                // A whole path pasted with its variable counts as written.
+                if (SAVE_TOKENS.some((t) => typed.toLowerCase().startsWith(t.toLowerCase()))) return typed;
                 return from.value ? from.value + separator + typed : name.value.trim();
             };
             return line;
@@ -132,7 +144,8 @@
     }
     // Not a <label>: a click on its text would press the first button inside.
     const savePathsField = (rows) => el('div', { className: 'fume-form-row' },
-        el('span', { className: 'fume-label', textContent: 'Save paths' }), rows.node, el('span', { className: 'text-muted-2', textContent: SAVE_HINT }));
+        el('span', { className: 'fume-label', textContent: 'Save paths' }), rows.node, el('span', { className: 'text-muted-2', textContent: SAVE_HINT }),
+        el('ul', { className: 'text-muted-2 fume-save-variables' }, ...SAVE_VARIABLES.map((v) => el('li', { textContent: v }))));
     // Not a <label> either, for the same reason.
     const descriptionField = (editor) => el('div', { className: 'fume-form-row' }, el('span', { className: 'fume-label', textContent: 'Description' }), editor.node);
     const h = { el, button, card, note, field, input, area, check, select, table, savePaths, savePathsField, descriptionField };
@@ -158,6 +171,77 @@
         return results.every(Boolean) ? results : null;
     };
 
+    // ── Server updates ────────────────────────────────────────────────────────
+    const MODE_LABELS = { auto: 'Auto', ask: 'Ask', ignore: 'Ignore', off: 'Off' };
+    const updateCall = (method, path) => postJson('/api/admin.php', { method, path });
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    function serverUpdates() {
+        const current = el('div');
+        const mode = el('div');
+        const where = note('Read-only here. Change update_mode in the server\'s data\\config.json (or FUME_UPDATE_MODE) and restart the server.');
+        const status = el('p', { className: 'text-muted-2' });
+        const installBtn = button('Install and restart', () => install(), 'primary');
+        const checkBtn = button('Check now', async () => {
+            checkBtn.disabled = true;
+            status.textContent = 'Checking...';
+            draw((await updateCall('POST', 'update/check')).data);
+            checkBtn.disabled = false;
+        });
+        installBtn.hidden = true;
+        let version = '';
+
+        function progress(p) {
+            installBtn.hidden = true;
+            if (p.state === 'error') return status.textContent = 'Update failed: ' + p.error;
+            status.textContent = {
+                downloading: 'Downloading update... ' + p.pct + '%', verifying: 'Verifying the download...', staging: 'Unpacking the update...',
+                applying: 'Restarting the server to finish the update...',
+            }[p.state] ?? '';
+        }
+
+        function draw(s) {
+            installBtn.hidden = true;
+            if (!s.success) return status.textContent = s.error || 'This server cannot update itself.';
+            version = String(s.current ?? '');
+            current.replaceChildren('Installed version: ', own(version));
+            mode.replaceChildren('Updates: ', MODE_LABELS[s.mode] ? el('span', { textContent: MODE_LABELS[s.mode] }) : own(s.mode ?? '—'),
+                ...(s.prerelease ? [' + ', el('span', { textContent: 'Include pre-releases' })] : []));
+            if (s.install && s.install.state !== 'error') return progress(s.install);
+            if (s.error) return status.textContent = 'Update check failed: ' + s.error;
+            if (!s.checkedAt) return status.textContent = 'Not checked yet.';
+            if (!s.available) return status.textContent = 'The server is up to date.';
+            status.textContent = 'Update available: ' + s.available.version + (s.available.prerelease ? ' (pre-release)' : '');
+            if (s.installable) return status.append(el('br'), s.installable);
+            installBtn.hidden = false;
+        }
+
+        async function install() {
+            installBtn.hidden = true;
+            checkBtn.disabled = true;
+            const { data } = await updateCall('POST', 'update/install');
+            if (!data.success) {
+                checkBtn.disabled = false;
+                return fail(data);
+            }
+            status.textContent = 'Downloading update... 0%';
+            // The server leaves and comes back with the new files.
+            for (let i = 0; i < 90; i++) {
+                await sleep(2000);
+                const { status: code, data: s } = await updateCall('GET', 'update');
+                if (code !== 200 || !s.success) { status.textContent = 'The server is restarting...'; continue; }
+                if (String(s.current ?? '') !== version) return window.fumeToast('Server updated', 'success'), draw(s), checkBtn.disabled = false;
+                if (s.install) progress(s.install);
+                if (s.install && s.install.state === 'error') return checkBtn.disabled = false;
+            }
+            status.textContent = 'The server did not come back in time.';
+            checkBtn.disabled = false;
+        }
+
+        updateCall('GET', 'update').then(({ data }) => draw(data));
+        return card('Server updates', current, mode, where, status, el('div', { className: 'fume-admin-bar' }, checkBtn, installBtn));
+    }
+
     function overview() {
         return show(() => all('depots', 'news', 'users'), ([d, n, u]) => {
             const pending = u.users.filter((x) => x.status === 'pending').length;
@@ -166,6 +250,7 @@
                 el('div', { className: 'fume-admin-stats' }, ...stats.map(([label, value]) =>
                     card(null, el('div', { className: 'fume-admin-num', textContent: String(value) }), el('div', { textContent: label })))),
                 card('Recent news', table(['Title', 'Date'], n.news.slice(0, 5).map((x) => [own(x.title), day(x.created_at)]), 'No news.')),
+                serverUpdates(),
             ];
         });
     }
@@ -254,6 +339,7 @@
             const holder = el('div');
             const none = note('No game matches the search.');
             const pager = el('div', { className: 'fume-pager' });
+            const pagerTop = el('div', { className: 'fume-pager' });
             const search = Object.assign(input('game-search', gameQuery, 'search'), { placeholder: 'Search by name, App ID, genre or developer' });
             const redraw = () => {
                 gameQuery = search.value;
@@ -300,15 +386,28 @@
                 const next = button('Next', go(gamePage + 1));
                 prev.disabled = gamePage <= 0;
                 next.disabled = gamePage >= pages - 1;
-                pager.replaceChildren(prev, el('span', { textContent: `Page ${gamePage + 1} of ${pages} (${found.length} games)` }), next, sizes);
-                pager.hidden = found.length <= GAME_PAGE_SIZES[0];
+                // Numbers, both ends and a box to jump with, above the table and below it.
+                const parts = (before, after) => {
+                    const jump = Object.assign(input('page-jump', '', 'number'), { placeholder: 'Go to', min: 1, max: pages });
+                    jump.className = 'fume-input fume-pager-jump';
+                    jump.onchange = () => { const n = Math.round(Number(jump.value)); if (n >= 1) go(Math.min(n, pages) - 1)(); };
+                    const edge = (label, title, to, off) => Object.assign(button(label, go(to)), { title, disabled: off });
+                    const numbers = (window.fumePageList?.(gamePage, pages) || []).map((n) => (n === null ? el('span', { textContent: '\u2026' })
+                        : Object.assign(button(String(n + 1), go(n)), n === gamePage ? { className: 'fume-btn active' } : {})));
+                    return [edge('\u00AB', 'First page', 0, gamePage <= 0), before, ...numbers, after, edge('\u00BB', 'Last page', pages - 1, gamePage >= pages - 1),
+                        jump, el('span', { textContent: `Page ${gamePage + 1} of ${pages} (${found.length} games)` })];
+                };
+                const again = (label, to, off) => Object.assign(button(label, go(to)), { disabled: off });
+                pagerTop.replaceChildren(...parts(again('Prev', gamePage - 1, gamePage <= 0), again('Next', gamePage + 1, gamePage >= pages - 1)));
+                pager.replaceChildren(...parts(prev, next), sizes);
+                pager.hidden = pagerTop.hidden = found.length <= GAME_PAGE_SIZES[0];
             };
             search.oninput = () => { gamePage = 0; redraw(); };
             redraw();
             const report = importReport && el('div', null, ...importReport.map(note));
             importReport = null;
             return card(null, el('div', { className: 'fume-admin-bar fume-admin-tools' }, search, button('Add game', addGame, 'primary'),
-                button('Import depot folders', importDepots)), report, holder, none, pager);
+                button('Import depot folders', importDepots)), report, pagerTop, holder, none, pager);
         });
     }
 
@@ -351,10 +450,16 @@
 
     function addGame() {
         return show(() => all('depots'), ([d]) => window.fumeWizard.open(h, {
-            api, depots: d.depots, uploadProgress, imageUploads, artwork,
+            api, depots: d.depots, uploadProgress, imagesArea,
             listen(handlers) { onScan = handlers.scan; onUpload = handlers.upload; onLeave = handlers.leave; },
             done: games,
         }));
+    }
+
+    function kindSelect(value) {
+        const select = el('select', { className: 'fume-select', name: 'kind' }, el('option', { value: 'game', textContent: 'Game' }), el('option', { value: 'tool', textContent: 'Tool' }));
+        select.value = value === 'tool' ? 'tool' : 'game';
+        return select;
     }
 
     function gameEditor(g, tab) {
@@ -374,6 +479,7 @@
             pane('base', card('Basic info', el('div', { className: 'fume-admin-grid' },
                 field('App ID', id, 'Letters, digits, _ and -'),
                 field('Name', input('name', g.name)),
+                field('Type', kindSelect(g.kind), 'Tools: dedicated servers, modding tools'),
                 field('Version', input('version', g.version)),
                 field('Developer', input('dev', g.dev)),
                 field('Genre', input('genre', g.genre), 'Several: separate with ;'),
@@ -409,7 +515,7 @@
             let body;
             try {
                 body = {
-                    ...Object.fromEntries(['name', 'version', 'dev', 'genre', 'engine', 'collection', 'creators', 'multiplayer_type', 'gbe_settings_path', 'nemir_settings_path'].map((n) => [n, text(n)])),
+                    ...Object.fromEntries(['name', 'version', 'dev', 'genre', 'engine', 'collection', 'creators', 'multiplayer_type', 'gbe_settings_path', 'nemir_settings_path', 'kind'].map((n) => [n, text(n)])),
                     description: description.value,
                     release_year: text('release_year') || null,
                     gbe_listen_port: parseInt(text('gbe_listen_port'), 10) || 47584,
@@ -477,7 +583,7 @@
         if (!source) return window.fumeToast(NOTHING_PICKED, 'error');
         const status = note('Scanning ' + source.name);
         box.replaceChildren(status, button('Cancel scan', () => window.fume.send('scan_cancel'), 'danger'));
-        const mine = (s) => { status.textContent = scanUi.STAGES[s.stage] || 'Scanning'; };
+        const mine = (s) => { status.textContent = scanUi.stageText(s); };
         onScan = mine;
         trigger.disabled = true;
         let r;
@@ -634,43 +740,49 @@
 
     const artwork = (game, uploads) => window.fumeArtUi.panel(h, {
         game,
+        freeVideo: () => uploads.find((n) => n.slot.startsWith('trailer') && !n.filled)?.slot,
         used: (slot, src, stored) => uploads.find((n) => n.slot === slot)?.show(src, stored),
         freeShots: () => uploads.filter((n) => n.slot.startsWith('screenshot') && !n.filled).map((n) => n.slot),
     });
 
-    function trailerSlot(g) {
+    function trailerSlot(g, slot, number, changed) {
+        const stored = g[slot + '_url'];
         const video = el('video', { className: 'fume-trailer', controls: true, preload: 'metadata' });
-        const none = note('No trailer. Pick one with Find online, or upload an .mp4 file.');
-        const file = el('input', { type: 'file', accept: '.mp4,video/mp4', className: 'fume-input', id: 'trailer-file' });
+        const none = note('No video. Pick one with Find online, or upload an .mp4 file.');
+        const file = el('input', { type: 'file', accept: '.mp4,video/mp4', className: 'fume-input', id: slot + '-file' });
         let version = 0;
-        let pending = !!g.trailer_url && !g.is_active;
+        let pending = !!stored && !g.is_active;
         let blobUrl = null;
         const send = button('Upload video', async () => {
             if (!file.files[0]) return window.fumeToast('Pick a video first', 'error');
             send.disabled = true;
-            const data = await uploadImage(g, 'trailer', file.files[0]);
+            const data = await uploadImage(g, slot, file.files[0]);
             send.disabled = false;
             if (!data.success) return fail(data);
             window.fumeToast('Video uploaded', 'success');
             node.show(URL.createObjectURL(file.files[0]), data.url);
             file.value = '';
         });
-        const save = button('Download', () => saveStored(g, 'trailer'));
+        const save = button('Download', () => saveStored(g, slot));
         const remove = button('Remove trailer', async () => {
             if (!confirm('Remove the trailer from the server?')) return;
-            if (!(await api('DELETE', `depots/${g.appid}/images/trailer`))) return;
+            if (!(await api('DELETE', `depots/${g.appid}/images/${slot}`))) return;
             version++;
             pending = false;
             video.removeAttribute('src');
             video.load();
             video.hidden = remove.hidden = save.hidden = true;
             none.hidden = false;
+            node.filled = false;
+            changed();
         }, 'danger');
-        const node = el('div', { className: 'fume-admin-image' }, el('span', { className: 'fume-label', textContent: 'trailer (720p)' }), none, video, file, el('div', { className: 'fume-admin-bar' }, send, remove, save));
-        node.slot = 'trailer';
+        const node = el('div', { className: 'fume-admin-image' }, el('span', { className: 'fume-label', textContent: `video ${number} (720p)` }), none, video, file, el('div', { className: 'fume-admin-bar' }, send, remove, save));
+        node.slot = slot;
+        node.filled = !!stored;
         // The stored file when the server will serve it, else the source.
         node.show = (src, stored) => {
             version++;
+            node.filled = true;
             // A hidden game's stored file differs from an online source, so it is fetched back.
             pending = !!stored && !g.is_active && !src.startsWith('blob:');
             if (!pending) video.src = stored && g.is_active ? serverUrl + stored + '?v=' + Date.now() : src;
@@ -680,15 +792,17 @@
             if (pending) node.open();
         };
         video.hidden = remove.hidden = true;
-        save.hidden = remove.hidden = !g.trailer_url;
-        none.hidden = !!g.trailer_url;
-        if (g.trailer_url && g.is_active) node.show(serverUrl + g.trailer_url);
+        save.hidden = remove.hidden = !stored;
+        none.hidden = !!stored;
+        if (stored && g.is_active) node.show(serverUrl + stored);
+        const shown = node.show;
+        node.show = (...args) => { shown(...args); changed(); };
         // A hidden game's files are not served to the page; they come through the admin download, only when looked at.
         node.open = async () => {
             if (!pending) return;
             pending = false;
             const asked = version;
-            const res = await fetch(`/api/admin_download.php?appid=${encodeURIComponent(g.appid)}&type=trailer`).catch(() => null);
+            const res = await fetch(`/api/admin_download.php?appid=${encodeURIComponent(g.appid)}&type=${slot}`).catch(() => null);
             const blob = res?.ok ? await res.blob() : null;
             if (asked !== version) return;
             if (!blob) { pending = true; return window.fumeToast('The video could not be loaded', 'error'); }
@@ -703,9 +817,17 @@
 
     function imagesArea(g) {
         const uploads = imageUploads(g);
-        const trailer = trailerSlot(g);
-        const videos = [el('h5', { className: 'fume-admin-section', textContent: 'Videos' }), note('Uploading or picking another video replaces this one.'), trailer];
-        return { trailer, nodes: [artwork(() => ({ appid: g.appid, name: g.name }), [...uploads, trailer]), el('div', { className: 'fume-admin-grid' }, ...uploads), ...videos] };
+        const trailers = [];
+        // The videos there are, and one empty place for the next.
+        const tidy = () => {
+            const free = trailers.find((n) => !n.filled);
+            for (const n of trailers) n.hidden = !n.filled && n !== free;
+        };
+        for (let i = 1; i <= 5; i++) trailers.push(trailerSlot(g, i === 1 ? 'trailer' : 'trailer' + i, i, () => trailers.length === 5 && tidy()));
+        tidy();
+        const videos = [el('h5', { className: 'fume-admin-section', textContent: 'Videos' }), note('Up to 5 videos. Picking one online takes the next free place.'), ...trailers];
+        const trailer = { open: () => Promise.all(trailers.map((n) => n.open())), close: () => trailers.forEach((n) => n.close()) };
+        return { trailer, nodes: [artwork(() => ({ appid: g.appid, name: g.name }), [...uploads, ...trailers]), el('div', { className: 'fume-admin-grid' }, ...uploads), ...videos] };
     }
 
     function onServer(g) {

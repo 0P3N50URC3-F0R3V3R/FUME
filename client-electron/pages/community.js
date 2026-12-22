@@ -74,6 +74,7 @@ function render(ctx) {
     body: html`<div class="fume-page-header">
     <h2>Community</h2>
     <div class="fume-page-tools">
+        <!-- fume-players:start --><a href="/?page=players" class="fume-btn"><i class="bi bi-search"></i> Find players</a><!-- fume-players:end -->
         <a href="/?page=friends" class="fume-btn"><i class="bi bi-person-plus"></i> Manage Friends</a>
         <a href="/?page=chat" class="fume-btn primary"><i class="bi bi-chat-dots"></i> Chat</a>
     </div>

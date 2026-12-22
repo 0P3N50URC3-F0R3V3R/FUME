@@ -35,6 +35,7 @@ public sealed class MainForm : Form
 
         db = Schema.Open(Path.Combine(Paths.DataDir, "fume.db"));
         svc.Db = db;
+        Log.Rotate(int.TryParse(db.Get("log_max_files", "10"), out var keep) ? Math.Clamp(keep, 1, 100) : 10);
         svc.Push = Push;
         svc.WindowAction = WindowAction;
         router = new Router(db, svc);
@@ -47,10 +48,14 @@ public sealed class MainForm : Form
         Api.SetEmbedded(name => { using var s = asm.GetManifestResourceStream("assets/img\\" + name); if (s == null) return null; var ms = new MemoryStream(); s.CopyTo(ms); return ms.ToArray(); });
         Load += async (_, _) =>
         {
+            svc.Update = UpdateService.Create(db, Push, () => BeginInvoke(() => desktop?.Quit()), ConfirmUpdate, out var updateStartup);
+            // Nothing else may run while an automatic update replaces the files.
+            if (db.Get("update_mode", "ask") == "auto" && await updateStartup()) return;
             await InitWebView();
             svc.Remote = new Remote(db, Push);
             backfill = new GameSync.Backfill(svc);
             svc.Account = new ServerAccount(db, svc.Remote);
+            svc.Profile = new ProfileSync(db, svc.Account);
             svc.Uploader = new Uploader(svc.Account, Push);
             svc.Scanner = new Scanner(svc.Account, Push);
             autoSync = StartAutoSync();
@@ -60,22 +65,41 @@ public sealed class MainForm : Form
             svc.Remote.ChatDelete = d => { if (d != null && long.TryParse(Fume.GameUtil.Str(d["id"]), out var id)) ApiChat.DeleteOwnChatMessage(db, Push, id, Fume.GameUtil.Str(d["from_steam_id"])); };
             svc.OnGameExit = async appid =>
             {
-                if (svc.SaveSync != null && svc.SaveSync.Mode() != "local") { await svc.SaveSync.AfterExit(appid); return; }
-                var file = await Saves.BackupSaves(db, appid);
-                if (file == null) return;
-                GbeEvents.PushNotification(db, Push, "save_backup", new Dictionary<string, object?> { ["name"] = Saves.GameInfo(db, appid)?.Game?.S("name") ?? appid, ["appid"] = appid, ["file"] = file }, Util.Now());
+                if (svc.SaveSync != null && svc.SaveSync.Mode() != "local") await svc.SaveSync.AfterExit(appid);
+                else if (await Saves.BackupSaves(db, appid) is { } file)
+                    GbeEvents.PushNotification(db, Push, "save_backup", new Dictionary<string, object?> { ["name"] = Saves.GameInfo(db, appid)?.Game?.S("name") ?? appid, ["appid"] = appid, ["file"] = file }, Util.Now());
+                await svc.Profile.Sync();
             };
             svc.Launcher = new Launcher(svc) { OnRunningGame = (appid, name) => svc.Beacon?.SetRunningGame(appid, name) };
             svc.Downloader = new Downloader(svc, svc.Launcher.IsRunning, appid => Shortcuts.Create(db, appid, null));
             _ = Task.Run(async () => { try { await svc.Downloader.ResumePending(); } catch (Exception e) { Log.Error("resume downloads: " + e.Message); } });
+            try { await updateStartup(); }
+            catch (Exception e) { Log.Warn("update: " + e.Message); }
         };
         FormClosed += (_, _) => { foreach (var p in popupForms.Values.ToList()) p.Close(); var wasReset = resetting; backfill?.Dispose(); autoSync?.Dispose(); svc.Uploader?.Dispose(); svc.Scanner?.Dispose(); desktop?.Dispose(); svc.Beacon?.Dispose(); svc.Gbe?.Dispose(); svc.Downloader?.Dispose(); svc.Launcher?.Stop(true); svc.Remote?.Dispose(); db.Dispose(); if (wasReset) ResetFiles(); };
+    }
+
+    Task<bool> ConfirmUpdate(UpdateAvailable available)
+    {
+        var install = new TaskDialogButton(Native.T(db, "Install now"));
+        var later = new TaskDialogButton(Native.T(db, "Later"));
+        var page = new TaskDialogPage
+        {
+            Caption = Native.T(db, "FUME update"),
+            Heading = Native.T(db, "A new version of FUME is available"),
+            Text = $"{Native.T(db, "Version")} {available.Version}{(available.Prerelease ? " (" + Native.T(db, "pre-release") + ")" : "")}\n\n{(available.Notes.Length > 600 ? available.Notes[..600] : available.Notes)}",
+            Buttons = { install, later },
+            DefaultButton = install,
+        };
+        return Task.FromResult(TaskDialog.ShowDialog(this, page) == install);
     }
 
     async Task InitWebView()
     {
         var debugPort = Environment.GetEnvironmentVariable("FUME_DEBUG_PORT");
-        var args = "--autoplay-policy=no-user-gesture-required" + (string.IsNullOrEmpty(debugPort) ? "" : $" --remote-debugging-port={debugPort}");
+        // The pages are https, FUME servers are http: without this their pictures and videos are asked for over https
+        // whenever the server is named by a host name.
+        var args = "--autoplay-policy=no-user-gesture-required --disable-features=AutoupgradeMixedContent" + (string.IsNullOrEmpty(debugPort) ? "" : $" --remote-debugging-port={debugPort}");
         var options = new CoreWebView2EnvironmentOptions(args);
         env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Paths.DataDir, "webview2"), options);
         await view.EnsureCoreWebView2Async(env);
@@ -287,7 +311,7 @@ public sealed class MainForm : Form
                 var appid = J.AsString(J.Get(m, "appid")) ?? "";
                 var mode = J.AsString(J.Get(m, "mode")) ?? "";
                 var publish = J.Get(m, "publish") is { ValueKind: JsonValueKind.True };
-                var (ok, error) = svc.Uploader?.Start(appid, source, mode == "" ? "resume" : mode, publish) ?? (false, "Not available");
+                var (ok, error) = svc.Uploader != null ? await svc.Uploader.Start(appid, source, mode == "" ? "resume" : mode, publish) : (false, "Not available");
                 r = ok ? new { ok = true } : new { ok = false, error };
             }
             else r = svc.Scanner != null ? await svc.Scanner.Start(source) : new Dictionary<string, object?> { ["ok"] = false, ["error"] = "Not available" };

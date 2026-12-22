@@ -4,6 +4,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { logError } = require('./functions');
 
+// Keeps maxFiles log files: fume.log and the newest rotated ones.
+function pruneLogs(dataDir, maxFiles) {
+  try {
+    const old = fs.readdirSync(dataDir).filter((n) => /^fume_[\d-]+\.log$/.test(n)).sort();
+    for (const name of old.slice(0, Math.max(0, old.length - (maxFiles - 1)))) fs.rmSync(path.join(dataDir, name), { force: true });
+  } catch {}
+}
+
 // fume.log -> fume_<timestamp>.log at each start, so the log viewer only shows the current run.
 function rotateLog(dataDir, now = new Date()) {
   const current = path.join(dataDir, 'fume.log');
@@ -25,4 +33,4 @@ async function guardStartup(start, { showError, quit }) {
   }
 }
 
-module.exports = { rotateLog, guardStartup };
+module.exports = { rotateLog, pruneLogs, guardStartup };

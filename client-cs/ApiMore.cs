@@ -73,6 +73,7 @@ public static class ApiMore
         });
 
         ApiChat.Register(r);
+        UpdateService.Register(r);
         PagesAdmin.Register(r);
         Any(r, "settings_save", PagesSettings.Save);
         Any(r, "profile_update", PagesProfile.ProfileUpdate);
@@ -91,6 +92,10 @@ public static class ApiMore
 
 public static class ApiChat
 {
+    static Result? Players(Ctx c) => c.User == null ? NotAuth()
+        : c.Svc.Account?.GetStatus().SignedIn != true ? Result.OfJson(new { success = false, error = "Sign in to your server account to see the players" }) : null;
+    static string PlayerId(Ctx c) => new(c.Query.GetValueOrDefault("id", "").Where(char.IsAsciiDigit).ToArray());
+
     static Result NotAuth() => Result.OfJson(new { success = false, error = "Not authenticated" }, 401);
     static Result Err(int status, string error) => Result.OfJson(new { success = false, error }, status);
     static void Any(Router r, string name, Func<Ctx, Task<Result>> h) => r.Add(["*"], $"/api/{name}.php", h);
@@ -244,9 +249,31 @@ public static class ApiChat
             if (action == "logout") { await account.SignOut(); return Result.OfJson(Reply()); }
             if (action is not ("login" or "register")) return Err(400, "Unknown action");
             var username = c.Field("username").Trim(); var password = c.Field("password");
-            if (action == "login") { var (ok, error) = await account.SignIn(username, password); return ok ? Result.OfJson(Reply()) : Result.OfJson(new { success = false, error }); }
-            var rr = await account.Register(username, password);
+            if (action == "login") { var (ok, error) = await account.SignIn(username, password, c.Field("remember") is not ("" or "false" or "False" or "0")); if (ok) _ = c.Svc.Profile?.Sync(restore: true); return ok ? Result.OfJson(Reply()) : Result.OfJson(new { success = false, error }); }
+            var rr = await account.Register(username, password, c.Field("remember") is not ("" or "false" or "False" or "0"));
+            if (rr.ok && !rr.pending) _ = c.Svc.Profile?.Sync(restore: true);
             return rr.ok ? Result.OfJson(Reply(rr.pending)) : Result.OfJson(new { success = false, error = rr.error });
+        });
+
+        Any(r, "users", async c =>
+        {
+            if (Players(c) is { } refused) return refused;
+            var id = PlayerId(c);
+            var res = await c.Svc.Account!.Call(id != "" ? $"/api/users/{id}" : "/api/users?q=" + Uri.EscapeDataString(c.Query.GetValueOrDefault("q", "").Trim()));
+            if (res == null) return Result.OfJson(new { success = false, error = "Server is not reachable" });
+            if (!GameUtil.Truthy(res.Data["success"]))
+                return Result.OfJson(new { success = false, error = GameUtil.Str(res.Data["error"]) is { Length: > 0 } m ? m : res.Status == 404 ? "This server has no player list" : $"Server error {res.Status}" });
+            return Result.OfJson(res.Data);
+        });
+        Any(r, "user_avatar", async c =>
+        {
+            if (Players(c) is { } refused) return refused;
+            using var res = await c.Svc.Account!.Download($"/api/users/{PlayerId(c)}/avatar");
+            if (res is not { IsSuccessStatusCode: true }) return Err(404, "No avatar");
+            var type = res.Content.Headers.ContentType?.MediaType ?? "";
+            var result = new Result { Bytes = await res.Content.ReadAsByteArrayAsync(), ContentType = type is "image/png" or "image/jpeg" or "image/gif" or "image/webp" ? type : "application/octet-stream" };
+            result.Headers["X-Content-Type-Options"] = "nosniff";
+            return result;
         });
 
         Any(r, "server_switch", c =>

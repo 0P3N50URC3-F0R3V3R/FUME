@@ -67,6 +67,7 @@ The Electron client has a main process (`main.js`, `core/`, `net/`, `game/`) and
 - Uploaded files share the admin origin and are served with `nosniff` and a sandbox CSP so they never run as active content.
 - In Electron, recursive `fs.rm` follows junctions, so removals go through `core/saferemove`; game files are handled with `original-fs` because the normal `fs` treats `.asar` as a folder.
 - Saves a player changed are never overwritten by installs, updates or verification.
+- Updates ([updates.md](updates.md)) verify a SHA-256 before applying and never touch `data\`.
 
 ## Known limitations
 

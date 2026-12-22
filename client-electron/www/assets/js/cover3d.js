@@ -98,7 +98,7 @@ void main() {
     color = texture(art, p);
 }`;
 
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const reduced = document.body?.dataset.motion !== 'full' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const refused = new Set();
     const now = { x: 0, y: 0, s: 0 };
     const goal = { x: 0, y: 0, s: 0 };

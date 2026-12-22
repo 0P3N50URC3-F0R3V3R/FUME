@@ -97,6 +97,7 @@ const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const isAppId = (v) => typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v);
 
 const SCREENSHOTS = [1, 2, 3, 4, 5, 6].map((i) => 'screenshot' + i);
+const VIDEOS = ['trailer', 'trailer2', 'trailer3', 'trailer4', 'trailer5'];
 
 // depot_list entries with an unusable appid are dropped before they are cached or shown.
 const validDepots = (list) => (Array.isArray(list) ? list.filter((g) => isObject(g) && isAppId(g.appid)) : []);
@@ -144,7 +145,7 @@ const displayName = (user) => phpTrim(phpString(user.persona_name)) || phpString
 module.exports = {
   displayName,
   isAppId,
-  validDepots, SCREENSHOTS,
+  validDepots, SCREENSHOTS, VIDEOS,
   dataDir, logInfo, logWarn, logError, logDebug, safeFilename, jsonInput, parseBody,
   phpTrim, phpString, phpInt, phpEmpty, phpUrlencode, formatBytes, formatMinutes, isObject,
   formatDate, phpJsonString,

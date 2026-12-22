@@ -259,7 +259,7 @@ public sealed class Launcher : IDisposable
         T? Step<T>(string what, Func<T> fn) { try { return fn(); } catch (Exception e) { Log.Warn($"launch: {what} failed for appid={appid}: {e.Message}"); return default; } }
         var before = FindNemir();
         if (before != null) Step("adopting Epic IDs", () => Identity.EnsureGameIdentity(db, appid, before));
-        var vars = Step("placeholders", () => Placeholders.Values(gbeName, steamId, Identity.EnsureGameIdentity(db, appid)));
+        var vars = Step("placeholders", () => Placeholders.Values(gbeName, steamId, Identity.OwnIds(user, Identity.EnsureGameIdentity(db, appid))));
         var (_, skipped) = Overrides.Apply(installPath, m["file_overrides"], gbeTarget != "" ? Path.Combine(gbeTarget, "steam_settings") : null, vars);
         foreach (var (p, why) in skipped) Log.Warn($"launch: saved file skipped for appid={appid}: {p} ({why})");
         Step("SmartSteamEmu identity", () => { var ini = Identity.FindSseIni(installPath); if (ini != null) Identity.ApplySseIdentity(ini, gbeName, steamId, appid); return 0; });
@@ -272,7 +272,7 @@ public sealed class Launcher : IDisposable
         }
         Step("Nemir identity", () =>
         {
-            var ids = Identity.EnsureGameIdentity(db, appid);
+            var ids = Identity.OwnIds(user, Identity.EnsureGameIdentity(db, appid));
             if (!Identity.ApplyNemirIdentity(file, epicName, ids.S("epic_id"), ids.S("epic_product_id"))) Log.Warn($"launch: {file} is not valid JSON, Epic identity not applied");
             return 0;
         });

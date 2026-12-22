@@ -42,6 +42,12 @@ function logLevelSetting(dataDir) {
     return log.LEVELS.includes(stored) ? stored : 'info';
 }
 
+function logFilesSetting(dataDir) {
+    let stored;
+    try { stored = readConfigFile(path.join(dataDir, 'config.json'))?.log_max_files; } catch {}
+    return Number.isInteger(stored) && stored >= 1 && stored <= 100 ? stored : 5;
+}
+
 // Temp file plus rename, so a crash cannot leave a truncated config.json.
 function writeConfigFile(file, cfg) {
     const tmp = file + '.tmp';
@@ -51,6 +57,20 @@ function writeConfigFile(file, cfg) {
     } finally {
         fs.rmSync(tmp, { force: true });
     }
+}
+
+const UPDATE_MODES = ['auto', 'ask', 'ignore', 'off'];
+const flag = (v) => (v === 0 || v === '0' || v === false ? 0 : v === 1 || v === '1' || v === true ? 1 : null);
+
+// The environment wins over config.json. Must not write config.json.
+function updateSettings(dataDir, env = process.env) {
+    let stored;
+    try { stored = readConfigFile(path.join(dataDir, 'config.json')) ?? {}; } catch { stored = {}; }
+    const [modeSource, mode] = UPDATE_MODES.includes(env.FUME_UPDATE_MODE) ? ['env', env.FUME_UPDATE_MODE]
+        : UPDATE_MODES.includes(stored.update_mode) ? ['config', stored.update_mode] : ['default', 'ask'];
+    const [prereleaseSource, prerelease] = flag(env.FUME_UPDATE_PRERELEASE) !== null ? ['env', flag(env.FUME_UPDATE_PRERELEASE)]
+        : flag(stored.update_prerelease) !== null ? ['config', flag(stored.update_prerelease)] : ['default', 0];
+    return { mode, modeSource, prerelease: prerelease === 1, prereleaseSource };
 }
 
 const SETTINGS = {
@@ -84,6 +104,8 @@ function loadConfig(dataDir) {
     if (!validPort(cfg.discovery_port)) { cfg.discovery_port = DISCOVERY_PORT; dirty = true; }
     if (cfg.attachment_max_total_mb === undefined) { cfg.attachment_max_total_mb = ATTACHMENT_MAX_TOTAL_MB; dirty = true; }
     if (cfg.log_level === undefined) { cfg.log_level = 'info'; dirty = true; }
+    if (cfg.update_mode === undefined) { cfg.update_mode = 'ask'; dirty = true; }
+    if (cfg.update_prerelease === undefined) { cfg.update_prerelease = 0; dirty = true; }
     for (const [key, mb] of Object.entries(SAVE_LIMITS_MB)) {
         if (cfg[key] === undefined) { cfg[key] = mb; dirty = true; }
     }
@@ -113,6 +135,8 @@ function loadConfig(dataDir) {
         log.warn(`config.json: log_level must be one of ${log.LEVELS.join(', ')}; using info`);
         logLevel = 'info';
     }
+    if (!UPDATE_MODES.includes(cfg.update_mode)) log.warn(`config.json: update_mode must be one of ${UPDATE_MODES.join(', ')}; using ask`);
+    if (flag(cfg.update_prerelease) === null) log.warn('config.json: update_prerelease must be 0 or 1; using 0');
     return {
         log_level: logLevel,
         registration, lanChat: cfg.lanChat === true,
@@ -122,4 +146,4 @@ function loadConfig(dataDir) {
     };
 }
 
-module.exports = { loadConfig, discoveryPortSetting, logLevelSetting, validSettings, saveSettings };
+module.exports = { loadConfig, updateSettings, discoveryPortSetting, logLevelSetting, logFilesSetting, validSettings, saveSettings };

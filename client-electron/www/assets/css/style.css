@@ -618,9 +618,11 @@ body:has(> #fume-backdrop) {
 }
 .fume-tilt.is-tilting .fume-tilt-frame::after { opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
-    #fume-backdrop { transition: none; }
-    .fume-tilt, .fume-tilt.is-tilting, .fume-tilt .fume-tilt-img { transform: none; transition: none; }
-    .fume-tilt .fume-tilt-frame::after { display: none; }
+    body:not([data-motion="full"]) #fume-backdrop { transition: none; }
+    body:not([data-motion="full"]) .fume-tilt, body:not([data-motion="full"]) .fume-tilt.is-tilting, body:not([data-motion="full"]) .fume-tilt .fume-tilt-img { transform: none; transition: none; }
+    body:not([data-motion="full"]) .fume-tilt .fume-tilt-frame::after { display: none; }
+    /* Bootstrap turns its own fades off too */
+    body[data-motion="full"] .fade { transition: opacity .15s linear !important; }
 }
 
 /* ========== GAME PAGE ========== */
@@ -1009,6 +1011,9 @@ body:has(> #fume-backdrop) {
 .fume-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 16px 0; }
 .fume-pager[hidden] { display: none; }
 .fume-pager .fume-select { width: auto; }
+.fume-pager { flex-wrap: wrap; gap: 6px; }
+.fume-pager .fume-btn.active { background: var(--accent); color: #fff; }
+.fume-pager-jump { width: 78px; }
 .fume-sort-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; }
 .fume-sort-bar .fume-select { width: auto; }
 .fume-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
@@ -1315,3 +1320,12 @@ body:has(> #fume-backdrop) {
 .fume-profile-link { color: inherit; text-decoration: none; }
 .fume-profile-link:hover { color: var(--accent); }
 li > .fume-profile-link { margin-left: auto; }
+
+/* ========== PLAYERS ========== */
+.fume-players { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }
+.fume-players > #players-list { flex: 0 0 280px; max-height: 70vh; overflow-y: auto; }
+.fume-players > #players-view { flex: 1 1 420px; }
+.fume-players-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px; background: none; border: 0; color: inherit; text-align: left; cursor: pointer; }
+.fume-players-item:hover { background: var(--bg-tertiary); }
+.fume-players-item strong { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fume-players-head { display: flex; gap: 16px; align-items: center; margin-bottom: 12px; }

@@ -108,25 +108,31 @@ function plan(entries) {
   const files = new Map(entries.filter((e) => !e.dir).map((e) => [e.path.toLowerCase(), e]));
   const gbeFile = (name) => (gbe.candidates.length ? files.get(inFolder(gbe.candidates[0], `steam_settings/${name}`).toLowerCase()) : undefined);
   const mainIni = gbeFile('configs.main.ini');
-  const appidFile = gbeFile('steam_appid.txt');
+  // The emulator's own file first, then any other one, the shallowest first.
+  const appidFiles = [...new Set([
+    gbeFile('steam_appid.txt'),
+    ...entries.filter((e) => !e.dir && /(^|\/)steam_appid\.txt$/i.test(e.path) && !EXAMPLE.test(e.path))
+      .sort((a, b) => shallowFirst(a.path, b.path)),
+  ])].filter(Boolean).slice(0, 20);
   const portFile = gbeFile('settings/listen_port.txt');
   const offlineFile = gbeFile('offline.txt');
 
   const gogEntry = entries.find((e) => !e.dir && /(^|\/)goggame-\d+\.(info|hashdb)$/i.test(e.path));
   const gogId = gogEntry ? /goggame-(\d+)\./i.exec(gogEntry.path)[1] : null;
   const configs = configPaths.map((p) => files.get(p.toLowerCase()));
-  const wanted = [...configs.slice(0, MAX_CONFIGS), mainIni, appidFile, portFile].filter((e) => e && e.size <= MAX_BYTES);
+  const wanted = [...configs.slice(0, MAX_CONFIGS), mainIni, ...appidFiles, portFile].filter((e) => e && e.size <= MAX_BYTES);
 
   const report = (name, readEntry) => {
     const read = (e) => (e ? readEntry(e) : notRead(null));
-    const appid = (read(appidFile).content || '').replace(/^\uFEFF/, '').trim();
+    const appid = appidFiles.map((e) => (read(e).content || '').replace(/^\uFEFF/, '').trim())
+      .find((id) => /^\d+$/.test(id) && id !== '1337' && id !== '0');
     const net = connectivity(read(mainIni).content);
     const oldPort = Number((read(portFile).content || '').trim());
     if (net.listen_port === null && Number.isInteger(oldPort) && oldPort > 0 && oldPort < 65536) net.listen_port = oldPort;
     if (net.offline === null && offlineFile) net.offline = true;
     return {
       name: name.replace(/[._]/g, ' ').trim(),
-      appid: /^\d+$/.test(appid) && appid !== '1337' ? appid : null,
+      appid: appid ?? null,
       ...(gogId ? { gog_id: gogId } : {}),
       exes,
       configs: configs.map((e, i) => ({
@@ -167,9 +173,7 @@ async function scanArchive({ archive, unrarPath, tmpDir, signal, onProgress = ()
 
 async function scanFolder({ folder, signal, onProgress = () => {} }) {
   onProgress({ stage: 'listing' });
-  // The walk is synchronous, so a cancel can only arrive between the steps.
-  await nextTurn(undefined, { signal });
-  const { files, dirs } = listFolder(folder);
+  const { files, dirs } = await listFolder(folder, { signal, onProgress: (count) => onProgress({ stage: 'listing', count }) });
   const { report } = plan([
     ...files.map((f) => ({ path: f.path, size: f.size, dir: false })),
     ...dirs.map((d) => ({ path: d, size: 0, dir: true })),

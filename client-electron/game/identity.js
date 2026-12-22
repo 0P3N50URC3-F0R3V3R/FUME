@@ -19,6 +19,11 @@ function playerNames(user) {
   return { gbe: own(user.gbe_name) || displayName(user), epic: own(user.epic_name) || displayName(user) };
 }
 
+// The player's own IDs from the profile win over the per-game pair.
+function ownIds(user, pair) {
+  return { epic_id: isId(user.emu_epic_id) ? user.emu_epic_id : pair.epic_id, epic_product_id: isId(user.emu_epic_uid) ? user.emu_epic_uid : pair.epic_product_id };
+}
+
 const identityRow = (db, appid) => db.prepare('SELECT epic_id, epic_product_id FROM game_identity WHERE appid = ?').get(appid);
 
 function storeIdentity(db, appid, pair) {
@@ -120,5 +125,5 @@ function applyNemirIdentity(file, { userName, epicId, productId }) {
 }
 
 module.exports = {
-  playerNames, ensureGameIdentity, resetGameIdentity, setGameIdentity, applyGbeIdentity, nemirFile, applyNemirIdentity,
+  playerNames, ownIds, ensureGameIdentity, resetGameIdentity, setGameIdentity, applyGbeIdentity, nemirFile, applyNemirIdentity,
 };

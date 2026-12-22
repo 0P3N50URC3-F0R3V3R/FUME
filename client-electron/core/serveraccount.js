@@ -21,22 +21,26 @@ function createServerAccount({ db, remote, secrets = null }) {
     const out = new Map();
     if (!secrets) return out;
     try {
-      for (const s of JSON.parse(settingGet(db, KNOWN, '') || '[]')) out.set(s.url, { ...s, token: secrets.decrypt(s.secret) });
+      for (const s of JSON.parse(settingGet(db, KNOWN, '') || '[]')) out.set(s.url, opened(s));
     } catch (e) {
       logWarn('server account: stored server list unreadable: ' + e.message);
     }
     return out;
   }
 
-  function sealed({ token, secret, ...rest }) {
-    return { ...rest, secret: secrets.encrypt(token) };
+  function sealed({ token, secret, password, pass, ...rest }) {
+    return { ...rest, secret: secrets.encrypt(token), ...(password ? { pass: secrets.encrypt(password) } : {}) };
+  }
+
+  function opened(s) {
+    return { ...s, token: secrets.decrypt(s.secret), ...(s.pass ? { password: secrets.decrypt(s.pass) } : {}) };
   }
 
   function load() {
     if (!secrets) return null;
     try {
       const saved = JSON.parse(settingGet(db, SETTING, '') || 'null');
-      return saved ? { ...saved, token: secrets.decrypt(saved.secret) } : null;
+      return saved ? opened(saved) : null;
     } catch (e) {
       logWarn('server account: stored sign-in unreadable: ' + e.message);
       return null;
@@ -67,7 +71,8 @@ function createServerAccount({ db, remote, secrets = null }) {
   };
 
   // -> {status, data} or null when the server cannot be reached.
-  async function call(path, { method = 'GET', json, body, headers = {}, signal, timeout = TIMEOUT_MS, fresh } = {}) {
+  async function call(path, options = {}) {
+    const { method = 'GET', json, body, headers = {}, signal, timeout = TIMEOUT_MS, fresh, retried = false } = options;
     const auth = authHeaders();
     // The request's own timeout ends with the headers; this one also covers a body that stalls.
     const limit = AbortSignal.timeout(timeout);
@@ -86,7 +91,15 @@ function createServerAccount({ db, remote, secrets = null }) {
     } catch {
       if (limit.aborted) return null;
     }
-    if (r.status === 401 && auth.Authorization && current()) save(null);
+    if (r.status === 401 && auth.Authorization && current() && !path.startsWith('/api.php?action=login')) {
+      const { username, password } = current();
+      // A session ends after some days: a remembered password starts the next one. It is forgotten only when the
+      // server refuses it, not when the server cannot answer.
+      const again = password && !retried ? await signIn(username, password, { remember: true }) : null;
+      if (!again || again.error === 'Invalid credentials' || again.error === 'Banned') save(null);
+      // A stream is already used up.
+      else if (again.ok && typeof body?.pipe !== 'function') return call(path, { ...options, retried: true });
+    }
     return { status: r.status, data: data && typeof data === 'object' ? data : {} };
   }
 
@@ -95,22 +108,22 @@ function createServerAccount({ db, remote, secrets = null }) {
 
   const failure = (r) => ({ ok: false, error: !r ? 'Server is not reachable' : phpString(r.data.error) || `Server error ${r.status}` });
 
-  async function signIn(username, password) {
+  async function signIn(username, password, { remember = false } = {}) {
     const localUser = localUserId();
     const url = remote.url();
     const r = await call('/api.php?action=login', { method: 'POST', json: { username, password }, fresh: true });
     if (!r || r.data.success !== true) return failure(r);
     // The server or the local user changed while the answer was on its way: that token is not ours to keep.
     if (url !== remote.url() || localUser !== localUserId()) return { ok: false, error: 'The server address changed. Try again.' };
-    save({ localUser, url, serverId: pinnedId(db, url) || '', token: phpString(r.data.token), username: phpString(r.data.user?.username), role: phpString(r.data.user?.role) });
+    save({ localUser, url, serverId: pinnedId(db, url) || '', token: phpString(r.data.token), username: phpString(r.data.user?.username), role: phpString(r.data.user?.role), ...(remember ? { password } : {}) });
     return { ok: true };
   }
 
-  async function register(username, password) {
+  async function register(username, password, options) {
     const r = await call('/api.php?action=register', { method: 'POST', json: { username, password }, fresh: true });
     if (!r || r.data.success !== true) return failure(r);
     if (r.data.pending) return { ok: true, pending: true };
-    return signIn(username, password);
+    return signIn(username, password, options);
   }
 
   async function signOut() {

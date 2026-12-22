@@ -17,4 +17,5 @@ module.exports = {
   notifications: require('./notifications').render,
   admin: require('./admin').render,
   player: require('./player').render,
+  players: require('./players').render,
 };

@@ -67,10 +67,10 @@ function render({ error = '', first = false, values = {} } = {}) {
 
         <button type="submit" class="fume-btn primary" style="width:100%; justify-content:center;">${first ? 'Finish setup' : 'Create Account'}</button>
 
-        ${first ? '' : html`<div class="fume-auth-actions">
-            <span style="color: var(--text-muted); font-size: 11px;">Already registered?</span>
+        <div class="fume-auth-actions">
+            <span style="color: var(--text-muted); font-size: 11px;">${first ? 'Already have an account on a server?' : 'Already registered?'}</span>
             <a href="/?page=login">Sign In</a>
-        </div>`}
+        </div>
     </form>
 </body>
 </html>

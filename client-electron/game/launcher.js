@@ -11,7 +11,7 @@ const { settingGet, settingSet, activeUser } = require('../core/db');
 const { dataDir: defaultDataDir, logError, logWarn, phpEmpty, phpString, phpTrim, isObject } = require('../core/functions');
 const { writeGbeSettings, launchGame } = require('../core/gbe_settings');
 const { applyOverrides } = require('./overrides');
-const { playerNames, ensureGameIdentity, applyGbeIdentity, nemirFile, applyNemirIdentity } = require('./identity');
+const { playerNames, ownIds, ensureGameIdentity, applyGbeIdentity, nemirFile, applyNemirIdentity } = require('./identity');
 const { canonical, isSameOrInside } = require('../core/pathguard');
 const { emitPush } = require('../core/push');
 const { execFile } = require('node:child_process');
@@ -154,7 +154,7 @@ function createLauncher({
     // Adopted before the saved files land: IDs in the admin's saved JSON never become the game's own.
     const before = findNemir();
     if (before) step('adopting Epic IDs', () => ensureGameIdentity(db, appid, { adoptFrom: before }));
-    const vars = step('placeholders', () => placeholderValues({ names, steamId: phpString(user.steam_id ?? ''), epic: ensureGameIdentity(db, appid) }));
+    const vars = step('placeholders', () => placeholderValues({ names, steamId: phpString(user.steam_id ?? ''), epic: ownIds(user, ensureGameIdentity(db, appid)) }));
     const { skipped } = applyOverrides(installPath, m.file_overrides, { generatedDir: gbeTarget ? path.join(gbeTarget, 'steam_settings') : null, vars });
     for (const s of skipped) logWarn(`launch: saved file skipped for appid=${appid}: ${s.path} (${s.reason})`);
     step('SmartSteamEmu identity', () => {
@@ -168,7 +168,7 @@ function createLauncher({
       return vars;
     }
     step('Nemir identity', () => {
-      const ids = ensureGameIdentity(db, appid);
+      const ids = ownIds(user, ensureGameIdentity(db, appid));
       if (!applyNemirIdentity(file, { userName: names.epic, epicId: ids.epic_id, productId: ids.epic_product_id })) {
         logWarn(`launch: ${file} is not valid JSON, Epic identity not applied`);
       }

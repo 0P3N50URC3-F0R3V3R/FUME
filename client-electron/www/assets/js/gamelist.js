@@ -8,6 +8,8 @@
     const search = document.getElementById('library-search');
     const tabs   = document.querySelectorAll('.fume-filter-tabs button');
     const categorySelect = document.getElementById('library-category');
+    const kindSelect = document.getElementById('library-kind');
+    let currentKind = window.localStorage?.getItem('fume.libraryKind') ?? 'game';
 
     let allGames = [];
     let currentFilter = 'all';
@@ -43,6 +45,10 @@
         } else {
             list = list.filter(g => parseInt(g.hidden, 10) === 0 || g.appid === selected);
         }
+        // The choice only counts while there is a tool to choose.
+        if (currentKind && allGames.some(g => g.kind === 'tool')) {
+            list = list.filter(g => (g.kind || 'game') === currentKind || g.appid === selected);
+        }
         if (currentCategory) list = list.filter(g => (g.category || '') === currentCategory);
         if (currentQuery) {
             const q = currentQuery.toLowerCase();
@@ -56,6 +62,10 @@
     const notify = (cb, list) => cb(list, { filtering: currentFilter !== 'all' || currentQuery !== '', error: failed });
 
     function fillCategories() {
+        if (kindSelect) {
+            kindSelect.value = currentKind;
+            kindSelect.hidden = !allGames.some(g => g.kind === 'tool');
+        }
         if (!categorySelect) return;
         const cats = categories();
         if (currentCategory && !cats.includes(currentCategory)) currentCategory = '';
@@ -490,6 +500,11 @@
         };
     }
 
+    if (kindSelect) kindSelect.addEventListener('change', () => {
+        currentKind = kindSelect.value;
+        window.localStorage?.setItem('fume.libraryKind', currentKind);
+        publish();
+    });
     if (categorySelect) categorySelect.addEventListener('change', () => { currentCategory = categorySelect.value; publish(); });
     if (search) search.addEventListener('input', e => { currentQuery = e.target.value; publish(); });
     tabs.forEach(t => {

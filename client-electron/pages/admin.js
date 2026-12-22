@@ -34,6 +34,7 @@ function signInForm(url, username) {
             <label class="fume-label" for="srv-pass">Server password</label>
             <input type="password" class="fume-input" id="srv-pass" required maxlength="128">
         </div>
+        <!-- fume-remember:start --><div class="fume-form-row"><label class="text-muted-2"><input type="checkbox" id="srv-remember"> Stay signed in</label></div><!-- fume-remember:end -->
         <button type="submit" class="fume-btn primary" data-action="login">Sign in</button>
         <button type="submit" class="fume-btn" data-action="register">Create account</button>
     </form>

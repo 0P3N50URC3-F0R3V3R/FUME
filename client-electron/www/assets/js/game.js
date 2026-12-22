@@ -352,13 +352,9 @@
 
     function renderMedia(g, lg, poster) {
         const shots = lg.screenshots || [1, 2, 3, 4, 5, 6].map(i => g['screenshot' + i + '_url']).filter(Boolean);
-        const video = document.getElementById('game-trailer-video');
-        // Streamed from the server; setting the same source again would restart it.
-        if (g.trailer_url && video.src !== g.trailer_url) {
-            if (poster) video.poster = poster;
-            video.src = g.trailer_url;
-        }
-        const items = [...(g.trailer_url ? [{ video: true, src: g.trailer_url }] : []), ...shots.map(src => ({ src }))];
+        const videos = ['', 2, 3, 4, 5].map(i => g['trailer' + i + '_url']).filter(Boolean);
+        if (videos.length && poster) document.getElementById('game-trailer-video').poster = poster;
+        const items = [...videos.map(src => ({ video: true, src })), ...shots.map(src => ({ src }))];
         if (JSON.stringify(items) === JSON.stringify(media)) return;
         media = items;
 
@@ -393,6 +389,8 @@
         current = media.length ? (i + media.length) % media.length : 0;
         const item = media[current];
         document.getElementById('game-trailer').hidden = !item?.video;
+        // Streamed from the server; setting the same source again would restart it.
+        if (item?.video && video.src !== item.src) video.src = item.src;
         still.hidden = !item || !!item.video;
         if (!item?.video) {
             video.pause?.();

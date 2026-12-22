@@ -6,7 +6,7 @@ const handlers = [
   'store_list', 'store_detail', 'server_news', 'cache_metadata',
   'notif_count', 'notif_stream', 'notif_recent', 'chat_unread', 'launch', 'download', 'download_control', 'downloads_clear', 'download_progress', 'friends_list', 'friend_add',
   'friend_remove', 'players', 'chat_send', 'chat_delete', 'chat_attachment', 'chat_stream', 'gbe_event', 'exit',
-  'discover', 'saves', 'server_identity', 'server_account', 'admin', 'locations', 'refresh_library',
+  'discover', 'saves', 'server_identity', 'server_account', 'admin', 'locations', 'refresh_library', 'update', 'users',
 ];
 
 function registerAll(router) {

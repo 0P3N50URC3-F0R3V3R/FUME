@@ -29,7 +29,7 @@ const COLUMNS = {
     collection: text, engine: text, gbe_settings_path: text, nemir_settings_path: text, rar_filename: text,
     launch_commands_json: text, install_steps_json: text, save_paths_json: text,
     release_year: Number.isSafeInteger, upload_date: count, file_size: count, install_size: count,
-    is_active: flag, multiplayer: flag, gbe_offline: flag,
+    is_active: flag, multiplayer: flag, gbe_offline: flag, kind: v => v === 'game' || v === 'tool',
     gbe_listen_port: v => count(v) && v <= 65535,
     sha256: hash, build_id: hash,
 };

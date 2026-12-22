@@ -14,15 +14,51 @@ public static class Routes
                System.Globalization.CultureInfo.InstalledUICulture.Name.StartsWith("hu", StringComparison.OrdinalIgnoreCase) ? "hu" : "en";
     }
 
-    static Result Login(Ctx c)
+    static async Task<Result> Login(Ctx c)
     {
+        var first = !Auth.AnyUserExists(c.Db);
         if (c.Method == "POST")
         {
-            var username = c.Field("username"); var password = c.Field("password");
-            if (Auth.Login(c.Db, username, password)) return Result.Redirect("/?page=library");
-            return Result.OfHtml(Pages.LoginPage("Invalid username or password.", username));
+            var username = c.Field("username"); var password = c.Field("password"); var remember = c.Field("remember") != "";
+            if (first) return await FromServer(c, username.Trim(), password, remember);
+            if (!Auth.Login(c.Db, username, password)) return Result.OfHtml(Pages.LoginPage("Invalid username or password.", username));
+            ServerSignIn(c, username, password, remember);
+            return Result.Redirect("/?page=library");
         }
-        return Result.OfHtml(Pages.LoginPage("", c.Query.GetValueOrDefault("username", "")));
+        return Result.OfHtml(Pages.LoginPage("", c.Query.GetValueOrDefault("username", ""), first, first ? c.Db.Get("server_url", "") : ""));
+    }
+
+    // Signs the server account in with the password just typed. The page does not wait for it.
+    static void ServerSignIn(Ctx c, string username, string password, bool remember)
+    {
+        var account = c.Svc.Account; var profile = c.Svc.Profile;
+        if (!remember || account == null || c.Db.Get("server_url", "") == "" || account.GetStatus().SignedIn) return;
+        async Task Go()
+        {
+            try { if ((await account.SignIn(username, password, remember)).ok && profile != null) await profile.Sync(restore: true); }
+            catch (Exception e) { Log.Warn("server sign-in: " + e.Message); }
+        }
+        _ = Go();
+    }
+
+    // First start on a PC, for a player who already has an account on a server.
+    static async Task<Result> FromServer(Ctx c, string username, string password, bool remember)
+    {
+        var serverUrl = c.Field("server_url").Trim().TrimEnd('/');
+        Result Again(string e) => Result.OfHtml(Pages.LoginPage(e, username, true, serverUrl));
+        if (serverUrl == "" || !IsServerUrl(serverUrl)) return Again("Server address must start with http:// or https://");
+        var account = c.Svc.Account!;
+        c.Db.Set("server_url", serverUrl);
+        c.Svc.Remote!.SetUrl(serverUrl);
+        var (ok, error) = await account.SignIn(username, password);
+        if (!ok) return Again(error ?? "Server is not reachable");
+        var made = Auth.Register(c.Db, username, password, null);
+        if (!made.ok) return Again(made.error ?? "Registration failed.");
+        Auth.Login(c.Db, username, password);
+        // Signed in again: a session belongs to a local user, who did not exist a moment ago.
+        await account.SignIn(username, password, remember);
+        if (c.Svc.Profile != null) await c.Svc.Profile.Sync(restore: true, adopt: true);
+        return Result.Redirect("/?page=library");
     }
 
     static Result Register(Ctx c)
@@ -60,9 +96,9 @@ public static class Routes
         var page = (c.Query.GetValueOrDefault("page") ?? "library").Trim().ToLowerInvariant();
         if (page == "") page = "library";
         if (page == "logout") { Auth.Logout(c.Db); return Redir("login"); }
-        if (!Auth.AnyUserExists(c.Db) && page != "register") return Redir("register");
+        if (!Auth.AnyUserExists(c.Db) && page is not ("register" or "login")) return Redir("register");
         if (c.User == null && page is not ("login" or "register")) return Redir("login");
-        if (page == "login") return Login(c);
+        if (page == "login") return await Login(c);
         if (page == "register") return Register(c);
 
         var popup = c.Query.GetValueOrDefault("popup") == "1";
@@ -71,7 +107,7 @@ public static class Routes
         if (popup) return Result.OfHtml(Pages.PopupLayout(page, c.User, rendered ?? PagesMore.LibraryFallback(), UiLang(c.Db)), 200);
         var role = c.Svc.Account?.GetStatus().Role;
         var title = page == "admin" && role == "admin" ? "Admin" : Pages.Titles.GetValueOrDefault(page, page);
-        return Result.OfHtml(Pages.Layout(title, page, c.User, rendered ?? Pages.NotYetPorted(page), role, c.Db.Get("cover_3d", "1") != "0", UiLang(c.Db), c.Db.Get("notif_sound", "1") != "0"), rendered == null ? 404 : 200);
+        return Result.OfHtml(Pages.Layout(title, page, c.User, rendered ?? Pages.NotYetPorted(page), role, c.Db.Get("cover_3d", "1") != "0", UiLang(c.Db), c.Db.Get("notif_sound", "1") != "0", c.Db.Get("full_motion", "0") == "1"), rendered == null ? 404 : 200);
     }
 
     static async Task<string?> RenderPage(string page, Ctx c) => page switch
@@ -86,6 +122,7 @@ public static class Routes
         "chat" => PagesChat.Chat(c.Db, c.Query),
         "player" => PagesChat.Player(c.Db, c.User, c.Query.GetValueOrDefault("sid", "")),
         "community" => PagesProfile.Community(c.Db),
+        "players" => PagesProfile.Players(),
         "profile" => PagesProfile.Profile(c.Db, c.User),
         "settings" => PagesSettings.Body(c.Svc, c.Db),
         "admin" => await PagesAdmin.Body(c.Svc, c.User),

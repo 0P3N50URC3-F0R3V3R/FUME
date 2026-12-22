@@ -5,6 +5,7 @@ const { clearPin } = require('../core/serveridentity');
 const { logInfo, logError, phpString, phpEmpty } = require('../core/functions');
 const { isServerUrl } = require('../core/serverurl');
 const { NOT_AUTH, err } = require('./_util');
+const { MODES } = require('../core/updater');
 
 const ALLOWED = [
   'server_url', 'language', 'theme', 'save_sync', 'cover_3d', 'notif_sound',
@@ -15,7 +16,7 @@ const ALLOWED = [
   'gbe_enable_account_avatar', 'gbe_new_app_ticket', 'gbe_gc_token',
   'gbe_record_playtime', 'gbe_enable_voice_chat',
   'gbe_overlay_hotkey', 'gbe_overlay_hook_delay', 'fume_overlay_hotkey', 'close_behavior', 'game_start_action', 'remember_window', 'auto_sync',
-  'gbe_overlay_achievement_notif', 'gbe_overlay_friend_notif',
+  'gbe_overlay_achievement_notif', 'gbe_overlay_friend_notif', 'full_motion', 'log_max_files', 'update_mode', 'update_prerelease',
 ];
 const ALLOWED_SET = new Set(ALLOWED);
 
@@ -28,6 +29,9 @@ function settingsSave(ctx) {
   if (Object.hasOwn(input, 'server_url') && !isServerUrl(phpString(input.server_url))) {
     return err(400, 'Server URL must start with http:// or https://');
   }
+  if (Object.hasOwn(input, 'log_max_files') && !/^([1-9]\d?|100)$/.test(phpString(input.log_max_files))) return err(400, 'Log files to keep must be 1 to 100');
+  if (Object.hasOwn(input, 'update_mode') && !MODES.includes(phpString(input.update_mode))) return err(400, 'Updates must be ' + MODES.join(', '));
+  if (Object.hasOwn(input, 'update_prerelease') && !['0', '1'].includes(phpString(input.update_prerelease))) return err(400, 'Pre-releases must be 0 or 1');
 
   try {
     ctx.db.transaction(() => {

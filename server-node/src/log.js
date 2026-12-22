@@ -7,10 +7,22 @@ const LEVELS = ['error', 'warn', 'info', 'debug'];
 const MAX_BYTES = 10 * 1024 * 1024;
 
 // Quiet until server.js configures it, so tests and --make-admin print only what matters.
-const state = { level: 'warn', file: null, maxBytes: MAX_BYTES };
+const state = { level: 'warn', file: null, maxBytes: MAX_BYTES, maxFiles: 5 };
 
 const pad = (n) => String(n).padStart(2, '0');
 const stamp = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+
+// server.log -> .1 -> .2 ...; maxFiles counts the current file too.
+function rotate() {
+    const last = state.maxFiles - 1;
+    for (let i = last + 1; fs.existsSync(`${state.file}.${i}`); i++) fs.rmSync(`${state.file}.${i}`, { force: true });
+    if (!last) return fs.rmSync(state.file, { force: true });
+    fs.rmSync(`${state.file}.${last}`, { force: true });
+    for (let i = last - 1; i > 0; i--) {
+        if (fs.existsSync(`${state.file}.${i}`)) fs.renameSync(`${state.file}.${i}`, `${state.file}.${i + 1}`);
+    }
+    fs.renameSync(state.file, state.file + '.1');
+}
 
 function append(line) {
     if (!state.file) return;
@@ -18,7 +30,7 @@ function append(line) {
     try {
         fs.mkdirSync(path.dirname(state.file), { recursive: true });
         const size = fs.statSync(state.file, { throwIfNoEntry: false })?.size ?? 0;
-        if (size && size + line.length > state.maxBytes) fs.renameSync(state.file, state.file + '.1');
+        if (size && size + line.length > state.maxBytes) rotate();
         fs.appendFileSync(state.file, line + '\n');
     } catch {}
 }
@@ -36,7 +48,8 @@ function setLevel(level) {
     return true;
 }
 
-function configure({ level, file, maxBytes = MAX_BYTES }) {
+function configure({ level, file, maxBytes = MAX_BYTES, maxFiles = 5 }) {
+    state.maxFiles = maxFiles;
     if (level !== undefined) setLevel(level);
     if (file !== undefined) state.file = file;
     state.maxBytes = maxBytes;

@@ -12,7 +12,7 @@
         return { rx: (0.5 - py) * 20, ry: (px - 0.5) * 20, mx: px * 100, my: py * 100 };
     };
 
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (document.body?.dataset.motion !== 'full' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
     let current = null;
     let rect = null;

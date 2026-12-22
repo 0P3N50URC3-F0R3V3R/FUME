@@ -164,7 +164,7 @@ public static class GameApi
                 var d = body["depot"] as JsonObject ?? [];
                 var imgs = d["images"] as JsonObject ?? [];
                 var imgUrls = new Dictionary<string, object?>();
-                foreach (var type in new[] { "icon", "cover", "background", "logo", "banner", "depth", "trailer" }.Concat(GameUtil.Screenshots))
+                foreach (var type in new[] { "icon", "cover", "background", "logo", "banner", "depth" }.Concat(GameUtil.Videos).Concat(GameUtil.Screenshots))
                     if (imgs[type] != null) imgUrls[type + "_url"] = baseUrl + Str(imgs[type]);
                 JsonObject settings = [];
                 var sb = await GameSync.RemoteGet(c.Svc, "/api.php?action=depot_settings&appid=" + Uri.EscapeDataString(appid), 3000);

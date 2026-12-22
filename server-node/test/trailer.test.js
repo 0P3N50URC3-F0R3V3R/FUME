@@ -120,3 +120,20 @@ test('removing the trailer deletes its file', async () => {
     assert.deepStrictEqual(fs.readdirSync(images()), []);
     assert.strictEqual((await info()).trailer_url, undefined);
 });
+
+test('five videos at most, each in its own place', async () => {
+    const first = (await info()).trailer_url;
+    const saved = await call('POST', '10/trailer', { url: MASTER, slot: 'trailer5' });
+    assert.strictEqual(saved.url, '/data/depots/10/images/trailer5.mp4');
+    const d = await info();
+    assert.strictEqual(d.trailer5_url, '/data/depots/10/images/trailer5.mp4');
+    assert.strictEqual(d.trailer_url, first);
+    assert.strictEqual((await fetch(base + d.trailer5_url)).status, 200);
+    for (const slot of ['trailer6', 'cover']) assert.strictEqual((await call('POST', '10/trailer', { url: MASTER, slot })).status, 400, slot);
+    const form = new FormData();
+    form.append('image', new Blob(['x']), 'a.mp4');
+    const r = await fetch(`${base}/admin/api/depots/10/images/trailer6`, { method: 'POST', body: form, headers: adminHeaders(srv) });
+    assert.strictEqual(r.status, 400);
+    assert.strictEqual((await call('DELETE', '10/images/trailer5')).success, true);
+    assert.strictEqual((await info()).trailer5_url, undefined);
+});

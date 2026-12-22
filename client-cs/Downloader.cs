@@ -75,6 +75,33 @@ public sealed class Downloader : IDisposable
         try { return JsonNode.Parse(json ?? "") as JsonObject; } catch { return null; }
     }
 
+    // Below this an extraction is stopped.
+    const long LowSpace = 32 * 1024 * 1024;
+
+    // The unpacker answers its own "disk full, retry?" and goes on, so the free space is watched while it runs.
+    static async Task WatchSpace(string root, CancellationToken ct, Func<CancellationToken, Task> fn)
+    {
+        using var full = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var done = new CancellationTokenSource();
+        var filled = false;
+        async Task<bool> Low() { try { return await FreeBytes(root) < LowSpace; } catch { return false; } }
+        var watch = Task.Run(async () =>
+        {
+            while (!done.IsCancellationRequested)
+            {
+                if (await Low()) { filled = true; full.Cancel(); return; }
+                try { await Task.Delay(500, done.Token); } catch (OperationCanceledException) { }
+            }
+        });
+        try { await fn(full.Token); }
+        catch (Exception e)
+        {
+            if (!ct.IsCancellationRequested && (filled || await Low())) throw new IOException("Not enough disk space on the game drive");
+            throw DiskError(e);
+        }
+        finally { done.Cancel(); await watch; }
+    }
+
     static Exception DiskError(Exception e)
     {
         if (e is IOException io && (io.HResult & 0xFFFF) == 112) return new IOException("Not enough disk space on the game drive");
@@ -329,7 +356,13 @@ public sealed class Downloader : IDisposable
                 return;
             }
             Log.Error($"[dl#{id}] {e.Message}");
-            try { SetRow(id, ("status", "error"), ("error_msg", e.Message), ("finished_at", NowS)); } catch { }
+            try
+            {
+                SetRow(id, ("status", "error"), ("error_msg", e.Message), ("finished_at", NowS));
+                if (e.Message.StartsWith("Not enough disk space"))
+                    Notify("download_failed", new Dictionary<string, object?> { ["name"] = GetRow(id)?.S("game_name"), ["appid"] = appid, ["error"] = e.Message }, NowS);
+            }
+            catch { }
         }
     }
 
@@ -708,7 +741,7 @@ public sealed class Downloader : IDisposable
         job.Phase = ("extracting", 0);
         try
         {
-            await Archive.Extract(part, installRoot, pct => job.PhasePct = pct, job.Ctrl.Token, kept.Exclude);
+            await WatchSpace(installRoot, job.Ctrl.Token, ct => Archive.Extract(part, installRoot, pct => job.PhasePct = pct, ct, kept.Exclude));
             await FinishInstall(id, job, row, manifest, installRoot, null, size, part, patterns, kept.Keep);
         }
         catch (Exception)

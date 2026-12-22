@@ -88,6 +88,8 @@ test('admin proxy: needs a sign-in, passes server answers through, rejects other
     const r = await owner.call('POST', '/api/admin.php', { method: 'GET', path: p });
     assert.deepEqual([r.status, r.body.error], [400, 'Unknown admin request'], p);
   }
+  const upd = await owner.call('POST', '/api/admin.php', { method: 'GET', path: 'update' });
+  assert.deepEqual([upd.status, upd.body.success], [200, true]);
   assert.equal((await owner.call('POST', '/api/admin.php', { method: 'PATCH', path: 'depots' })).status, 400);
 });
 
@@ -223,4 +225,26 @@ test('chat carries the sign-in only when the server demands one', async () => {
     c.stop();
   }
   assert.deepEqual(seen, [false, true]);
+});
+
+test('a remembered sign-in replaces an ended session, and survives a server that cannot answer', async () => {
+  const c = client();
+  await c.call('POST', '/api/server_account.php', { action: 'login', username: 'owner', password: 'ownerpass', remember: true });
+  const end = () => fetch(server.url + '/api.php?action=logout', { method: 'POST', headers: c.account.authHeaders() });
+  const old = c.account.authHeaders().Authorization;
+
+  await end();
+  assert.equal((await c.account.call('/api.php?action=session')).status, 200);
+  assert.notEqual(c.account.authHeaders().Authorization, old);
+
+  await end();
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (url, init) => (String(url).includes('action=login') ? Promise.reject(new Error('down')) : realFetch(url, init));
+  try {
+    assert.equal((await c.account.call('/api.php?action=session')).status, 401);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.equal((await c.account.call('/api.php?action=session')).status, 200, 'the password was kept');
+  c.stop();
 });

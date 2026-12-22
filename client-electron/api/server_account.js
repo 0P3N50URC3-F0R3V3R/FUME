@@ -21,8 +21,9 @@ async function serverAccount(ctx) {
     return reply();
   }
   if (action !== 'login' && action !== 'register') return err(400, 'Unknown action');
-  const result = await account[action === 'login' ? 'signIn' : 'register'](phpTrim(phpString(ctx.body.username)), phpString(ctx.body.password));
+  const result = await account[action === 'login' ? 'signIn' : 'register'](phpTrim(phpString(ctx.body.username)), phpString(ctx.body.password), { remember: !!ctx.body.remember });
   if (!result.ok) return { json: { success: false, error: result.error } };
+  if (!result.pending) ctx.services.profile?.sync({ restore: true });
   return reply(result.pending ? { pending: true } : {});
 }
 

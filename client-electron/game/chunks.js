@@ -18,24 +18,33 @@ const compress = promisify(zlib.zstdCompress);
 const decompress = promisify(zlib.zstdDecompress);
 const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
-function listFolder(root) {
+// Asynchronous so a folder with very many files never blocks the window; onProgress gets the files seen so far.
+async function listFolder(root, { signal, onProgress = () => {} } = {}) {
   const files = [];
   const dirs = [];
-  const walk = (dir, prefix) => {
-    const names = fs.readdirSync(dir);
+  let told = 0;
+  const walk = async (dir, prefix) => {
+    signal?.throwIfAborted();
+    const names = await fs.promises.readdir(dir);
     if (!names.length && prefix) dirs.push(prefix.slice(0, -1));
-    for (const name of names) {
-      const rel = prefix + name;
-      const reason = unsafeRelative(rel);
-      if (reason) throw new Error(`${reason}: ${rel}`);
-      const full = path.join(dir, name);
-      const stat = fs.lstatSync(full);
-      if (stat.isSymbolicLink()) throw new Error(`folder contains a link: ${rel}`);
-      if (stat.isDirectory()) walk(full, `${rel}/`);
-      else files.push({ path: rel, size: stat.size, mtimeMs: stat.mtimeMs });
+    for (let at = 0; at < names.length; at += 64) {
+      signal?.throwIfAborted();
+      const batch = names.slice(at, at + 64);
+      const stats = await Promise.all(batch.map((name) => {
+        const reason = unsafeRelative(prefix + name);
+        if (reason) throw new Error(`${reason}: ${prefix + name}`);
+        return fs.promises.lstat(path.join(dir, name));
+      }));
+      for (const [i, stat] of stats.entries()) {
+        const rel = prefix + batch[i];
+        if (stat.isSymbolicLink()) throw new Error(`folder contains a link: ${rel}`);
+        if (stat.isDirectory()) await walk(path.join(dir, batch[i]), `${rel}/`);
+        else files.push({ path: rel, size: stat.size, mtimeMs: stat.mtimeMs });
+      }
+      if (files.length - told >= 500) onProgress((told = files.length));
     }
   };
-  walk(root, '');
+  await walk(root, '');
   files.sort((a, b) => (a.path < b.path ? -1 : 1));
   dirs.sort();
   return { files, dirs };

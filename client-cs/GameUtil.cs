@@ -7,6 +7,7 @@ namespace Fume;
 public static class GameUtil
 {
     public static readonly string[] Screenshots = ["screenshot1", "screenshot2", "screenshot3", "screenshot4", "screenshot5", "screenshot6"];
+    public static readonly string[] Videos = ["trailer", "trailer2", "trailer3", "trailer4", "trailer5"];
 
     public static string SafeFilename(string s) => Regex.Replace(s, @"[^A-Za-z0-9_\-.]", "_");
     public static string FormatMinutes(long m) => m < 60 ? $"{m}m" : $"{m / 60}h {m % 60}m";

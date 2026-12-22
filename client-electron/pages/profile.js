@@ -2,11 +2,21 @@
 
 const { html } = require('../core/html');
 const { settingGet } = require('../core/db');
-const { displayName } = require('../core/functions');
+const { displayName, formatMinutes, formatDate } = require('../core/functions');
 const { NONCE } = require('../core/nonce');
 const { avatarUrlFor } = require('./layout');
+const { playedGames } = require('../core/profilesync');
 
 const STATUSES = ['online', 'away', 'busy', 'invisible', 'offline'];
+
+function playtime(db) {
+  const games = playedGames(db);
+  if (!games.length) return html`<div class="fume-empty-mini">Nothing yet.</div>`;
+  return html`<table class="fume-table">
+    <thead><tr><th>Game</th><th>Playtime</th><th>Last played</th></tr></thead>
+    <tbody>${games.map((g) => html`<tr><td data-no-i18n>${g.name}</td><td data-no-i18n>${formatMinutes(g.minutes)}</td><td data-no-i18n>${g.last ? formatDate(g.last) : '—'}</td></tr>`)}</tbody>
+  </table>`;
+}
 
 function render(ctx) {
   const user = ctx.user ?? {};
@@ -91,6 +101,17 @@ function render(ctx) {
                 <label class="fume-label">Epic player name</label>
                 <input type="text" name="epic_name" class="fume-input" maxlength="64" value="${user.epic_name}" placeholder="${displayName(user)}">
             </div>
+<!-- fume-epicids:start -->
+            <div class="fume-form-row">
+                <label class="fume-label">Epic account ID (EpicId)</label>
+                <input type="text" name="emu_epic_id" class="fume-input" maxlength="32" spellcheck="false" data-no-i18n value="${user.emu_epic_id}">
+            </div>
+
+            <div class="fume-form-row">
+                <label class="fume-label">Epic product user ID (ProductUserId)</label>
+                <input type="text" name="emu_epic_uid" class="fume-input" maxlength="32" spellcheck="false" data-no-i18n value="${user.emu_epic_uid}">
+                <small class="text-muted-2">32 hexadecimal characters, used for every game. Empty: a random pair per game.</small>
+            </div><!-- fume-epicids:end -->
 
             <!-- fume-maint:start -->
             <div class="fume-form-row">
@@ -107,6 +128,19 @@ document.getElementById('ui-language').addEventListener('change', async (e) => {
             </script>
             <!-- fume-maint:end --><button type="submit" class="fume-btn primary"><i class="bi bi-save"></i> Save Profile</button>
         </form>
+        <!-- fume-profile-update:start -->
+        <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <button type="button" class="fume-btn" id="update-check"><i class="bi bi-arrow-repeat"></i> Check for FUME updates</button>
+            <button type="button" class="fume-btn primary" id="update-install" style="display:none"><i class="bi bi-download"></i> Install and restart</button>
+            <span id="update-status" class="text-muted-2"></span>
+        </div>
+        <!-- fume-profile-update:end -->
+<!-- fume-playtime:start -->
+        <div class="fume-card" style="margin-top:14px;" id="profile-playtime">
+            <div class="fume-card-title">Playtime per game</div>
+            ${playtime(ctx.db)}
+        </div>
+<!-- fume-playtime:end -->
     </div>
 </div>
 

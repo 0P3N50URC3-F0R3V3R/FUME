@@ -14,6 +14,7 @@ FUME is a tool for managing and sharing game files you already own. It contains 
 - **Server accounts and administration.** Registration that is open, approved by an admin or closed; roles; bans; news; chat moderation; broadcasts; game, image and build management, all from the client's **Admin** page.
 - **Optional emulator integration.** If you supply the files of a compatible Steam-API LAN emulator, FUME writes per-game settings, copies the files next to a game that uses them and routes the emulator's chat, invites and presence into FUME. The emulator is a component you provide; the rest of FUME does not need it.
 - **Depot tools.** Verify and repair the server's depot collection, and extract a game from a depot folder, on the command line or in a window ([docs/depot-tools.md](docs/depot-tools.md)).
+- **Updates.** Each program can check GitHub Releases at startup and update itself (modes Auto, Ask, Ignore, Off) ([docs/updates.md](docs/updates.md)).
 
 ## The programs
 
@@ -117,7 +118,7 @@ Everything is in the client's **Admin** page: Overview, Games, News, Players and
 
 ## Updating FUME itself
 
-Download the newest release from the GitHub Releases page, close FUME and unpack it over the old folder. `data\` (settings, database, downloads, saves) is not part of the archive and is kept.
+Updates are never mandatory. On startup each program checks GitHub Releases according to its update mode: `off` (never by itself; **Check now** still works), `ignore` (checks silently, shows the version in Settings), `ask` (default: notifies and installs only when you agree) or `auto` (installs at startup and relaunches). Clients choose in **Settings > Updates** (Auto / Ask / Ignore / Off, plus **Include pre-releases**); servers read `update_mode` and `update_prerelease` from `config.json` or `FUME_UPDATE_MODE` and `FUME_UPDATE_PRERELEASE`. User data is never touched. Rules and the exact procedure: [docs/updates.md](docs/updates.md). Releases are made with [docs/releasing.md](docs/releasing.md).
 
 ## Building from source
 
@@ -141,6 +142,7 @@ This produces `dist\server`, `dist\client`, `dist\server-dotnet` and `dist\clien
 | [docs/building.md](docs/building.md) | building and packaging |
 | [docs/testing.md](docs/testing.md) | test suites |
 | [docs/releasing.md](docs/releasing.md) | versions, release assets, GitHub sync |
+| [docs/updates.md](docs/updates.md) | updater contract |
 | [docs/UPDATING-GAMES.md](docs/UPDATING-GAMES.md) | publishing a new game version, backing up depots |
 
 ## Known limitations

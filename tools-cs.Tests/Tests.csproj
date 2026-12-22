@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\tools-cs\FumeDepotTools.csproj" />
+    <Compile Include="..\client-cs\Updater.cs" Link="Updater.cs" />
   </ItemGroup>
 
   <ItemGroup>

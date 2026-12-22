@@ -27,6 +27,7 @@ public static class PagesAdmin
             <label class=""fume-label"" for=""srv-pass"">Server password</label>
             <input type=""password"" class=""fume-input"" id=""srv-pass"" required maxlength=""128"">
         </div>
+        <!-- fume-remember:start --><div class=""fume-form-row""><label class=""text-muted-2""><input type=""checkbox"" id=""srv-remember""> Stay signed in</label></div><!-- fume-remember:end -->
         <button type=""submit"" class=""fume-btn primary"" data-action=""login"">Sign in</button>
         <button type=""submit"" class=""fume-btn"" data-action=""register"">Create account</button>
     </form>
@@ -48,7 +49,7 @@ public static class PagesAdmin
     // ── APIs ──
 
     static readonly string[] Methods = ["GET", "POST", "PUT", "DELETE"];
-    static readonly Regex AdminPath = new(@"^(depots|news|users|settings|messages|attachments|broadcast)(/[A-Za-z0-9_-]+){0,2}$");
+    static readonly Regex AdminPath = new(@"^(depots|news|users|settings|update|messages|attachments|broadcast)(/[A-Za-z0-9_-]+){0,2}$");
     static readonly Regex RemoveImage = new(@"^depots/[A-Za-z0-9_-]+/images/[a-z0-9]+$");
     static readonly string[] ImageTypes = ["icon", "cover", "background", "logo", "banner", "depth", .. GameUtil.Screenshots];
     const long MaxImage = 20 * 1024 * 1024;
@@ -84,7 +85,7 @@ public static class PagesAdmin
         {
             if (Guard(c) is { } refused) return refused;
             var appid = c.Field("appid"); var type = c.Field("type");
-            var video = type == "trailer";
+            var video = GameUtil.Videos.Contains(type);
             if (!Regex.IsMatch(appid, "^[A-Za-z0-9_-]+$") || !(video || ImageTypes.Contains(type)) || !c.Files.TryGetValue("image", out var file)) return Err(400, "Unknown admin request");
             if (file.Data.Length > (video ? MaxVideo : MaxImage)) return Err(400, video ? "Video too large (max 500 MB)" : "Image too large (max 20 MB)");
             return await SendImage(c, appid, type, file.Data, file.Type, Path.GetFileName(file.Name.Replace('\\', '/')));
@@ -102,7 +103,7 @@ public static class PagesAdmin
                 catch (Exception e) { return Err(502, e.Message); }
             }
             var appid = c.Query.GetValueOrDefault("appid", ""); var type = c.Query.GetValueOrDefault("type", "");
-            if (!Regex.IsMatch(appid, "^[A-Za-z0-9_-]+$") || !(type == "trailer" || ImageTypes.Contains(type))) return Err(400, "Unknown admin request");
+            if (!Regex.IsMatch(appid, "^[A-Za-z0-9_-]+$") || !(GameUtil.Videos.Contains(type) || ImageTypes.Contains(type))) return Err(400, "Unknown admin request");
             using var res = await c.Svc.Account.Download($"/admin/api/depots/{appid}/images/{type}");
             if (res == null) return Err(502, "Server is not reachable");
             if (!res.IsSuccessStatusCode) return Err((int)res.StatusCode, "No such file");
@@ -135,9 +136,10 @@ public static class PagesAdmin
                         return det != null ? Result.OfJson(new { success = true, details = det }) : Err(502, "Steam has no details for this game");
                     case "trailer":
                         var game = c.Field("appid"); var source = c.Field("url");
-                        if (!Regex.IsMatch(game, "^[A-Za-z0-9_-]+$") || !Artwork.Allowed(source)) return Err(400, "Unknown admin request");
+                        var slot = c.Field("slot") is { Length: > 0 } sl ? sl : "trailer";
+                        if (!Regex.IsMatch(game, "^[A-Za-z0-9_-]+$") || !GameUtil.Videos.Contains(slot) || !Artwork.Allowed(source)) return Err(400, "Unknown admin request");
                         // The server downloads it: minutes on a slow line.
-                        return Relay(await c.Svc.Account!.Call($"/admin/api/depots/{game}/trailer", HttpMethod.Post, new { url = source }, timeout: 11 * 60_000));
+                        return Relay(await c.Svc.Account!.Call($"/admin/api/depots/{game}/trailer", HttpMethod.Post, new { url = source, slot }, timeout: 11 * 60_000));
                     case "use":
                         var appid = c.Field("appid"); var type = c.Field("type");
                         if (!Regex.IsMatch(appid, "^[A-Za-z0-9_-]+$") || !ImageTypes.Contains(type)) return Err(400, "Unknown admin request");
@@ -168,6 +170,6 @@ public static class PagesAdmin
         var part = new ByteArrayContent(data);
         if (mime != "") part.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(mime);
         form.Add(part, "image", name);
-        return Relay(await c.Svc.Account!.Call($"/admin/api/depots/{appid}/images/{type}", HttpMethod.Post, body: form, timeout: type == "trailer" ? 10 * 60_000 : 60_000));
+        return Relay(await c.Svc.Account!.Call($"/admin/api/depots/{appid}/images/{type}", HttpMethod.Post, body: form, timeout: GameUtil.Videos.Contains(type) ? 10 * 60_000 : 60_000));
     }
 }

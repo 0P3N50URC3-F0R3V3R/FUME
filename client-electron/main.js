@@ -14,8 +14,9 @@ const { makePortable } = require('./core/paths');
 const { createTrayState, createOverlayHotkey, createCloseBehavior, handleDevShortcut, trayTemplate } = require('./core/desktop');
 const { tr } = require('./core/uilang');
 const { guardContents, APP_PREFIX } = require('./core/navguard');
-const { rotateLog, guardStartup } = require('./core/startup');
+const { rotateLog, pruneLogs, guardStartup } = require('./core/startup');
 const { startServices, stopServices, avatarConverter } = require('./core/services');
+const { createUpdateService } = require('./core/updateservice');
 const { replaySnapshot } = require('./core/snapshot');
 const windowState = require('./core/windowstate');
 
@@ -178,6 +179,7 @@ async function start() {
 
     const db = openDb(path.join(dataDir(), 'fume.db'));
     stateDb = db;
+    pruneLogs(dataDir(), Number(settingGet(db, 'log_max_files', '10')) || 10);
     devModeOn = () => settingGet(db, 'dev_mode', '0') === '1';
     services.unread = createUnreadWatcher({
         db,
@@ -187,6 +189,20 @@ async function start() {
         }),
         onChange: hasUnread => trayState.setUnread(hasUnread),
     });
+    services.update = createUpdateService({
+        db, push: services.unread.push, appDir: path.dirname(process.execPath), packaged: app.isPackaged, quit: quitApp,
+        confirm: async (available) => {
+            const options = {
+                type: 'question', title: tr(db, 'FUME update'), buttons: [tr(db, 'Install now'), tr(db, 'Later')], defaultId: 0, cancelId: 1,
+                message: tr(db, 'A new version of FUME is available'),
+                detail: `${tr(db, 'Version')} ${available.version}${available.prerelease ? ' (' + tr(db, 'pre-release') + ')' : ''}\n\n${available.notes.slice(0, 600)}`,
+            };
+            const { response } = await (mainWindow ? dialog.showMessageBox(mainWindow, options) : dialog.showMessageBox(options));
+            return response === 0;
+        },
+    });
+    // Nothing else may run while an automatic update replaces the files.
+    if (settingGet(db, 'update_mode', 'ask') === 'auto' && await services.update.startup()) return;
     services.app = {
         quit: quitApp,
         gameStarted() {
@@ -289,6 +305,7 @@ async function start() {
     createTray(db);
     services.unread.refresh();
     services.downloader.resumePending().catch(e => logWarn('resumePending failed: ' + e.message));
+    services.update.startup().catch(e => logWarn('update: ' + e.message));
 }
 
 let cleanedUp = false;

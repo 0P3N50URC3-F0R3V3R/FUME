@@ -258,7 +258,7 @@ public sealed class ToolRunnerTests : IDisposable
     public async Task A_newer_protocol_ends_the_run_with_the_update_message()
     {
         var runner = new ToolRunner();
-        var inner = Stub("ping -n 30 127.0.0.1 >nul");
+        var inner = Stub("powershell -NoProfile -Command Start-Sleep 30");
         var watch = Stopwatch.StartNew();
 
         var e = await Assert.ThrowsAsync<NotSupportedException>(() => runner.RunAsync(
@@ -271,16 +271,16 @@ public sealed class ToolRunnerTests : IDisposable
     [Fact]
     public async Task Cancel_returns_minus_one_and_stops_the_whole_process_tree()
     {
-        var pinged = Path.Combine(dir, "ping.txt");
+        var started = Path.Combine(dir, "started.txt");
         var marker = Path.Combine(dir, "marker.txt");
-        var inner = Stub($"ping -n 5 127.0.0.1 > \"{pinged}\"\r\necho x> \"{marker}\"");
+        var inner = Stub($"echo x> \"{started}\"\r\npowershell -NoProfile -Command Start-Sleep 5\r\necho x> \"{marker}\"");
         var outer = Stub($"echo {{\"t\":\"start\",\"v\":1,\"tool\":\"verify\",\"total\":1}}\r\ncmd /c \"{inner}\"\r\nexit 0");
         var runner = new ToolRunner();
         using var cts = new CancellationTokenSource();
 
         var run = runner.RunAsync(outer, [], cts.Token);
         var waiting = Stopwatch.StartNew();
-        while (!File.Exists(pinged) || new FileInfo(pinged).Length == 0)
+        while (!File.Exists(started))
         {
             Assert.True(waiting.Elapsed < TimeSpan.FromSeconds(30), "the grandchild never started");
             await Task.Delay(20);
@@ -291,8 +291,7 @@ public sealed class ToolRunnerTests : IDisposable
 
         Assert.Equal(-1, exit);
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), $"the run ended only after {watch.Elapsed}");
-        await Task.Delay(TimeSpan.FromSeconds(5));
-        Assert.DoesNotContain("statistics", File.ReadAllText(pinged));
+        await Task.Delay(TimeSpan.FromSeconds(7));
         Assert.False(File.Exists(marker), "the grandchild kept running after the cancel");
     }
 

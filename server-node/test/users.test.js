@@ -253,7 +253,7 @@ test('settings: read, change without restart, persist and keep other keys', () =
 
         assert.deepStrictEqual(s.configFile(), {
             discovery_port: 5001, server_name: 'Box', custom: { a: 1 },
-            registration: 'approval', lanChat: true, attachment_max_total_mb: 2048, server_id: 'f'.repeat(32), log_level: 'info', save_max_upload_mb: 256, save_max_account_mb: 1024, save_max_total_mb: 20480,
+            registration: 'approval', lanChat: true, attachment_max_total_mb: 2048, server_id: 'f'.repeat(32), log_level: 'info', save_max_upload_mb: 256, save_max_account_mb: 1024, save_max_total_mb: 20480, update_mode: 'ask', update_prerelease: 0,
         });
         assert.deepStrictEqual(fs.readdirSync(s.dataDir).filter((f) => f.startsWith('config.json')), ['config.json']);
         assert.deepStrictEqual(loadConfig(s.dataDir).registration, 'approval');
