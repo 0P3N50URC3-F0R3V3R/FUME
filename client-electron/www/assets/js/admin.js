@@ -274,7 +274,7 @@
             const publishNow = async (appid) => {
                 if (await api('PUT', 'depots/' + appid, { is_active: 1 })) { inStore.add(appid); window.fumeToast('Game published', 'success'); paintRow(rows.get(appid).last); }
             };
-            const clear = button('Clear uploaded', async () => {
+            const clear = button('Clear finished', async () => {
                 const r = await postJson('/api/admin_upload.php', { clear: true });
                 if (r.data.success) uploads();
                 else fail(r.data);
@@ -294,7 +294,7 @@
                 row.progress.paint(s);
                 row.publish.hidden = !(s.status === 'done' && !s.published && !inStore.has(s.appid));
                 empty.hidden = true;
-                clear.hidden = ![...rows.values()].some((r) => r.last?.status === 'done');
+                clear.hidden = ![...rows.values()].some((r) => ['done', 'checked', 'error', 'cancelled'].includes(r.last?.status));
             }
             onUpload = paintRow;
             list.forEach(paintRow);

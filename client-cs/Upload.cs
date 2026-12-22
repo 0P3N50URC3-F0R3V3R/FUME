@@ -421,7 +421,7 @@ public sealed class Uploader : IDisposable
     {
         lock (gate)
             foreach (var (appid, job) in jobs.ToList())
-                if (!job.Running && Snapshot(job)["status"] as string == "done") jobs.Remove(appid);
+                if (!job.Running && Snapshot(job)["status"] is "done" or "checked" or "error" or "cancelled") jobs.Remove(appid);
     }
 
     public void Dispose()

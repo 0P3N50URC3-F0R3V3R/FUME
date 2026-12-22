@@ -91,6 +91,8 @@ function discard(dir) {
   }
 }
 
+const FINISHED = ['done', 'checked', 'error', 'cancelled'];
+
 const sleep = (ms, signal) => new Promise((resolve) => {
   const timer = setTimeout(done, ms);
   function done() {
@@ -381,7 +383,7 @@ function createUploader({ account, push = null, unrarPath, tmpDir, parallel = 3,
     },
     list: () => [...jobs.values()].map((j) => ({ ...j.state })),
     clearDone() {
-      for (const [appid, job] of jobs) if (job.state.status === 'done' && !job.running) jobs.delete(appid);
+      for (const [appid, job] of jobs) if (FINISHED.includes(job.state.status) && !job.running) jobs.delete(appid);
     },
     stop() {
       stopped = true;

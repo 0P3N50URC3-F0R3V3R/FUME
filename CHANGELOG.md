@@ -1,0 +1,61 @@
+# Changelog
+
+All four programs (Electron client, C# client, Node server, C# server) share one version number.
+
+## Unreleased
+
+### Fixed
+
+- Admin, Uploads: clearing the queue now also removes failed, cancelled and checked uploads. The button is now **Clear finished**.
+
+## 0.10.3 - 2026-12-22
+
+### Fixed
+
+- Sample news a server admin had deleted no longer comes back after a server restart.
+
+## 0.10.2 - 2026-12-22
+
+### Fixed
+
+- A client talking to an older server says so plainly on the player list and tool type.
+- A game marked as a tool is listed as one in the library after a sync.
+- C# client: the **Automatic** language follows the Windows language.
+
+## 0.10.1 - 2026-12-22
+
+### Changed
+
+- The update check at start runs at most once every four hours. A manual check still asks at once.
+
+## 0.10.0 - 2026-12-22
+
+### Added
+
+- Updater for the C# client and C# server, next to the Electron client and Node server.
+- Check for updates from the profile page.
+- Sign in to an existing server account on first start; remembered sign-in.
+- Avatars and profiles on the server account, a player viewer and playtime per game.
+- Editable Epic account and product user IDs in the profile.
+- Tools category, listed apart from games in the Black Market and the library.
+- Up to five videos per game.
+- Pagers above and below the covers, with page numbers and a jump box.
+- Save path variables listed in the game editor; a pasted path may start with one.
+- Limit on the number of kept log files; optional effects when Windows animations are off.
+
+### Changed
+
+- The appid is read from any `steam_appid.txt` of a game.
+
+### Fixed
+
+- Picking a folder with very many files no longer freezes the window.
+- An installation stops with a message when the game drive fills up.
+- The remembered password is kept when the server cannot answer a new sign-in.
+- A game hidden after it was published is removed from the server profile.
+- The Add game wizard accepts a picked trailer.
+- C# client: pictures from a server named by host name are shown.
+
+## 0.9.0 - 2026-12-19
+
+First public release: store and library, chunked depot downloads, save backup and cloud saves, chat, friends and LAN presence, server accounts and administration, depot verify and extract tools, Electron and C# clients, Node and C# servers.

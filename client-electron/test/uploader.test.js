@@ -431,7 +431,7 @@ test('a second upload waits for the first and a cancelled queued one never start
   assert.ok(!events.some((e) => e.appid === b && e.status === 'uploading'));
   assert.ok(events.findIndex((e) => e.appid === c && e.status === 'uploading') > events.findIndex((e) => e.appid === a && e.status === 'done'));
   u.clearDone();
-  assert.deepEqual(u.list().map((j) => j.appid), [b]);
+  assert.deepEqual(u.list(), []);
 });
 
 test('publish: true makes the game visible once its upload is done', async () => {

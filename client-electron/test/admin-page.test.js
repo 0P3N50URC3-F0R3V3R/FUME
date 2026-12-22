@@ -580,10 +580,15 @@ test('the finished uploads can be cleared from the queue', async () => {
   const data = { depots: { depots: [] }, '/api/admin_upload.php': [upload('5', 'uploading')] };
   const p = adminScript(data);
   await p.open('uploads');
-  assert.equal(p.buttons('Clear uploaded').length, 0);
+  assert.equal(p.buttons('Clear finished').length, 0);
+  for (const status of ['error', 'cancelled', 'checked']) {
+    data['/api/admin_upload.php'] = [upload('7', status)];
+    await p.open('uploads');
+    assert.equal(p.buttons('Clear finished').length, 1, status);
+  }
   data['/api/admin_upload.php'] = [upload('6', 'done')];
   await p.open('uploads');
-  p.buttons('Clear uploaded')[0].onclick();
+  p.buttons('Clear finished')[0].onclick();
   await p.settle();
   assert.deepEqual(JSON.parse(JSON.stringify(p.uploadPosts)), [{ clear: true }]);
 });

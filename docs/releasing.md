@@ -12,6 +12,8 @@ FUME lives in two repositories. The private Gitea repository keeps everything. T
 - It rejects an invalid version and leaves everything untouched. Running it again changes nothing.
 - Pre-release rules, which the updater relies on: `0.2.0-rc.1` is lower than `0.2.0`; identifiers compare one by one, numbers before words. A release whose version has a pre-release part is published as a GitHub pre-release and is only offered to programs with **Include pre-releases** turned on.
 
+Before releasing, rename **Unreleased** in `CHANGELOG.md` to the version and date and commit it.
+
 ## Release assets
 
 Each release has five assets, all built from the `dist\` folders that `scripts/package.ps1` produces:

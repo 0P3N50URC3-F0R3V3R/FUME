@@ -84,7 +84,7 @@
         'Game published': 'A játék közzétéve',
         'Edit game': 'Játék szerkesztése',
         'Publish': 'Közzététel',
-        'Clear uploaded': 'Feltöltöttek törlése',
+        'Clear finished': 'Befejezettek törlése',
         'Nothing to import.': 'Nincs mit importálni.',
         'Name': 'Név',
         'Version': 'Verzió',
