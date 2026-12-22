@@ -411,6 +411,8 @@ public sealed class UpdateManager
 
     readonly Options o;
     readonly object gate = new();
+    // How long the check of an earlier start stands: GitHub allows only 60 requests an hour per address.
+    const long CheckEveryMs = 4 * 60 * 60_000;
     UpdateCheck last;
     UpdateProgress? progress;
     Task<UpdateCheck>? checking;
@@ -442,11 +444,37 @@ public sealed class UpdateManager
                 var s = o.Settings();
                 var r = await Updater.Check(o.Product, o.Version, s.Prerelease, o.Api, o.Http, o.Now);
                 last = r;
+                Remember(r, s.Prerelease);
                 if (r.Error != null) o.Log("warn", $"Update check failed: {r.Error}");
                 return r;
             }
             finally { lock (gate) checking = null; }
         }
+    }
+
+    string CacheFile => Path.Combine(o.AppDir, "update", "last-check.json");
+    sealed record Remembered(bool Prerelease, UpdateCheck Check);
+
+    void Remember(UpdateCheck r, bool prerelease)
+    {
+        if (r.Error != null || Updater.NotInstallable(o.Product, o.AppDir, o.ExecPath, o.Packaged) != null) return;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(CacheFile)!);
+            File.WriteAllText(CacheFile, JsonSerializer.Serialize(new Remembered(prerelease, r)));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { o.Log("warn", $"Update check not remembered: {e.Message}"); }
+    }
+
+    UpdateCheck? Recall()
+    {
+        try
+        {
+            var c = JsonSerializer.Deserialize<Remembered>(File.ReadAllText(CacheFile));
+            var age = (o.Now?.Invoke() ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) - (c?.Check?.CheckedAt ?? 0) * 1000;
+            return c?.Check is { } r && r.Current == o.Version && c.Prerelease == o.Settings().Prerelease && age >= 0 && age < CheckEveryMs ? r : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return null; }
     }
 
     // Refusals throw at once; the work itself runs in the returned task.
@@ -508,7 +536,8 @@ public sealed class UpdateManager
     {
         var mode = o.Settings().Mode;
         if (mode == "off") return false;
-        var r = await Check();
+        var r = Recall() ?? await Check();
+        last = r;
         if (r.Available == null) return false;
         o.Log("info", $"Update {r.Available.Version} is available (updates: {mode})");
         if (mode == "auto")

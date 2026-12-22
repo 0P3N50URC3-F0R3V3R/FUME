@@ -16,6 +16,8 @@ const SUMS_MAX = 256 * 1024;
 const IDLE_MS = 30000;
 const CHECK_IDLE_MS = 10000;
 const MAX_CANDIDATES = 5;
+// How long the check of an earlier start stands: GitHub allows only 60 requests an hour per address.
+const CHECK_EVERY_MS = 4 * 60 * 60_000;
 const MODES = ['auto', 'ask', 'ignore', 'off'];
 
 const PRODUCTS = {
@@ -307,10 +309,33 @@ function createUpdater({
     onProgress(progress);
   };
 
+  const cacheFile = path.join(appDir, 'update', 'last-check.json');
+
+  function remember(r) {
+    if (r.error || notInstallable({ product, appDir, execPath, packaged })) return;
+    try {
+      fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+      fs.writeFileSync(cacheFile, JSON.stringify({ ...r, prerelease: settings().prerelease }));
+    } catch (e) {
+      log('warn', `Update check not remembered: ${e.message}`);
+    }
+  }
+
+  function recall() {
+    try {
+      const { prerelease, ...r } = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+      const age = (now ?? Date.now)() - r.checkedAt * 1000;
+      return r.current === version && prerelease === settings().prerelease && age >= 0 && age < CHECK_EVERY_MS ? r : null;
+    } catch {
+      return null;
+    }
+  }
+
   function check() {
     checking ??= checkForUpdate({ product, current: version, includePrerelease: settings().prerelease, api, fetch, now })
       .then((r) => {
         last = r;
+        remember(r);
         if (r.error) log('warn', `Update check failed: ${r.error}`);
         return r;
       })
@@ -360,7 +385,8 @@ function createUpdater({
   async function startupRun({ ask } = {}) {
     const { mode } = settings();
     if (mode === 'off') return false;
-    const r = await check();
+    const r = recall() ?? await check();
+    last = r;
     if (!r.available) return false;
     log('info', `Update ${r.available.version} is available (updates: ${mode})`);
     if (mode === 'auto') {

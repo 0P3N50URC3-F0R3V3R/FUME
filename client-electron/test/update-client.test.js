@@ -168,6 +168,8 @@ test('mode ask: one notification per version, a prompt each start, install only 
     assert.equal(notes(w.db).length, 1);
     assert.equal(w.prompts.length, 2);
     w.gh.add({ tag: 'v0.9.3', products: { 'client-electron': CLIENT } });
+    // As if the last check were hours old.
+    fs.rmSync(path.join(w.dir, 'update', 'last-check.json'));
     await w.service().startup();
     assert.deepEqual(notes(w.db).map((n) => n.version), ['0.9.2-rc.1', '0.9.3']);
   } finally { await w.close(); }

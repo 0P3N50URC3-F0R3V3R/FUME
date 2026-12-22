@@ -293,6 +293,32 @@ test('startup: off asks nothing, ignore stays silent, ask asks, auto installs', 
   } finally { await gh.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('startup: the check of an earlier start stands for four hours, a manual check does not wait', async () => {
+  const gh = await fakeGithub();
+  const dir = tmp();
+  try {
+    const app = appFolder(dir);
+    gh.add({ tag: 'v0.9.1', products: { 'client-electron': CLIENT } });
+    let time = 1766140000000;
+    const start = async (over) => {
+      gh.hits.length = 0;
+      const asked = [];
+      const up = updater(app, gh.api, { now: () => time, ...over });
+      await up.startup({ ask: (a) => asked.push(a.version) });
+      return { up, asked, asksServer: gh.hits.length > 0 };
+    };
+    assert.equal((await start()).asksServer, true);
+    time += 3 * 3600_000;
+    const again = await start();
+    assert.deepEqual([again.asksServer, again.asked, again.up.status().available.version], [false, ['0.9.1'], '0.9.1']);
+    await again.up.check();
+    assert.ok(gh.hits.length > 0);
+    time += 5 * 3600_000;
+    assert.equal((await start()).asksServer, true);
+    assert.equal((await start({ version: '0.9.1' })).asksServer, true, 'another version checks for itself');
+  } finally { await gh.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('apply.cmd end to end: waits for the program, replaces files, keeps data and config, relaunches, logs', { timeout: 120000 }, async () => {
   const gh = await fakeGithub();
   const dir = tmp();
