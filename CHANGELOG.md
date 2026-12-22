@@ -32,7 +32,7 @@ All four programs (Electron client, C# client, Node server, C# server) share one
 
 ### Added
 
-- Updater for the C# client and C# server, next to the Electron client and Node server.
+- Built-in updater for all four programs (Auto, Ask, Ignore, Off).
 - Check for updates from the profile page.
 - Sign in to an existing server account on first start; remembered sign-in.
 - Avatars and profiles on the server account, a player viewer and playtime per game.
