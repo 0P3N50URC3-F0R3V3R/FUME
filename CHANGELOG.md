@@ -4,6 +4,8 @@ All four programs (Electron client, C# client, Node server, C# server) share one
 
 ## Unreleased
 
+## 0.11.0 - 2026-12-22
+
 ### Added
 
 - Read-only mode, chosen on first start: a local profile downloads games without a server account. Friends, chat, community and cloud saves are off; LAN play works as before. **Connect to server** on the Profile page ends it.
