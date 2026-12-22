@@ -565,6 +565,8 @@
         'All 5 video places are full. Remove one first.': 'Mind az 5 videóhely foglalt. Előbb törölj egyet.',
         'Show tools': 'Eszközök mutatása', 'Games': 'Játékok', 'Tools': 'Eszközök', 'All types': 'Minden típus', 'Tool': 'Eszköz', 'Game': 'Játék', 'Type': 'Típus',
         'Tools: dedicated servers, modding tools': 'Eszközök: dedikált szerverek, moddoló programok',
+        'Update the server to use this': 'Ehhez frissítsd a szervert',
+        'This server is too old for the player list. Update the server.': 'A szerver túl régi a játékoslistához. Frissítsd a szervert.',
         '{install} = the game folder': '{install} = a játék mappája',
         '%USERPROFILE% = C:\\Users\\<player> (LocalLow: %USERPROFILE%\\AppData\\LocalLow)': '%USERPROFILE% = C:\\Users\\<játékos> (LocalLow: %USERPROFILE%\\AppData\\LocalLow)',
         '%DOCUMENTS% = the Documents folder, also when moved': '%DOCUMENTS% = a Dokumentumok mappa, áthelyezve is',

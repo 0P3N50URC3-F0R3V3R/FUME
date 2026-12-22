@@ -244,6 +244,10 @@ public static class Api
             var entries = ((body["games"] as JsonArray) ?? []).OfType<JsonObject>().ToList();
             var installed = c.Db.All("SELECT appid FROM games").Select(x => x.S("appid")).ToList();
             var have = installed.ToHashSet();
+            // A server from before tools says nothing about the kind: what is known stays.
+            foreach (var g in entries)
+                if (have.Contains(Str(g["appid"])) && Str(g["kind"]) is "tool" or "game")
+                    c.Db.Run("UPDATE games SET kind = ? WHERE appid = ?", Str(g["kind"]), Str(g["appid"]));
             var fresh = entries.Where(g => g["appid"] != null && Str(g["appid"]) != "" && !have.Contains(Str(g["appid"]))).Select(g => g.DeepClone()).ToList();
             var updates = await GameSync.RefreshManifests(c.Svc);
             return Result.OfJson(D(("success", true), ("new_available", fresh), ("installed", installed.Select(a => D(("appid", a))).ToList()),

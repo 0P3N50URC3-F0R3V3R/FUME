@@ -402,3 +402,17 @@ test('store_detail passes screenshot addresses on', async () => {
   const { game } = await json(await t.call('GET', '/api/store_detail.php?appid=42'));
   assert.equal(game.screenshot2_url, 'http://srv.invalid:7070/s2.jpg');
 });
+
+test('sync_games: an installed game follows the server between game and tool; an older server says nothing', async () => {
+  const routes = { [LIST]: { games: [{ appid: '1001', kind: 'tool' }] } };
+  const t = mk({ services: { remote: fakeRemote({ routes }) } });
+  const kind = () => t.db.prepare("SELECT kind FROM games WHERE appid = '1001'").get().kind;
+  await t.call('GET', '/api/sync_games.php');
+  assert.equal(kind(), 'tool');
+  routes[LIST] = { games: [{ appid: '1001' }] };
+  await t.call('GET', '/api/sync_games.php');
+  assert.equal(kind(), 'tool');
+  routes[LIST] = { games: [{ appid: '1001', kind: 'game' }] };
+  await t.call('GET', '/api/sync_games.php');
+  assert.equal(kind(), 'game');
+});

@@ -17,7 +17,9 @@ async function users(ctx) {
   const id = idOf(ctx);
   const r = await ctx.services.account.call(id ? `/api/users/${id}` : `/api/users?q=${encodeURIComponent(phpTrim(phpString(ctx.query.q ?? '')))}`);
   if (!r) return { json: { success: false, error: 'Server is not reachable' } };
-  if (!r.data.success) return { json: { success: false, error: r.status === 404 ? phpString(r.data.error) || 'This server has no player list' : phpString(r.data.error) || `Server error ${r.status}` } };
+  // Only the list itself: a 404 for one player is the server saying it does not know them.
+  if (!id && r.status === 404) return { json: { success: false, error: 'This server is too old for the player list. Update the server.' } };
+  if (!r.data.success) return { json: { success: false, error: phpString(r.data.error) || `Server error ${r.status}` } };
   return { json: r.data };
 }
 

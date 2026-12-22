@@ -17,11 +17,14 @@ async function syncGames(ctx) {
     const installed = ctx.db.prepare('SELECT appid FROM games').all().map((r) => String(r.appid));
     const have = new Set(installed);
 
+    // A server from before tools says nothing about the kind: what is known stays.
+    const setKind = ctx.db.prepare('UPDATE games SET kind = ? WHERE appid = ?');
     const newAvailable = [];
     for (const g of entries) {
       const appid = isObject(g) && g.appid !== null && g.appid !== undefined ? String(g.appid) : '';
       if (appid === '') continue;
       if (!have.has(appid)) newAvailable.push(g);
+      else if (g.kind === 'tool' || g.kind === 'game') setKind.run(g.kind, appid);
     }
     const updates = await refreshManifests(ctx);
     return {

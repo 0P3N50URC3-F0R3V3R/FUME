@@ -461,3 +461,18 @@ test('no second folder is picked while scanning or after the game is created', a
   for (let i = 0; i < 3; i++) await q.click('Back');
   assert.equal(q.buttons('Pick folder')[0].disabled, true);
 });
+
+test('the wizard locks the type for a server that does not know tools', async () => {
+  for (const [extra, locked] of [[{}, true], [{ kind: 'game' }, false]]) {
+    const data = DATA();
+    Object.assign(data.depots.depots[0], extra);
+    const p = wizard({ data, scan: async () => ({ ok: false, error: 'x' }) });
+    await p.start();
+    await p.pick();
+    await p.click('Next');
+    await p.click('Next');
+    const type = p.find((n) => n.tag === 'select' && n.children.some((o) => o.value === 'tool'))[0];
+    assert.equal(!!type.disabled, locked);
+    assert.equal(p.shown().includes('Update the server to use this'), locked);
+  }
+});

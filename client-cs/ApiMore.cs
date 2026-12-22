@@ -261,8 +261,10 @@ public static class ApiChat
             var id = PlayerId(c);
             var res = await c.Svc.Account!.Call(id != "" ? $"/api/users/{id}" : "/api/users?q=" + Uri.EscapeDataString(c.Query.GetValueOrDefault("q", "").Trim()));
             if (res == null) return Result.OfJson(new { success = false, error = "Server is not reachable" });
+            // Only the list itself: a 404 for one player is the server saying it does not know them.
+            if (id == "" && res.Status == 404) return Result.OfJson(new { success = false, error = "This server is too old for the player list. Update the server." });
             if (!GameUtil.Truthy(res.Data["success"]))
-                return Result.OfJson(new { success = false, error = GameUtil.Str(res.Data["error"]) is { Length: > 0 } m ? m : res.Status == 404 ? "This server has no player list" : $"Server error {res.Status}" });
+                return Result.OfJson(new { success = false, error = GameUtil.Str(res.Data["error"]) is { Length: > 0 } m ? m : $"Server error {res.Status}" });
             return Result.OfJson(res.Data);
         });
         Any(r, "user_avatar", async c =>

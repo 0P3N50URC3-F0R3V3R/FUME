@@ -660,3 +660,16 @@ test('a failed upload and a failed publish are each announced once', async () =>
   p.pushes.upload(upload('7', 'error', { error: 'disk full' }));
   assert.deepEqual(p.toasts, ['6.zip uploaded', 'Publishing failed: locked', 'Upload failed: disk full']);
 });
+
+test('edit game: a server that does not know tools has the type locked, and says why', async () => {
+  for (const [extra, locked] of [[{}, true], [{ kind: 'game' }, false]]) {
+    const p = adminScript(gameWith(extra));
+    await editFirstGame(p);
+    const type = p.find((n) => n.tag === 'select' && n.name === 'kind')[0];
+    assert.equal(!!type.disabled, locked);
+    assert.equal(p.shown().includes('Update the server to use this'), locked);
+    await p.find((n) => n.tag === 'form')[0].listeners.submit({ preventDefault() {} });
+    await p.settle();
+    assert.equal('kind' in p.changes()[0][2], !locked);
+  }
+});

@@ -6,12 +6,15 @@ public static class Routes
 
     static bool IsServerUrl(string u) { u = u.Trim(); return u == "" || System.Text.RegularExpressions.Regex.IsMatch(u, "^https?://", System.Text.RegularExpressions.RegexOptions.IgnoreCase); }
 
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern ushort GetUserDefaultUILanguage();
+
     public static string UiLang(Db db)
     {
         var v = db.Get("ui_language", "auto");
         if (v is "en" or "hu") return v;
-        return System.Globalization.CultureInfo.CurrentUICulture.Name.StartsWith("hu", StringComparison.OrdinalIgnoreCase) ||
-               System.Globalization.CultureInfo.InstalledUICulture.Name.StartsWith("hu", StringComparison.OrdinalIgnoreCase) ? "hu" : "en";
+        // InvariantGlobalization leaves CultureInfo empty, so Windows is asked directly (0x0E = Hungarian).
+        return (GetUserDefaultUILanguage() & 0x3FF) == 0x0E ? "hu" : "en";
     }
 
     static async Task<Result> Login(Ctx c)

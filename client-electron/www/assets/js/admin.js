@@ -459,6 +459,8 @@
     function kindSelect(value) {
         const select = el('select', { className: 'fume-select', name: 'kind' }, el('option', { value: 'game', textContent: 'Game' }), el('option', { value: 'tool', textContent: 'Tool' }));
         select.value = value === 'tool' ? 'tool' : 'game';
+        // A server from before tools sends no kind and would drop it on save without a word.
+        select.disabled = value === undefined;
         return select;
     }
 
@@ -479,7 +481,7 @@
             pane('base', card('Basic info', el('div', { className: 'fume-admin-grid' },
                 field('App ID', id, 'Letters, digits, _ and -'),
                 field('Name', input('name', g.name)),
-                field('Type', kindSelect(g.kind), 'Tools: dedicated servers, modding tools'),
+                field('Type', kindSelect(g.kind), g.kind === undefined ? 'Update the server to use this' : 'Tools: dedicated servers, modding tools'),
                 field('Version', input('version', g.version)),
                 field('Developer', input('dev', g.dev)),
                 field('Genre', input('genre', g.genre), 'Several: separate with ;'),
@@ -515,7 +517,8 @@
             let body;
             try {
                 body = {
-                    ...Object.fromEntries(['name', 'version', 'dev', 'genre', 'engine', 'collection', 'creators', 'multiplayer_type', 'gbe_settings_path', 'nemir_settings_path', 'kind'].map((n) => [n, text(n)])),
+                    ...Object.fromEntries(['name', 'version', 'dev', 'genre', 'engine', 'collection', 'creators', 'multiplayer_type', 'gbe_settings_path', 'nemir_settings_path'].map((n) => [n, text(n)])),
+                    ...(g.kind === undefined ? {} : { kind: text('kind') }),
                     description: description.value,
                     release_year: text('release_year') || null,
                     gbe_listen_port: parseInt(text('gbe_listen_port'), 10) || 47584,

@@ -142,6 +142,8 @@
             const description = window.fumeDescription.editor(h, '');
             const kind = el('select', { className: 'fume-select' }, el('option', { value: 'game', textContent: 'Game' }), el('option', { value: 'tool', textContent: 'Tool' }));
             kind.value = 'game';
+            // As in the editor: a server from before tools would drop the choice.
+            kind.disabled = env.depots.length > 0 && env.depots.every((d) => d.kind === undefined);
             const multiplayer = check('multiplayer', 'Has multiplayer', false);
             const saves = h.savePaths([]);
             const archiveAppid = note('');
@@ -151,7 +153,7 @@
             };
             appid.oninput = compare;
             const node = el('div', null,
-                el('div', { className: 'fume-admin-grid' }, field('Source', platform, 'Sets the numbering; the App ID can still be changed'), field('App ID', appid, 'A number, or PREFIX_number: noid_1, GOG_1207658930, UBI_1'), field('Type', kind, 'Tools: dedicated servers, modding tools'), ...TEXT_FIELDS.map(([n, label, , hint]) => field(label, controls[n], hint))),
+                el('div', { className: 'fume-admin-grid' }, field('Source', platform, 'Sets the numbering; the App ID can still be changed'), field('App ID', appid, 'A number, or PREFIX_number: noid_1, GOG_1207658930, UBI_1'), field('Type', kind, kind.disabled ? 'Update the server to use this' : 'Tools: dedicated servers, modding tools'), ...TEXT_FIELDS.map(([n, label, , hint]) => field(label, controls[n], hint))),
                 note('The App ID is written as the game\'s Steam App ID for GBE.'),
                 archiveAppid,
                 h.descriptionField(description),
