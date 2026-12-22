@@ -13,6 +13,7 @@ const { settingGet, settingSet } = require('../core/db');
 const { dataDir: defaultDataDir, logError, logWarn, phpString } = require('../core/functions');
 const { pushNotification } = require('../core/gbe_events');
 const saves = require('./saves');
+const { readOnly } = require('../core/readonly');
 
 const MODES = ['local', 'server', 'both'];
 const TRANSFER_MS = 10 * 60_000;
@@ -25,6 +26,7 @@ function createSaveSync({ db, account, push = null, dataDir = defaultDataDir(), 
   const options = { dataDir, env, folders, unrarPath, now };
 
   const mode = () => {
+    if (readOnly(db)) return 'local';
     const m = settingGet(db, 'save_sync', 'local');
     return MODES.includes(m) ? m : 'local';
   };

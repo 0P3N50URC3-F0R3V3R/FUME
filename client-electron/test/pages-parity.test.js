@@ -71,6 +71,7 @@ const MAINT_BLOCK = /<!-- fume-maint:start -->[\s\S]*?<!-- fume-maint:end -->/g;
 function stripDeviations(slug, page) {
   // Translation markers and, on a Hungarian system, the translation script.
   page = page.replaceAll(' data-no-i18n', '').replace(/<script src="\/assets\/js\/i18n\.js"><\/script>\s*/g, '');
+  page = page.replace(/<!-- fume-readonly:start -->[\s\S]*?<!-- fume-readonly:end -->/g, '');
   page = page.replace(MAINT_BLOCK, '').replace(/<!-- fume-(tools|kind):start -->[\s\S]*?<!-- fume-\1:end -->/g, '');
   // Player names link to their profile.
   page = page.replace(/<a class="fume-profile-link" href="[^"]*">([\s\S]*?)<\/a>/g, '$1');

@@ -345,12 +345,13 @@ public static class PagesSettings
     <div class="fume-card-title">Game Saves</div>
     <div class="fume-form-row">
         <label class="fume-label">Back up saves after playing</label>
-        <select name="save_sync" class="fume-select" style="max-width:260px;">
+        <select name="save_sync" class="fume-select" style="max-width:260px;"{{(ReadOnly.On(db) ? " disabled" : "")}}>
             <option value="local"  {{Sel("save_sync","local","local","selected")}}>On this PC</option>
             <option value="server" {{Sel("save_sync","local","server","selected")}}>On the server</option>
             <option value="both"   {{Sel("save_sync","local","both","selected")}}>On this PC and the server</option>
         </select>
         <small class="text-muted-2">The server needs your server account to be signed in. A copy is always kept on this PC before saves are overwritten.</small>
+        {{(ReadOnly.On(db) ? "<small class=\"text-muted-2\">Cloud saves are off in read-only mode.</small>" : "")}}
     </div>
 </div>
 <!-- fume-save-sync:end -->

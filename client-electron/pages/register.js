@@ -44,7 +44,15 @@ function render({ error = '', first = false, values = {} } = {}) {
             <input type="email" id="email" name="email" class="fume-input">
         </div>
 
-        ${first ? html`<div class="fume-form-row">
+        ${first ? html`<!-- fume-readonly:start -->
+        <div class="fume-form-row">
+            <label class="fume-label" for="mode">How do you want to use FUME?</label>
+            <select id="mode" name="mode" class="fume-select">
+                <option value="full"${values.mode !== 'read_only' ? ' selected' : ''}>Full: friends, chat and cloud saves</option>
+                <option value="read_only"${values.mode === 'read_only' ? ' selected' : ''}>Read-only: download games without a server account</option>
+            </select>
+        </div>
+        <!-- fume-readonly:end --><div class="fume-form-row">
             <label class="fume-label" for="persona">Display name (shown to other players)</label>
             <input type="text" id="persona" name="persona" class="fume-input" value="${values.persona ?? ''}" maxlength="32" placeholder="Same as username">
         </div>
@@ -84,7 +92,7 @@ function handle(ctx) {
   const password = String(ctx.body.password ?? '');
   const confirm = String(ctx.body.confirm ?? '');
   const email = String(ctx.body.email ?? '');
-  const values = { persona: String(ctx.body.persona ?? ''), server_url: String(ctx.body.server_url ?? ''), language: String(ctx.body.language ?? ''), download_path: String(ctx.body.download_path ?? '') };
+  const values = { persona: String(ctx.body.persona ?? ''), server_url: String(ctx.body.server_url ?? ''), language: String(ctx.body.language ?? ''), download_path: String(ctx.body.download_path ?? ''), mode: String(ctx.body.mode ?? '') };
   const again = (error) => ({ html: render({ error, first, values }) });
   if (password !== confirm) return again('Passwords do not match.');
   const url = values.server_url.trim();
@@ -108,6 +116,7 @@ function osLanguage() {
 
 function applySetup(db, userId, values) {
   const persona = values.persona.trim();
+  if (values.mode === 'read_only') settingSet(db, 'read_only', '1');
   if (persona !== '') db.prepare('UPDATE users SET persona_name = ? WHERE id = ?').run(persona.slice(0, 32), userId);
   if (values.server_url.trim() !== '') settingSet(db, 'server_url', values.server_url.trim().replace(/\/+$/, ''));
   settingSet(db, 'language', values.language === 'hungarian' ? 'hungarian' : 'english');

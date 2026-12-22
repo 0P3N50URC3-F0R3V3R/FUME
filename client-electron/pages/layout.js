@@ -45,8 +45,8 @@ function avatarUrlFor(user) {
 
 // Port of render_layout(). `active` is the page slug, `body` the page's inner html
 // (an html`` value or a string of trusted markup). Returns an html string.
-function layout({ title, active, user, body, serverRole = null, cover3d = true, fullMotion = false, lang = 'en', notifSound = true }) {
-  const tabs = [...TABS, ['admin', serverRole === 'admin' ? 'Admin' : 'Server'], ['console', 'Console']];
+function layout({ title, active, user, body, serverRole = null, cover3d = true, fullMotion = false, lang = 'en', notifSound = true, readOnly = false }) {
+  const tabs = [...TABS.filter(([slug]) => !readOnly || slug !== 'community'), ['admin', serverRole === 'admin' ? 'Admin' : 'Server'], ['console', 'Console']];
   const tab = active === 'game' ? 'library' : active;
   const persona = user?.persona_name ?? user?.username ?? 'Player';
   const status = user?.status ?? 'online';
@@ -84,10 +84,10 @@ function layout({ title, active, user, body, serverRole = null, cover3d = true, 
                 <li><a class="dropdown-item" href="/?page=console">Console</a></li>
                 <li><a class="dropdown-item" href="#" id="menu-sync-games">Sync Game List</a></li>
                 <li><hr class="dropdown-divider"></li>
-                <li><a class="dropdown-item" href="/?page=friends">Friends List</a></li>
+                ${readOnly ? '' : html`<li><a class="dropdown-item" href="/?page=friends">Friends List</a></li>
                 <li><a class="dropdown-item" href="/?page=chat">Chat</a></li>
                 <li><a class="dropdown-item" href="/?page=community">Community</a></li>
-                <li><hr class="dropdown-divider"></li>
+                <li><hr class="dropdown-divider"></li>`}
                 <li><a class="dropdown-item" href="/?page=logs">Logs</a></li>
                 <li><a class="dropdown-item" href="#" id="menu-about">About FUME</a></li>
                 <li><hr class="dropdown-divider"></li>
@@ -112,10 +112,10 @@ function layout({ title, active, user, body, serverRole = null, cover3d = true, 
             </button>
             <div class="dropdown-menu dropdown-menu-dark dropdown-menu-end fume-notif-panel" id="notif-panel"></div>
         </div>
-        <a href="/?page=chat" class="fume-icon-btn position-relative" id="chat-icon-btn" title="Chat">
+        ${readOnly ? '' : html`<a href="/?page=chat" class="fume-icon-btn position-relative" id="chat-icon-btn" title="Chat">
             <i class="bi bi-chat-dots-fill"></i>
             <span class="fume-badge" id="chat-count" style="display:none;">0</span>
-        </a>
+        </a>`}
         <div class="dropdown fume-user-dropdown">
             <button class="fume-user-btn" data-bs-toggle="dropdown">
                 <img src="${avatarUrlFor(user)}" class="fume-avatar-sm" alt="avatar">
@@ -152,7 +152,7 @@ function layout({ title, active, user, body, serverRole = null, cover3d = true, 
 
 <footer id="fume-bottombar">
     <a href="/?page=downloads" id="bar-downloads">No downloads</a>
-    <button type="button" id="friends-toggle"><i class="bi bi-people-fill"></i> Friends (<span id="friends-count">0</span> online)</button>
+    ${readOnly ? '' : html`<button type="button" id="friends-toggle"><i class="bi bi-people-fill"></i> Friends (<span id="friends-count">0</span> online)</button>`}
 </footer>
 
 <div class="toast-container position-fixed bottom-0 end-0 p-3" id="toast-container"></div>

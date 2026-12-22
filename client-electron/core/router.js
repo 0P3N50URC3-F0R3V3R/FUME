@@ -2,6 +2,7 @@
 
 const { currentUser } = require('./auth');
 const { parseBody, logError } = require('./functions');
+const { readOnly, SOCIAL_APIS } = require('./readonly');
 
 function compile(pattern) {
   const names = [];
@@ -71,6 +72,8 @@ function createRouter({ db = null, services = {} } = {}) {
       }
       return jsonError(404, 'Not found');
     }
+
+    if (db && SOCIAL_APIS.has(url.pathname) && readOnly(db)) return jsonError(403, 'Not available in read-only mode');
 
     try {
       const { fields: body, files } = method === 'GET' || method === 'HEAD' ? { fields: {}, files: {} } : await parseBody(req);

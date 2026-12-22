@@ -2,6 +2,7 @@
 
 const dgram = require('node:dgram');
 const { settingGet } = require('../core/db');
+const { readOnly } = require('../core/readonly');
 const { logWarn, phpInt, phpString, phpTrim, displayName } = require('../core/functions');
 const { gbeEvent } = require('../core/gbe_events');
 const { ownProfile, saveProfile } = require('../core/playerprofile');
@@ -127,7 +128,7 @@ function startBeacon({ db, push = null, port, intervalSec, extraTargets = [], li
       if (p.type === 'fume_beacon') {
         if (presenceLimiter.allow(rinfo.address)) handleBeacon(p, rinfo.address);
       }
-      else if (p.type === 'fume_chat' && limiter.allow(rinfo.address)) handleChat(p);
+      else if (p.type === 'fume_chat' && !readOnly(db) && limiter.allow(rinfo.address)) handleChat(p);
     } catch (e) {
       if (!(e instanceof SyntaxError)) logWarn('beacon handle: ' + e.message);
     }

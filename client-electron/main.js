@@ -121,7 +121,7 @@ function createTray(db) {
         t: (text) => tr(db, text),
         games: db.prepare(`SELECT appid, name FROM games WHERE exe_path IS NOT NULL AND exe_path != '' AND COALESCE(install_path, '') != ''
             AND COALESCE(hidden, 0) = 0 ORDER BY install_date DESC LIMIT 5`).all(),
-        show: showWindow, open: openFromTray, launch, quit: quitApp,
+        show: showWindow, open: openFromTray, launch, quit: quitApp, readOnly: require('./core/readonly').readOnly(db),
     }))));
     tray.on('click', () => {
         if (mainWindow?.isVisible() && !mainWindow.isMinimized()) mainWindow.hide();

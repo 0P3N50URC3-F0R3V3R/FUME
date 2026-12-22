@@ -180,6 +180,14 @@ document.querySelectorAll('[data-add-friend]').forEach(btn => {
         var lang = db.Get("ui_language", "auto");
         var langOpts = string.Concat(new[] { ("auto", "Automatic (follow Windows)"), ("en", "English"), ("hu", "Magyar") }.Select(x => $"<option value=\"{x.Item1}\" {Sel(lang == x.Item1)}>{x.Item2}</option>"));
         var display = user.Count > 0 ? Identity.DisplayName(user) : "Player";
+        var connect = ReadOnly.On(db) ? """
+<div class="fume-card" style="margin-bottom:14px;">
+            <div class="fume-card-title">Read-only mode</div>
+            <p>You download games without a server account. Friends, chat, community and cloud saves are off.</p>
+            <p class="text-muted-2">LAN play: players on your network are found automatically. Add VPN addresses under VPN / Custom Broadcast IPs.</p>
+            <a class="fume-btn primary" href="/?page=admin"><i class="bi bi-plug"></i> Connect to server</a>
+        </div>
+""" : "";
         return $$"""
 <div class="fume-page-header">
     <h2>Profile</h2>
@@ -201,6 +209,7 @@ document.querySelectorAll('[data-add-friend]').forEach(btn => {
     </div>
 
     <div class="fume-profile-right">
+        {{connect}}
         <form id="profile-form">
             <div class="fume-form-row">
                 <label class="fume-label">Persona Name</label>

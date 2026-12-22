@@ -307,7 +307,7 @@ public sealed class Beacon : IDisposable
         if (JsonNode.Parse(data) is not JsonObject p) return;
         var type = GameUtil.Str(p["type"]);
         if (type == "fume_beacon") { if (presence.Allow(ip)) HandleBeacon(p, ip); }
-        else if (type == "fume_chat" && limiter.Allow(ip)) HandleChat(p);
+        else if (type == "fume_chat" && !ReadOnly.On(db) && limiter.Allow(ip)) HandleChat(p);
     }
 
     void HandleBeacon(JsonObject p, string fromIp)
@@ -525,6 +525,9 @@ public sealed class GbeNet : IDisposable
             push("gbe_friend", new Dictionary<string, object?> { ["steam_id"] = src, ["appid"] = (long)f.appid, ["lobby_id"] = f.lobby != 0 ? f.lobby.ToString() : null, ["name"] = name, ["ip"] = fromIp });
             if (f.appid > 0) GbeEvents.Handle(db, new JsonObject { ["type"] = "peer_update", ["steam_id"] = src, ["appid"] = (long)f.appid, ["ip"] = fromIp, ["name"] = name }, push);
         }
+
+        // Read-only keeps the peers' addresses (LAN play) and drops what they say.
+        if (ReadOnly.On(db)) return;
 
         if (cm.SteamMessages is { type: 0 } sm && !string.IsNullOrEmpty(sm.message))
         {

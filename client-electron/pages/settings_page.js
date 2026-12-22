@@ -1,6 +1,7 @@
 'use strict';
 
 const { html } = require('../core/html');
+const { readOnly } = require('../core/readonly');
 const { NONCE } = require('../core/nonce');
 const { settingGet } = require('../core/db');
 
@@ -332,12 +333,13 @@ ${identityNote}<form id="settings-form">
     <div class="fume-card-title">Game Saves</div>
     <div class="fume-form-row">
         <label class="fume-label">Back up saves after playing</label>
-        <select name="save_sync" class="fume-select" style="max-width:260px;">
+        <select name="save_sync" class="fume-select" style="max-width:260px;"${readOnly(ctx.db) ? ' disabled' : ''}>
             <option value="local"  ${s('save_sync', 'local') === 'local' ? 'selected' : ''}>On this PC</option>
             <option value="server" ${s('save_sync', 'local') === 'server' ? 'selected' : ''}>On the server</option>
             <option value="both"   ${s('save_sync', 'local') === 'both' ? 'selected' : ''}>On this PC and the server</option>
         </select>
         <small class="text-muted-2">The server needs your server account to be signed in. A copy is always kept on this PC before saves are overwritten.</small>
+        ${readOnly(ctx.db) ? html`<small class="text-muted-2">Cloud saves are off in read-only mode.</small>` : ''}
     </div>
 </div>
 <!-- fume-save-sync:end -->

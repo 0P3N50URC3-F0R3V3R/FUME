@@ -71,15 +71,24 @@ public static class Pages
 ";
     }
 
-    public static string Layout(string title, string active, Row? user, string body, string? serverRole, bool cover3d, string lang, bool notifSound = true, bool fullMotion = false)
+    public static string Layout(string title, string active, Row? user, string body, string? serverRole, bool cover3d, string lang, bool notifSound = true, bool fullMotion = false, bool readOnly = false)
     {
-        var tabs = Tabs.Append((slug: "admin", label: serverRole == "admin" ? "Admin" : "Server")).Append((slug: "console", label: "Console")).ToList();
+        var tabs = Tabs.Where(t => !readOnly || t.slug != "community").Append((slug: "admin", label: serverRole == "admin" ? "Admin" : "Server")).Append((slug: "console", label: "Console")).ToList();
         var tab = active == "game" ? "library" : active;
         var persona = user?.SN("persona_name") ?? user?.SN("username") ?? "Player";
         var status = user?.SN("status") ?? "online";
         var scripts = PageScripts.GetValueOrDefault(active) ?? [];
         var tabHtml = string.Concat(tabs.Select(t => $"<a href=\"/?page={t.slug}\" class=\"{(tab == t.slug ? "active" : "")}\">{E(t.label)}</a>"));
         var statusHtml = string.Concat(Statuses.Select(s => $"<li><a class=\"dropdown-item fume-status-set\" data-status=\"{s.slug}\" href=\"#\"><span class=\"fume-status-dot\" data-status=\"{s.slug}\"></span> {s.label}</a></li>"));
+        var socialMenu = readOnly ? "" : @"<li><a class=""dropdown-item"" href=""/?page=friends"">Friends List</a></li>
+                <li><a class=""dropdown-item"" href=""/?page=chat"">Chat</a></li>
+                <li><a class=""dropdown-item"" href=""/?page=community"">Community</a></li>
+                <li><hr class=""dropdown-divider""></li>";
+        var chatIcon = readOnly ? "" : @"<a href=""/?page=chat"" class=""fume-icon-btn position-relative"" id=""chat-icon-btn"" title=""Chat"">
+            <i class=""bi bi-chat-dots-fill""></i>
+            <span class=""fume-badge"" id=""chat-count"" style=""display:none;"">0</span>
+        </a>";
+        var friendsToggle = readOnly ? "" : @"<button type=""button"" id=""friends-toggle""><i class=""bi bi-people-fill""></i> Friends (<span id=""friends-count"">0</span> online)</button>";
         var scriptHtml = (lang == "hu" ? "<script src=\"/assets/js/i18n.js\"></script>\n" : "") + string.Concat(scripts.Select(s => $"<script src=\"/assets/js/{s}\"></script>\n"));
         return $@"<!DOCTYPE html>
 <html lang=""{E(lang)}"" data-bs-theme=""dark"">
@@ -112,10 +121,7 @@ public static class Pages
                 <li><a class=""dropdown-item"" href=""/?page=console"">Console</a></li>
                 <li><a class=""dropdown-item"" href=""#"" id=""menu-sync-games"">Sync Game List</a></li>
                 <li><hr class=""dropdown-divider""></li>
-                <li><a class=""dropdown-item"" href=""/?page=friends"">Friends List</a></li>
-                <li><a class=""dropdown-item"" href=""/?page=chat"">Chat</a></li>
-                <li><a class=""dropdown-item"" href=""/?page=community"">Community</a></li>
-                <li><hr class=""dropdown-divider""></li>
+                {socialMenu}
                 <li><a class=""dropdown-item"" href=""/?page=logs"">Logs</a></li>
                 <li><a class=""dropdown-item"" href=""#"" id=""menu-about"">About FUME</a></li>
                 <li><hr class=""dropdown-divider""></li>
@@ -140,10 +146,7 @@ public static class Pages
             </button>
             <div class=""dropdown-menu dropdown-menu-dark dropdown-menu-end fume-notif-panel"" id=""notif-panel""></div>
         </div>
-        <a href=""/?page=chat"" class=""fume-icon-btn position-relative"" id=""chat-icon-btn"" title=""Chat"">
-            <i class=""bi bi-chat-dots-fill""></i>
-            <span class=""fume-badge"" id=""chat-count"" style=""display:none;"">0</span>
-        </a>
+        {chatIcon}
         <div class=""dropdown fume-user-dropdown"">
             <button class=""fume-user-btn"" data-bs-toggle=""dropdown"">
                 <img src=""{E(AvatarUrl(user))}"" class=""fume-avatar-sm"" alt=""avatar"">
@@ -179,7 +182,7 @@ public static class Pages
 
 <footer id=""fume-bottombar"">
     <a href=""/?page=downloads"" id=""bar-downloads"">No downloads</a>
-    <button type=""button"" id=""friends-toggle""><i class=""bi bi-people-fill""></i> Friends (<span id=""friends-count"">0</span> online)</button>
+    {friendsToggle}
 </footer>
 
 <div class=""toast-container position-fixed bottom-0 end-0 p-3"" id=""toast-container""></div>
@@ -228,7 +231,7 @@ document.getElementById('wc-close').addEventListener('click', fumeWinClose);
     <link href=""/assets/vendor/bootstrap-icons/bootstrap-icons.min.css"" rel=""stylesheet"">
     <link href=""/assets/css/style.css"" rel=""stylesheet"">";
 
-    public static string LoginPage(string error = "", string username = "", bool first = false, string serverUrl = "") => $@"<!DOCTYPE html>
+    public static string LoginPage(string error = "", string username = "", bool first = false, string serverUrl = "", bool noServer = false) => $@"<!DOCTYPE html>
 <html lang=""en"" data-bs-theme=""dark"">
 <head>
     {AuthHead}
@@ -257,11 +260,11 @@ document.getElementById('wc-close').addEventListener('click', fumeWinClose);
             <input type=""password"" id=""password"" name=""password"" class=""fume-input"" required>
         </div>
 
-        <div class=""fume-form-row"">
+        {(noServer ? "" : @"<div class=""fume-form-row"">
             <label style=""color: var(--text-secondary); font-size:12px;"">
                 <input type=""checkbox"" name=""remember""> Remember me and sign in to the server
             </label>
-        </div>
+        </div>")}
 
         <button type=""submit"" class=""fume-btn primary"" style=""width:100%; justify-content:center;"">Sign In</button>
 
@@ -277,7 +280,15 @@ document.getElementById('wc-close').addEventListener('click', fumeWinClose);
     public static string RegisterPage(string error, bool first, Dictionary<string, string> v)
     {
         string V(string k) => E(v.GetValueOrDefault(k, ""));
-        var firstFields = first ? $@"<div class=""fume-form-row"">
+        var firstFields = first ? $@"<!-- fume-readonly:start -->
+        <div class=""fume-form-row"">
+            <label class=""fume-label"" for=""mode"">How do you want to use FUME?</label>
+            <select id=""mode"" name=""mode"" class=""fume-select"">
+                <option value=""full""{(v.GetValueOrDefault("mode") != "read_only" ? " selected" : "")}>Full: friends, chat and cloud saves</option>
+                <option value=""read_only""{(v.GetValueOrDefault("mode") == "read_only" ? " selected" : "")}>Read-only: download games without a server account</option>
+            </select>
+        </div>
+        <!-- fume-readonly:end --><div class=""fume-form-row"">
             <label class=""fume-label"" for=""persona"">Display name (shown to other players)</label>
             <input type=""text"" id=""persona"" name=""persona"" class=""fume-input"" value=""{V("persona")}"" maxlength=""32"" placeholder=""Same as username"">
         </div>

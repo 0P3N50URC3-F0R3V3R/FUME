@@ -103,12 +103,15 @@ public sealed class Desktop : IDisposable
         if (games.Count > 0) menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Native.T(db, "Open FUME"), null, (_, _) => ShowWindow());
         foreach (var (page, label) in new[] { ("store", "Black Market"), ("library", "Library"), ("community", "Community"), ("friends", "Friends"), ("chat", "Chat"), ("downloads", "Downloads"), ("settings", "Settings") })
+        {
+            if (ReadOnly.On(db) && ReadOnly.Pages.Contains(page)) continue;
             menu.Items.Add(Native.T(db, label), null, (_, _) =>
             {
                 // Friends and Chat open the small window, not a page of the main one.
                 if (page is "friends" or "chat" && Auth.CurrentUser(db) != null) { OpenFriends(); return; }
                 ShowWindow(); OpenPage(page);
             });
+        }
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Native.T(db, "Exit FUME"), null, (_, _) => Quit());
         menu.Show(Cursor.Position);

@@ -66,6 +66,7 @@ Settings are rows of the `app_settings` table (`key`, `value`), written by the S
 | `language`, `ui_language` | interface language |
 | `theme` | colour theme |
 | `save_sync` | where save backups go: `local` (default), `server` or `both` |
+| `read_only` | `1` for read-only mode (chosen on first start); a successful server sign-in sets it to `0` |
 | `auto_sync` | sync games with the server automatically at startup when it is available |
 | `cover_3d`, `notif_sound`, `bm_banner` | store and notification display options |
 | `beacon_port`, `beacon_interval` | LAN presence and chat beacon (UDP, default port 47585) |

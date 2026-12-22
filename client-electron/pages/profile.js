@@ -6,6 +6,7 @@ const { displayName, formatMinutes, formatDate } = require('../core/functions');
 const { NONCE } = require('../core/nonce');
 const { avatarUrlFor } = require('./layout');
 const { playedGames } = require('../core/profilesync');
+const { readOnly } = require('../core/readonly');
 
 const STATUSES = ['online', 'away', 'busy', 'invisible', 'offline'];
 
@@ -43,6 +44,12 @@ function render(ctx) {
     </div>
 
     <div class="fume-profile-right">
+        ${readOnly(ctx.db) ? html`<div class="fume-card" style="margin-bottom:14px;">
+            <div class="fume-card-title">Read-only mode</div>
+            <p>You download games without a server account. Friends, chat, community and cloud saves are off.</p>
+            <p class="text-muted-2">LAN play: players on your network are found automatically. Add VPN addresses under VPN / Custom Broadcast IPs.</p>
+            <a class="fume-btn primary" href="/?page=admin"><i class="bi bi-plug"></i> Connect to server</a>
+        </div>` : ''}
         <form id="profile-form">
             <div class="fume-form-row">
                 <label class="fume-label">Persona Name</label>

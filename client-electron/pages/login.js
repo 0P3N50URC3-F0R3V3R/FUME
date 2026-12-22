@@ -5,9 +5,10 @@ const auth = require('../core/auth');
 const { authTitlebar } = require('./auth_titlebar');
 const { settingGet, settingSet } = require('../core/db');
 const { isServerUrl } = require('../core/serverurl');
+const { readOnly } = require('../core/readonly');
 const { phpTrim, logWarn } = require('../core/functions');
 
-function render({ error = '', username = '', first = false, serverUrl = '' } = {}) {
+function render({ error = '', username = '', first = false, serverUrl = '', noServer = false } = {}) {
   return html`<!DOCTYPE html>
 <html lang="en" data-bs-theme="dark">
 <head>
@@ -40,11 +41,11 @@ function render({ error = '', username = '', first = false, serverUrl = '' } = {
             <input type="password" id="password" name="password" class="fume-input" required>
         </div>
 
-        <div class="fume-form-row">
+        ${noServer ? '' : html`<div class="fume-form-row">
             <label style="color: var(--text-secondary); font-size:12px;">
                 <input type="checkbox" name="remember"> Remember me and sign in to the server
             </label>
-        </div>
+        </div>`}
 
         <button type="submit" class="fume-btn primary" style="width:100%; justify-content:center;">Sign In</button>
 
@@ -61,7 +62,7 @@ function render({ error = '', username = '', first = false, serverUrl = '' } = {
 // Signs the server account in with the password just typed. The page does not wait for it.
 function serverSignIn(ctx, username, password, remember) {
   const account = ctx.services?.account;
-  if (!remember || !account || !settingGet(ctx.db, 'server_url', '') || account.status().signedIn) return;
+  if (!remember || !account || readOnly(ctx.db) || !settingGet(ctx.db, 'server_url', '') || account.status().signedIn) return;
   account.signIn(username, password, { remember })
     .then((r) => r.ok && ctx.services.profile?.sync({ restore: true }))
     .catch((e) => logWarn('server sign-in: ' + e.message));
@@ -98,9 +99,9 @@ function handle(ctx) {
       serverSignIn(ctx, username, password, remember);
       return { status: 302, headers: { Location: '/?page=library' } };
     }
-    return { html: render({ error: 'Invalid username or password.', username }) };
+    return { html: render({ error: 'Invalid username or password.', username, noServer: readOnly(ctx.db) }) };
   }
-  return { html: render({ username: String(ctx.query.username ?? ''), first, serverUrl: first ? settingGet(ctx.db, 'server_url', '') : '' }) };
+  return { html: render({ username: String(ctx.query.username ?? ''), noServer: readOnly(ctx.db), first, serverUrl: first ? settingGet(ctx.db, 'server_url', '') : '' }) };
 }
 
 module.exports = { render, handle };

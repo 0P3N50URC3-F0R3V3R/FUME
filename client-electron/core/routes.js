@@ -5,6 +5,7 @@ const { settingGet } = require('./db');
 const { html } = require('./html');
 const { layout, popupLayout } = require('../pages/layout');
 const { uiLang } = require('./uilang');
+const { readOnly, SOCIAL_PAGES } = require('./readonly');
 const loginPage = require('../pages/login');
 const registerPage = require('../pages/register');
 const { registerAll } = require('../api');
@@ -52,6 +53,7 @@ async function index(ctx) {
 
   if (page === 'login') return loginPage.handle(ctx);
   if (page === 'register') return registerPage.handle(ctx);
+  if (SOCIAL_PAGES.has(page) && readOnly(ctx.db)) return redirect('library');
 
   const popup = ctx.query.popup === '1';
   if (!popup && !Object.hasOwn(TITLES, page)) page = 'library';
@@ -66,7 +68,7 @@ async function index(ctx) {
   }
   const serverRole = ctx.services?.account?.status().role;
   const title = page === 'admin' && serverRole === 'admin' ? 'Admin' : TITLES[page];
-  return { status, html: layout({ title, active: page, user: ctx.user, body: rendered.body, serverRole, cover3d: settingGet(ctx.db, 'cover_3d', '1') !== '0', fullMotion: settingGet(ctx.db, 'full_motion', '0') === '1', notifSound: settingGet(ctx.db, 'notif_sound', '1') !== '0', lang: uiLang(ctx.db) }) };
+  return { status, html: layout({ title, active: page, user: ctx.user, body: rendered.body, serverRole, cover3d: settingGet(ctx.db, 'cover_3d', '1') !== '0', fullMotion: settingGet(ctx.db, 'full_motion', '0') === '1', notifSound: settingGet(ctx.db, 'notif_sound', '1') !== '0', lang: uiLang(ctx.db), readOnly: readOnly(ctx.db) }) };
 }
 
 function registerRoutes(router) {

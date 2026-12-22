@@ -249,9 +249,9 @@ public static class ApiChat
             if (action == "logout") { await account.SignOut(); return Result.OfJson(Reply()); }
             if (action is not ("login" or "register")) return Err(400, "Unknown action");
             var username = c.Field("username").Trim(); var password = c.Field("password");
-            if (action == "login") { var (ok, error) = await account.SignIn(username, password, c.Field("remember") is not ("" or "false" or "False" or "0")); if (ok) _ = c.Svc.Profile?.Sync(restore: true); return ok ? Result.OfJson(Reply()) : Result.OfJson(new { success = false, error }); }
+            if (action == "login") { var (ok, error) = await account.SignIn(username, password, c.Field("remember") is not ("" or "false" or "False" or "0")); if (ok) { c.Db.Set("read_only", "0"); _ = c.Svc.Profile?.Sync(restore: true); } return ok ? Result.OfJson(Reply()) : Result.OfJson(new { success = false, error }); }
             var rr = await account.Register(username, password, c.Field("remember") is not ("" or "false" or "False" or "0"));
-            if (rr.ok && !rr.pending) _ = c.Svc.Profile?.Sync(restore: true);
+            if (rr.ok && !rr.pending) { c.Db.Set("read_only", "0"); _ = c.Svc.Profile?.Sync(restore: true); }
             return rr.ok ? Result.OfJson(Reply(rr.pending)) : Result.OfJson(new { success = false, error = rr.error });
         });
 

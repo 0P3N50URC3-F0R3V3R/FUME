@@ -171,7 +171,7 @@ public sealed class SaveSync
 
     public SaveSync(Db db, ServerAccount account, Action<string, object?> push) { this.db = db; this.account = account; this.push = push; }
 
-    public string Mode() { var m = db.Get("save_sync", "local"); return Modes.Contains(m) ? m : "local"; }
+    public string Mode() { if (ReadOnly.On(db)) return "local"; var m = db.Get("save_sync", "local"); return Modes.Contains(m) ? m : "local"; }
 
     static SaveException Fail(string m, int status = 0) => new(m, status);
     static string ApiPath(string appid) => "/api/saves/" + Uri.EscapeDataString(appid);

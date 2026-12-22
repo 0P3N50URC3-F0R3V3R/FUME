@@ -87,6 +87,8 @@ public sealed class Router(Db db, Services svc)
                 ? Result.OfHtml("<!DOCTYPE html><html><head><meta charset=\"UTF-8\"><title>FUME - Not found</title></head><body><h1>404</h1><p>Not found</p></body></html>", 404)
                 : Result.OfJson(new { success = false, error = "Not found" }, 404);
         }
+        if (ReadOnly.Apis.Contains(url.AbsolutePath) && ReadOnly.On(db))
+            return Result.OfJson(new { success = false, error = "Not available in read-only mode" }, 403);
         try
         {
             var ctx = new Ctx

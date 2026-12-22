@@ -24,18 +24,18 @@ public static class Routes
         {
             var username = c.Field("username"); var password = c.Field("password"); var remember = c.Field("remember") != "";
             if (first) return await FromServer(c, username.Trim(), password, remember);
-            if (!Auth.Login(c.Db, username, password)) return Result.OfHtml(Pages.LoginPage("Invalid username or password.", username));
+            if (!Auth.Login(c.Db, username, password)) return Result.OfHtml(Pages.LoginPage("Invalid username or password.", username, noServer: ReadOnly.On(c.Db)));
             ServerSignIn(c, username, password, remember);
             return Result.Redirect("/?page=library");
         }
-        return Result.OfHtml(Pages.LoginPage("", c.Query.GetValueOrDefault("username", ""), first, first ? c.Db.Get("server_url", "") : ""));
+        return Result.OfHtml(Pages.LoginPage("", c.Query.GetValueOrDefault("username", ""), first, first ? c.Db.Get("server_url", "") : "", ReadOnly.On(c.Db)));
     }
 
     // Signs the server account in with the password just typed. The page does not wait for it.
     static void ServerSignIn(Ctx c, string username, string password, bool remember)
     {
         var account = c.Svc.Account; var profile = c.Svc.Profile;
-        if (!remember || account == null || c.Db.Get("server_url", "") == "" || account.GetStatus().SignedIn) return;
+        if (!remember || account == null || ReadOnly.On(c.Db) || c.Db.Get("server_url", "") == "" || account.GetStatus().SignedIn) return;
         async Task Go()
         {
             try { if ((await account.SignIn(username, password, remember)).ok && profile != null) await profile.Sync(restore: true); }
@@ -73,6 +73,7 @@ public static class Routes
         var values = new Dictionary<string, string>
         {
             ["persona"] = c.Field("persona"), ["server_url"] = c.Field("server_url"), ["language"] = c.Field("language"), ["download_path"] = c.Field("download_path"),
+            ["mode"] = c.Field("mode"),
         };
         Result Again(string e) => Result.OfHtml(Pages.RegisterPage(e, first, values));
         if (password != confirm) return Again("Passwords do not match.");
@@ -83,6 +84,7 @@ public static class Routes
         Auth.Login(c.Db, username, password);
         if (first)
         {
+            if (values["mode"] == "read_only") c.Db.Set("read_only", "1");
             var persona = values["persona"].Trim();
             if (persona != "") c.Db.Run("UPDATE users SET persona_name = ? WHERE id = ?", persona.Length > 32 ? persona[..32] : persona, res.userId);
             if (url != "") { c.Db.Set("server_url", url.TrimEnd('/')); c.Svc.Remote?.SetUrl(url.TrimEnd((char)47)); }
@@ -103,6 +105,7 @@ public static class Routes
         if (c.User == null && page is not ("login" or "register")) return Redir("login");
         if (page == "login") return await Login(c);
         if (page == "register") return Register(c);
+        if (ReadOnly.Pages.Contains(page) && ReadOnly.On(c.Db)) return Redir("library");
 
         var popup = c.Query.GetValueOrDefault("popup") == "1";
         if (!popup && !Pages.Titles.ContainsKey(page)) page = "library";
@@ -110,7 +113,7 @@ public static class Routes
         if (popup) return Result.OfHtml(Pages.PopupLayout(page, c.User, rendered ?? PagesMore.LibraryFallback(), UiLang(c.Db)), 200);
         var role = c.Svc.Account?.GetStatus().Role;
         var title = page == "admin" && role == "admin" ? "Admin" : Pages.Titles.GetValueOrDefault(page, page);
-        return Result.OfHtml(Pages.Layout(title, page, c.User, rendered ?? Pages.NotYetPorted(page), role, c.Db.Get("cover_3d", "1") != "0", UiLang(c.Db), c.Db.Get("notif_sound", "1") != "0", c.Db.Get("full_motion", "0") == "1"), rendered == null ? 404 : 200);
+        return Result.OfHtml(Pages.Layout(title, page, c.User, rendered ?? Pages.NotYetPorted(page), role, c.Db.Get("cover_3d", "1") != "0", UiLang(c.Db), c.Db.Get("notif_sound", "1") != "0", c.Db.Get("full_motion", "0") == "1", ReadOnly.On(c.Db)), rendered == null ? 404 : 200);
     }
 
     static async Task<string?> RenderPage(string page, Ctx c) => page switch

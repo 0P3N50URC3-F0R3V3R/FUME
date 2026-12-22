@@ -6,6 +6,7 @@ const { logWarn, logInfo, logDebug } = require('../core/functions');
 const { gbeEvent } = require('../core/gbe_events');
 const { emitPush } = require('../core/push');
 const { MAX_MESSAGE, MAX_NAME, isSteamId, isPlayerId, clip, createLimiter } = require('../core/peers');
+const { readOnly } = require('../core/readonly');
 
 const net = require('node:net');
 const GBE_PORT = 47584;
@@ -72,6 +73,9 @@ async function startGbe({ db, push = null, port = GBE_PORT, sendPort = port, pro
       emitPush(push, 'gbe_friend', { steam_id: srcId, appid, lobby_id: lobbyId, name, ip: fromIp });
       if (appid > 0) gbeEvent(db, { type: 'peer_update', steam_id: srcId, appid, ip: fromIp, name }, { push });
     }
+
+    // Read-only keeps the peers' addresses (LAN play) and drops what they say.
+    if (readOnly(db)) return;
 
     if (cm.steam_messages) {
       const sm = cm.steam_messages;
