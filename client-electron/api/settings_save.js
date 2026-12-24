@@ -3,7 +3,7 @@
 const { settingGet, settingSet } = require('../core/db');
 const { clearPin } = require('../core/serveridentity');
 const { logInfo, logError, phpString, phpEmpty } = require('../core/functions');
-const { isServerUrl } = require('../core/serverurl');
+const { isServerUrl, tidyUrl } = require('../core/serverurl');
 const { NOT_AUTH, err } = require('./_util');
 const { MODES } = require('../core/updater');
 
@@ -23,8 +23,8 @@ const ALLOWED_SET = new Set(ALLOWED);
 function settingsSave(ctx) {
   if (ctx.req.method !== 'POST') return err(405, 'POST required');
   if (!ctx.user) return NOT_AUTH();
-  const input = ctx.body;
-  if (phpEmpty(input) || Object.keys(input).length === 0) return err(400, 'No settings provided');
+  if (phpEmpty(ctx.body) || Object.keys(ctx.body).length === 0) return err(400, 'No settings provided');
+  const input = phpString(ctx.body.server_url).includes('\\') ? { ...ctx.body, server_url: tidyUrl(phpString(ctx.body.server_url)) } : ctx.body;
 
   if (Object.hasOwn(input, 'server_url') && !isServerUrl(phpString(input.server_url))) {
     return err(400, 'Server URL must start with http:// or https://');

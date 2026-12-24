@@ -4,7 +4,7 @@ const { html } = require('../core/html');
 const auth = require('../core/auth');
 const { authTitlebar } = require('./auth_titlebar');
 const { settingSet } = require('../core/db');
-const { isServerUrl } = require('../core/serverurl');
+const { isServerUrl, tidyUrl } = require('../core/serverurl');
 
 function render({ error = '', first = false, values = {} } = {}) {
   return html`<!DOCTYPE html>
@@ -85,25 +85,39 @@ function render({ error = '', first = false, values = {} } = {}) {
 `;
 }
 
-function handle(ctx) {
+async function handle(ctx) {
   const first = !auth.anyUserExists(ctx.db);
   if (ctx.req.method !== 'POST') return { html: render({ first, values: { language: osLanguage() } }) };
   const username = String(ctx.body.username ?? '');
   const password = String(ctx.body.password ?? '');
   const confirm = String(ctx.body.confirm ?? '');
   const email = String(ctx.body.email ?? '');
-  const values = { persona: String(ctx.body.persona ?? ''), server_url: String(ctx.body.server_url ?? ''), language: String(ctx.body.language ?? ''), download_path: String(ctx.body.download_path ?? ''), mode: String(ctx.body.mode ?? '') };
+  const values = { persona: String(ctx.body.persona ?? ''), server_url: tidyUrl(ctx.body.server_url), language: String(ctx.body.language ?? ''), download_path: String(ctx.body.download_path ?? ''), mode: String(ctx.body.mode ?? '') };
   const again = (error) => ({ html: render({ error, first, values }) });
   if (password !== confirm) return again('Passwords do not match.');
-  const url = values.server_url.trim();
+  const url = values.server_url;
   if (first && url !== '' && !isServerUrl(url)) return again('Server address must start with http:// or https://');
+  // A server that wants a sign-in is no use without an account on it, so that one is made first: its rules apply.
+  const { account, remote } = ctx.services ?? {};
+  let onServer = null;
+  if (first && url !== '' && values.mode !== 'read_only' && account && remote) {
+    settingSet(ctx.db, 'server_url', url);
+    remote.setUrl(url);
+    if (await remote.demandsSignIn()) {
+      onServer = await account.register(username, password);
+      if (!onServer.ok) return again(onServer.error);
+    }
+  }
   const res = auth.register(ctx.db, { username, password, email: email !== '' ? email : null });
   if (res.ok) {
     auth.login(ctx.db, username, password);
     if (first) {
       applySetup(ctx.db, res.user_id, values);
-      if (values.server_url.trim() !== '') ctx.services?.remote?.setUrl?.(values.server_url.trim().replace(/\/+$/, ''));
+      if (url !== '') remote?.setUrl?.(url);
     }
+    if (onServer?.pending) return { status: 302, headers: { Location: '/?page=admin&pending=1' } };
+    // The sign-in belongs to a local user, who did not exist a moment ago.
+    if (onServer) await account.signIn(username, password);
     return { status: 302, headers: { Location: '/?page=library' } };
   }
   return again(res.error || 'Registration failed.');
@@ -118,7 +132,7 @@ function applySetup(db, userId, values) {
   const persona = values.persona.trim();
   if (values.mode === 'read_only') settingSet(db, 'read_only', '1');
   if (persona !== '') db.prepare('UPDATE users SET persona_name = ? WHERE id = ?').run(persona.slice(0, 32), userId);
-  if (values.server_url.trim() !== '') settingSet(db, 'server_url', values.server_url.trim().replace(/\/+$/, ''));
+  if (values.server_url !== '') settingSet(db, 'server_url', values.server_url);
   settingSet(db, 'language', values.language === 'hungarian' ? 'hungarian' : 'english');
   settingSet(db, 'ui_language', values.language === 'hungarian' ? 'hu' : 'en');
   if (values.download_path.trim() !== '') settingSet(db, 'download_path', values.download_path.trim());

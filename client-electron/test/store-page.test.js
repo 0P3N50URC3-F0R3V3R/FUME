@@ -315,3 +315,17 @@ test('coming back from a game returns to the same page, search, genre and scroll
   assert.deepEqual(pageText(fresh.byId), [1, 3]);
   assert.deepEqual(fresh.scrolls, []);
 });
+
+test('a status that asks for a sign-in shows that banner instead of the offline one', async () => {
+  const handlers = {};
+  const byId = { 'store-grid': element(), 'store-offline': element(), 'store-signin': element({ style: { display: 'none' } }), 'store-search': element(), 'store-genres': element() };
+  const window = { fumeStoreCache: [], fumeWS: { on: (t, fn) => { handlers[t] = fn; }, send() {} }, sessionStorage: { getItem: () => null, setItem() {} } };
+  vm.runInNewContext(asset('store.js'), { window, document: { readyState: 'complete', getElementById: (id) => byId[id] ?? null, addEventListener() {} } });
+  await settle();
+  handlers.status({ online: false, sign_in: true });
+  assert.equal(byId['store-signin'].style.display, 'block');
+  assert.equal(byId['store-offline'].style.display, 'none');
+  assert.match(byId['store-grid'].innerHTML, /This server needs a sign-in\./);
+  handlers.status({ online: true });
+  assert.equal(byId['store-signin'].style.display, 'none');
+});

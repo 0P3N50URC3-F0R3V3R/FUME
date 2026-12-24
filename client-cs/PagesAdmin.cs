@@ -15,7 +15,9 @@ public static class PagesAdmin
 
     static string SignedInAs(ServerAccount.Status s) => $"<span class=\"text-muted-2\" data-no-i18n>{E(s.Username)} – {E(s.Url)}</span>\n        <button class=\"fume-btn\" id=\"srv-signout\"><i class=\"bi bi-box-arrow-right\"></i> Sign out of server</button>";
 
-    static string SignInForm(string url, string username) => Header("Server account") + $@"<div class=""fume-card"" style=""max-width:460px"">
+    static string SignInForm(string url, string username, bool pending) => Header("Server account")
+        + (pending ? "<div class=\"fume-card\" style=\"max-width:460px\"><p>Account created. An admin has to approve it before you can sign in.</p></div>\n" : "")
+        + $@"<div class=""fume-card"" style=""max-width:460px"">
     <div class=""fume-card-title"">Sign in to {E(url)}</div>
     <p class=""text-muted-2"">This account lives on the server, separate from your FUME sign-in on this PC. On a new server, the first account created is its admin. New accounts need a password of at least 8 characters.</p>
     <form id=""srv-signin"">
@@ -34,13 +36,13 @@ public static class PagesAdmin
 </div>
 ";
 
-    public static async Task<string> Body(Services svc, Row? user)
+    public static async Task<string> Body(Services svc, Row? user, bool pending = false)
     {
         var account = svc.Account;
         if (account != null) await account.Refresh();
         var s = account?.GetStatus();
         if (s == null || s.Url == "") return Header("Server account") + "<div class=\"fume-card\"><p>No server is set. Enter its address on the <a href=\"/?page=settings\">Settings</a> page.</p></div>\n";
-        if (!s.SignedIn) return SignInForm(s.Url, user?.SN("username") ?? "");
+        if (!s.SignedIn) return SignInForm(s.Url, user?.SN("username") ?? "", pending);
         if (s.Role != "admin") return Header("Server account", SignedInAs(s)) + "<div class=\"fume-card\"><p>You are signed in as a player. Ask a server admin for admin rights to manage games, news and players.</p></div>\n";
         var tabs = string.Concat(Tabs.Select(t => $"<button class=\"fume-btn\" data-tab=\"{t.id}\"><i class=\"bi {t.icon}\"></i> {t.label}</button>"));
         return Header("Server admin", SignedInAs(s)) + $"<div class=\"fume-filter-tabs\" id=\"admin-tabs\">\n    {tabs}\n</div>\n<div id=\"admin-view\" data-server=\"{E(s.Url)}\"></div>\n";

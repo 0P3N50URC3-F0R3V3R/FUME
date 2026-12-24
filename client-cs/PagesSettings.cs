@@ -565,6 +565,7 @@ document.getElementById('settings-form').addEventListener('submit', async (e) =>
             foreach (var p in j.EnumerateObject()) input[p.Name] = p.Value.ValueKind switch { System.Text.Json.JsonValueKind.String => p.Value.GetString()!, System.Text.Json.JsonValueKind.True => "1", System.Text.Json.JsonValueKind.False or System.Text.Json.JsonValueKind.Null => "", _ => p.Value.ToString() };
         else foreach (var kv in c.Form) input[kv.Key] = kv.Value;
         if (input.Count == 0) return Err(400, "No settings provided");
+        if (input.TryGetValue("server_url", out var typed) && typed.Contains('\\')) input["server_url"] = Remote.TidyUrl(typed);
         if (input.TryGetValue("server_url", out var url) && !Remote.IsServerUrl(url)) return Err(400, "Server URL must start with http:// or https://");
         if (input.TryGetValue("log_max_files", out var lm) && !System.Text.RegularExpressions.Regex.IsMatch(lm, @"^([1-9]\d?|100)$")) return Err(400, "Log files to keep must be 1 to 100");
         if (input.TryGetValue("update_mode", out var um) && um is not ("auto" or "ask" or "ignore" or "off")) return Err(400, "Updates must be auto, ask, ignore, off");

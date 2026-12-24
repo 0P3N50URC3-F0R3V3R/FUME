@@ -4,8 +4,6 @@ public static class Routes
 {
     static Result Redir(string page) => Result.Redirect($"/?page={page}");
 
-    static bool IsServerUrl(string u) { u = u.Trim(); return u == "" || System.Text.RegularExpressions.Regex.IsMatch(u, "^https?://", System.Text.RegularExpressions.RegexOptions.IgnoreCase); }
-
     [System.Runtime.InteropServices.DllImport("kernel32.dll")]
     static extern ushort GetUserDefaultUILanguage();
 
@@ -47,9 +45,9 @@ public static class Routes
     // First start on a PC, for a player who already has an account on a server.
     static async Task<Result> FromServer(Ctx c, string username, string password, bool remember)
     {
-        var serverUrl = c.Field("server_url").Trim().TrimEnd('/');
+        var serverUrl = Remote.TidyUrl(c.Field("server_url"));
         Result Again(string e) => Result.OfHtml(Pages.LoginPage(e, username, true, serverUrl));
-        if (serverUrl == "" || !IsServerUrl(serverUrl)) return Again("Server address must start with http:// or https://");
+        if (serverUrl == "" || !Remote.IsServerUrl(serverUrl)) return Again("Server address must start with http:// or https://");
         var account = c.Svc.Account!;
         c.Db.Set("server_url", serverUrl);
         c.Svc.Remote!.SetUrl(serverUrl);
@@ -64,7 +62,7 @@ public static class Routes
         return Result.Redirect("/?page=library");
     }
 
-    static Result Register(Ctx c)
+    static async Task<Result> Register(Ctx c)
     {
         var first = !Auth.AnyUserExists(c.Db);
         var osLang = UiLang(c.Db) == "hu" ? "hungarian" : "english";
@@ -72,13 +70,26 @@ public static class Routes
         var username = c.Field("username"); var password = c.Field("password"); var confirm = c.Field("confirm"); var email = c.Field("email");
         var values = new Dictionary<string, string>
         {
-            ["persona"] = c.Field("persona"), ["server_url"] = c.Field("server_url"), ["language"] = c.Field("language"), ["download_path"] = c.Field("download_path"),
+            ["persona"] = c.Field("persona"), ["server_url"] = Remote.TidyUrl(c.Field("server_url")), ["language"] = c.Field("language"), ["download_path"] = c.Field("download_path"),
             ["mode"] = c.Field("mode"),
         };
         Result Again(string e) => Result.OfHtml(Pages.RegisterPage(e, first, values));
         if (password != confirm) return Again("Passwords do not match.");
-        var url = values["server_url"].Trim();
-        if (first && url != "" && !IsServerUrl(url)) return Again("Server address must start with http:// or https://");
+        var url = values["server_url"];
+        if (first && url != "" && !Remote.IsServerUrl(url)) return Again("Server address must start with http:// or https://");
+        // A server that wants a sign-in is no use without an account on it, so that one is made first: its rules apply.
+        var account = c.Svc.Account; var remote = c.Svc.Remote;
+        (bool ok, string? error, bool pending)? onServer = null;
+        if (first && url != "" && values["mode"] != "read_only" && account != null && remote != null)
+        {
+            c.Db.Set("server_url", url);
+            remote.SetUrl(url);
+            if (await remote.DemandsSignIn())
+            {
+                onServer = await account.Register(username, password);
+                if (!onServer.Value.ok) return Again(onServer.Value.error ?? "Registration failed.");
+            }
+        }
         var res = Auth.Register(c.Db, username, password, email != "" ? email : null);
         if (!res.ok) return Again(res.error ?? "Registration failed.");
         Auth.Login(c.Db, username, password);
@@ -87,12 +98,15 @@ public static class Routes
             if (values["mode"] == "read_only") c.Db.Set("read_only", "1");
             var persona = values["persona"].Trim();
             if (persona != "") c.Db.Run("UPDATE users SET persona_name = ? WHERE id = ?", persona.Length > 32 ? persona[..32] : persona, res.userId);
-            if (url != "") { c.Db.Set("server_url", url.TrimEnd('/')); c.Svc.Remote?.SetUrl(url.TrimEnd((char)47)); }
+            if (url != "") { c.Db.Set("server_url", url); remote?.SetUrl(url); }
             var hu = values["language"] == "hungarian";
             c.Db.Set("language", hu ? "hungarian" : "english");
             c.Db.Set("ui_language", hu ? "hu" : "en");
             if (values["download_path"].Trim() != "") c.Db.Set("download_path", values["download_path"].Trim());
         }
+        if (onServer is { pending: true }) return Result.Redirect("/?page=admin&pending=1");
+        // The sign-in belongs to a local user, who did not exist a moment ago.
+        if (onServer != null) await account!.SignIn(username, password);
         return Result.Redirect("/?page=library");
     }
 
@@ -104,7 +118,7 @@ public static class Routes
         if (!Auth.AnyUserExists(c.Db) && page is not ("register" or "login")) return Redir("register");
         if (c.User == null && page is not ("login" or "register")) return Redir("login");
         if (page == "login") return await Login(c);
-        if (page == "register") return Register(c);
+        if (page == "register") return await Register(c);
         if (ReadOnly.Pages.Contains(page) && ReadOnly.On(c.Db)) return Redir("library");
 
         var popup = c.Query.GetValueOrDefault("popup") == "1";
@@ -131,7 +145,7 @@ public static class Routes
         "players" => PagesProfile.Players(),
         "profile" => PagesProfile.Profile(c.Db, c.User),
         "settings" => PagesSettings.Body(c.Svc, c.Db),
-        "admin" => await PagesAdmin.Body(c.Svc, c.User),
+        "admin" => await PagesAdmin.Body(c.Svc, c.User, c.Query.GetValueOrDefault("pending") == "1"),
         "game" => GamePage.Body(c.Query.GetValueOrDefault("appid", "").Trim()),
         _ => null,
     };

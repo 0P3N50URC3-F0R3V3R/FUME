@@ -424,6 +424,12 @@ document.getElementById('wc-close').addEventListener('click', fumeWinClose);
     <h2>Black Market</h2>
 </div>
 
+<div id=""store-signin"" class=""fume-offline-banner"" style=""display:{(remote?.NeedsSignIn == true ? "block" : "none")};"">
+    <i class=""bi bi-person-lock""></i>
+    <span>This server needs a sign-in.</span>
+    <a class=""fume-btn primary"" href=""/?page=admin"">Sign in</a>
+</div>
+
 <div id=""store-offline"" class=""fume-offline-banner"" style=""display:none;"">
     <i class=""bi bi-exclamation-triangle""></i>
     <span>{E(offline)}</span>

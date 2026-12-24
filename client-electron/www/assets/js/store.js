@@ -20,6 +20,7 @@
 
     const grid    = document.getElementById('store-grid');
     const offline = document.getElementById('store-offline');
+    const signin  = document.getElementById('store-signin');
     const search  = document.getElementById('store-search');
     const featured = document.getElementById('store-featured');
     const sortEl  = document.getElementById('store-sort');
@@ -37,6 +38,14 @@
             buildGenreFilter();
             renderStore();
         });
+    }
+
+    // A server that wants a sign-in is not offline, and waiting will not bring the store.
+    function askSignIn(ask) {
+        if (signin) signin.style.display = ask ? 'block' : 'none';
+        if (!ask) return;
+        if (offline) offline.style.display = 'none';
+        if (!allGames.length) grid.innerHTML = '<div class="fume-empty-state"><i class="bi bi-person-lock"></i><p>This server needs a sign-in.</p></div>';
     }
 
     async function applyGames(games, online) {
@@ -76,6 +85,7 @@
             } else {
                 grid.innerHTML = '<div class="fume-empty-state"><i class="bi bi-hourglass-split"></i><p>Waiting for server data...</p></div>';
                 window.fumeWS.send({ type: 'refresh_store' });
+                if (signin?.style.display === 'block') askSignIn(true);
             }
             return;
         }
@@ -94,8 +104,9 @@
         window.fumeWS.on('store_updated', data => {
             if (document.body?.dataset?.page === 'store') applyGames(data || [], true);
         });
-        window.fumeWS.on('status', ({ online }) => {
+        window.fumeWS.on('status', ({ online, sign_in }) => {
             if (!online && offline) offline.style.display = 'block';
+            askSignIn(!online && !!sign_in);
         });
     }
 

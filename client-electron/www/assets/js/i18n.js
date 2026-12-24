@@ -682,7 +682,7 @@
         'Server unreachable': 'A szerver nem érhető el',
         'Cannot reach the server; nothing was refreshed': 'A szerver nem érhető el; semmi sem frissült',
         'Sign in to the server first': 'Előbb jelentkezz be a szerverre',
-        'Sign in required': 'Bejelentkezés szükséges',
+        'Sign in required': 'Bejelentkezés szükséges', 'This server needs a sign-in.': 'Ehhez a szerverhez be kell jelentkezni.', 
         'Admin rights required': 'Adminjog szükséges',
         'Invalid credentials': 'Hibás bejelentkezési adatok',
         'Account pending approval': 'A fiók jóváhagyásra vár',

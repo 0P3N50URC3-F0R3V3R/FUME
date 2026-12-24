@@ -7,9 +7,16 @@ function render(ctx) {
   const offline = ctx?.services?.remote?.identity?.()
     ? 'A different server is answering at this address, so FUME stays offline. Check Settings.'
     : 'Server is offline. Configure the server URL in Settings.';
+  const signIn = ctx?.services?.remote?.needsSignIn?.();
   return {
     body: html`<div class="fume-page-header">
     <h2>Black Market</h2>
+</div>
+
+<div id="store-signin" class="fume-offline-banner" style="display:${signIn ? 'block' : 'none'};">
+    <i class="bi bi-person-lock"></i>
+    <span>This server needs a sign-in.</span>
+    <a class="fume-btn primary" href="/?page=admin">Sign in</a>
 </div>
 
 <div id="store-offline" class="fume-offline-banner" style="display:none;">

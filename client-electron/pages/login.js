@@ -4,7 +4,7 @@ const { html } = require('../core/html');
 const auth = require('../core/auth');
 const { authTitlebar } = require('./auth_titlebar');
 const { settingGet, settingSet } = require('../core/db');
-const { isServerUrl } = require('../core/serverurl');
+const { isServerUrl, tidyUrl } = require('../core/serverurl');
 const { readOnly } = require('../core/readonly');
 const { phpTrim, logWarn } = require('../core/functions');
 
@@ -70,7 +70,7 @@ function serverSignIn(ctx, username, password, remember) {
 
 // First start on a PC, for a player who already has an account on a server.
 async function fromServer(ctx, username, password, remember) {
-  const serverUrl = phpTrim(String(ctx.body.server_url ?? '')).replace(/\/+$/, '');
+  const serverUrl = tidyUrl(ctx.body.server_url);
   const again = (error) => ({ html: render({ error, username, first: true, serverUrl }) });
   const { account, remote, profile } = ctx.services ?? {};
   if (!serverUrl || !isServerUrl(serverUrl)) return again('Server address must start with http:// or https://');

@@ -4,7 +4,7 @@ const { settingGet } = require('../core/db');
 const { phpInt, logWarn } = require('../core/functions');
 const { emitPush } = require('../core/push');
 const { deleteOwnChatMessage } = require('../core/chat');
-const { isServerUrl } = require('../core/serverurl');
+const { isServerUrl, tidyUrl } = require('../core/serverurl');
 const { isServerId, pinnedId, pinServer, clearPin } = require('../core/serveridentity');
 
 // identity: how long a successful server_id check covers further API calls.
@@ -58,7 +58,7 @@ function createRemote({ db, push, fetchImpl, WebSocketImpl, intervals } = {}) {
   const inflight = new Set();
 
   function clean(u) {
-    return isServerUrl(u) ? String(u || '').trim().replace(/\/+$/, '') : '';
+    return isServerUrl(u) ? tidyUrl(u) : '';
   }
 
   // onOnline(cb): cb() on every offline -> online status transition (store fetch, WS connect or WS status).
@@ -66,6 +66,7 @@ function createRemote({ db, push, fetchImpl, WebSocketImpl, intervals } = {}) {
   let wasOnline = false;
   function emit(type, data) {
     if (type === 'status' && data && typeof data === 'object') {
+      if (data.online === false && needsSignIn()) data = { ...data, sign_in: true };
       const on = !!(data.online ?? true);
       if (on && !wasOnline) {
         for (const cb of [...onlineListeners]) {
@@ -163,6 +164,10 @@ function createRemote({ db, push, fetchImpl, WebSocketImpl, intervals } = {}) {
       clearTimeout(timer);
       inflight.delete(ctrl);
     }
+  }
+
+  function needsSignIn() {
+    return signInNeeded && !auth().Authorization;
   }
 
   function renewSession() {
@@ -403,7 +408,13 @@ function createRemote({ db, push, fetchImpl, WebSocketImpl, intervals } = {}) {
       scheduleReconnect();
     });
     sock.on('error', (e) => {
-      if (headers.Authorization && /response: 401/.test(e?.message)) renewSession();
+      if (!/response: 401/.test(e?.message)) return;
+      if (headers.Authorization) return renewSession();
+      // A server that wants a sign-in refuses the socket: the ping says whether that is why.
+      const mine = attempt;
+      verify({ fresh: true }).then(() => {
+        if (mine === attempt && !stopped && needsSignIn()) emit('status', { online: false });
+      }).catch(() => {});
     });
   }
 
@@ -517,6 +528,9 @@ function createRemote({ db, push, fetchImpl, WebSocketImpl, intervals } = {}) {
     reconnect,
     online: () => lastOnline,
     identity: () => mismatch,
+    needsSignIn,
+    // Asks the server now whether it wants callers from here to sign in.
+    demandsSignIn: async () => (await verify({ fresh: true })) && signInNeeded,
     // True when the (verified) server takes chat only from signed-in players.
     chatNeedsSignIn: async () => !!baseUrl && (await verify()) && !chatOpen,
     trustIdentity,

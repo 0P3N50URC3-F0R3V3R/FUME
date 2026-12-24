@@ -50,8 +50,10 @@ public sealed class Remote : IDisposable
         if (baseUrl != "") Start();
     }
 
-    public static bool IsServerUrl(string? u) { var s = (u ?? "").Trim(); return s == "" || Regex.IsMatch(s, "^https?://", RegexOptions.IgnoreCase); }
-    static string Clean(string? u) => IsServerUrl(u) ? (u ?? "").Trim().TrimEnd('/') : "";
+    // Backslashes typed for slashes are what was meant.
+    public static string TidyUrl(string? u) => (u ?? "").Trim().Replace('\\', '/').TrimEnd('/');
+    public static bool IsServerUrl(string? u) { var s = (u ?? "").Trim().Replace('\\', '/'); return s == "" || Regex.IsMatch(s, "^https?://", RegexOptions.IgnoreCase); }
+    static string Clean(string? u) => IsServerUrl(u) ? TidyUrl(u) : "";
     static long NowMs => Environment.TickCount64;
 
     public string Url => baseUrl;
@@ -70,6 +72,7 @@ public sealed class Remote : IDisposable
     {
         if (type == "status" && data is IDictionary<string, object?> d)
         {
+            if (d.TryGetValue("online", out var off) && off is false && NeedsSignIn) d["sign_in"] = true;
             var on = d.TryGetValue("online", out var o) ? o is true : true;
             if (on && !wasOnline) { Action[] l; lock (onlineListeners) l = [.. onlineListeners]; foreach (var cb in l) try { cb(); } catch { } }
             wasOnline = on;
@@ -135,6 +138,10 @@ public sealed class Remote : IDisposable
             return checking;
         }
     }
+
+    public bool NeedsSignIn => signInNeeded && !auth().ContainsKey("Authorization");
+    // Asks the server now whether it wants callers from here to sign in.
+    public async Task<bool> DemandsSignIn() => await Verify(fresh: true) && signInNeeded;
 
     // ── HTTP helpers for handlers ──
 
@@ -399,7 +406,15 @@ public sealed class Remote : IDisposable
                     }
                 }
             }
-            catch { if (signedIn && ws.HttpStatusCode == System.Net.HttpStatusCode.Unauthorized) _ = RenewSession(); }
+            catch
+            {
+                if (ws.HttpStatusCode == System.Net.HttpStatusCode.Unauthorized)
+                {
+                    if (signedIn) _ = RenewSession();
+                    // A server that wants a sign-in refuses the socket: the ping says whether that is why.
+                    else if (await Verify(fresh: true) && g == gen && NeedsSignIn) EmitStatus(false);
+                }
+            }
             if (ct.IsCancellationRequested || g != gen) return;
             if (wsConnected) { wsConnected = false; lastOnline = false; Interlocked.Exchange(ref checkedAt, 0); EmitStatus(false); }
             try { await Task.Delay(ReconnectMs, ct); } catch { return; }

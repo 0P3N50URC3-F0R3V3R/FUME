@@ -20,8 +20,9 @@ const header = (title, extra = '') => html`<div class="fume-page-header">
 const signedInAs = (s) => html`<span class="text-muted-2" data-no-i18n>${s.username} – ${s.url}</span>
         <button class="fume-btn" id="srv-signout"><i class="bi bi-box-arrow-right"></i> Sign out of server</button>`;
 
-function signInForm(url, username) {
+function signInForm(url, username, pending) {
   return html`${header('Server account')}
+${pending ? html`<div class="fume-card" style="max-width:460px"><p>Account created. An admin has to approve it before you can sign in.</p></div>` : ''}
 <div class="fume-card" style="max-width:460px">
     <div class="fume-card-title">Sign in to ${url}</div>
     <p class="text-muted-2">This account lives on the server, separate from your FUME sign-in on this PC. On a new server, the first account created is its admin. New accounts need a password of at least 8 characters.</p>
@@ -52,7 +53,7 @@ async function render(ctx) {
 <div class="fume-card"><p>No server is set. Enter its address on the <a href="/?page=settings">Settings</a> page.</p></div>
 ` };
   }
-  if (!s.signedIn) return { body: signInForm(s.url, ctx.user?.username ?? '') };
+  if (!s.signedIn) return { body: signInForm(s.url, ctx.user?.username ?? '', ctx.query?.pending === '1') };
   if (s.role !== 'admin') {
     return { body: html`${header('Server account', signedInAs(s))}
 <div class="fume-card"><p>You are signed in as a player. Ask a server admin for admin rights to manage games, news and players.</p></div>
