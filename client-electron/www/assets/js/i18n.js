@@ -157,7 +157,7 @@
         'as written': 'ahogy beírtad',
         '{install} (game folder)': '{install} (a játék mappája)',
         'A folder or file the game keeps saves in, below the picked place; * and ? are allowed in a name. Installs and updates never overwrite what is there.': 'A kiválasztott helyen belüli mappa vagy fájl, ahová a játék ment; a névben * és ? is használható. A telepítés és a frissítés soha nem írja felül, ami ott van.',
-        'grayscale of the cover: white pops out, black stays back (optional)': 'a borító szürkeárnyalatos képe: a fehér kiemelkedik, a fekete hátul marad (nem kötelező)',
+        'grayscale of the cover: black pops out, white stays back (optional)': 'a borító szürkeárnyalatos képe: a fekete kiemelkedik, a fehér hátul marad (nem kötelező)',
         // Description editor
         'Bold': 'Félkövér',
         'Italic': 'Dőlt',

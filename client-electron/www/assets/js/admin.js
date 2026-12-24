@@ -3,7 +3,7 @@
 (function () {
     'use strict';
 
-    const IMAGE_TYPES = [['icon', '64×64'], ['cover', '300×450'], ['background', '1920×1080'], ['logo', 'transparent PNG'], ['banner', '460×215'], ['depth', 'grayscale of the cover: white pops out, black stays back (optional)'],
+    const IMAGE_TYPES = [['icon', '64×64'], ['cover', '300×450'], ['background', '1920×1080'], ['logo', 'transparent PNG'], ['banner', '460×215'], ['depth', 'grayscale of the cover: black pops out, white stays back (optional)'],
         ...[1, 2, 3, 4, 5, 6].map((i) => ['screenshot' + i, '1920×1080'])];
 
     async function postJson(url, body) {

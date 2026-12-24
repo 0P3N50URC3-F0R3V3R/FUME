@@ -235,13 +235,13 @@ test('3D cover effect: on by default, saved, and told to the page', async () => 
   assert.match(await page('library'), /<body [^>]*data-cover3d="off"/);
 });
 
-test('a hand-made depth picture: white is near, and it is smoothed', () => {
+test('a depth picture is read inverted: black is near, and it is smoothed', () => {
   const { window: { fumeDepthFromImage } } = load();
   const w = 20, h = 4;
   const rgba = new Uint8ClampedArray(w * h * 4);
   for (let i = 0; i < w * h; i++) rgba.set(i % w < 10 ? [255, 255, 255, 255] : [0, 0, 0, 255], i * 4);
   const row = [...fumeDepthFromImage(rgba, w, h).slice(w, 2 * w)];
-  assert.equal(row[2], 255);
-  assert.equal(row[17], 0);
-  assert.ok(row[9] > 100 && row[9] < 255 && row[10] > 0 && row[10] < 155);
+  assert.equal(row[2], 0);
+  assert.equal(row[17], 255);
+  assert.ok(row[9] > 0 && row[9] < 155 && row[10] > 100 && row[10] < 255);
 });

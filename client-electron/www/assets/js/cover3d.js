@@ -64,11 +64,11 @@
         return Uint8Array.from(map, d => Math.round(d * 255));
     };
 
-    // A hand-made depth picture: grey level 0..255 per cell, white is near (it moves most with the pointer).
+    // A hand-made depth picture: grey level 0..255 per cell, read inverted, black is near.
     window.fumeDepthFromImage = function (rgba, w, h) {
         const map = new Float32Array(w * h);
         for (let i = 0; i < map.length; i++) {
-            map[i] = (rgba[i * 4] * LUM[0] + rgba[i * 4 + 1] * LUM[1] + rgba[i * 4 + 2] * LUM[2]) / 255;
+            map[i] = 1 - (rgba[i * 4] * LUM[0] + rgba[i * 4 + 1] * LUM[1] + rgba[i * 4 + 2] * LUM[2]) / 255;
         }
         return Uint8Array.from(filter(map, w, h, 1, mean), d => Math.round(d * 255));
     };

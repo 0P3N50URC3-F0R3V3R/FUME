@@ -4,6 +4,12 @@ All four programs (Electron client, C# client, Node server, C# server) share one
 
 ## Unreleased
 
+## 0.13.1 - 2026-12-24
+
+### Fixed
+
+- The tilt effect read depth pictures the wrong way round. Black is now near, white is far; hand-made depth pictures follow the same rule.
+
 ## 0.13.0 - 2026-12-24
 
 ### Added
