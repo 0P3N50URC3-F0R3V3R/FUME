@@ -4,6 +4,12 @@ All four programs (Electron client, C# client, Node server, C# server) share one
 
 ## Unreleased
 
+## 0.13.2 - 2026-12-25
+
+### Fixed
+
+- The cover on a game's page now uses the game's depth picture, as the covers in the grids do. Installed games with no cached depth picture use the server's.
+
 ## 0.13.1 - 2026-12-24
 
 ### Fixed

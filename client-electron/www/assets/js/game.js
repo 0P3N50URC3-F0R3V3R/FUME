@@ -138,6 +138,8 @@
         // Cover
         const coverEl = document.getElementById('game-cover');
         coverEl.src = covSrc;
+        const depthSrc = lg.depth_url || g.depth_url;
+        if (depthSrc) coverEl.dataset.depth = depthSrc;
         coverEl.onerror = () => { coverEl.src = '/assets/img/default_cover.png'; };
 
         // Meta chips

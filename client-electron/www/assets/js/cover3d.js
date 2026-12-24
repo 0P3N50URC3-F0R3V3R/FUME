@@ -285,7 +285,9 @@ void main() {
         wanted = mine;
         // The optional hand-made depth picture is fetched first; without it the colours decide.
         const withDepth = (go) => {
-            const depthSrc = img.getAttribute?.('data-depth');
+            // Installed games may have no cached one (made after the install); the server list still knows it.
+            const appid = el.closest?.('[data-appid]')?.dataset.appid;
+            const depthSrc = img.getAttribute?.('data-depth') || window.fumeStoreCache?.find(g => g.appid === appid)?.depth_url;
             if (!depthSrc) return go(null);
             const depth = new Image();
             if (!sameOrigin(depthSrc)) depth.crossOrigin = 'anonymous';

@@ -245,3 +245,13 @@ test('a depth picture is read inverted: black is near, and it is smoothed', () =
   assert.equal(row[17], 255);
   assert.ok(row[9] > 0 && row[9] < 155 && row[10] > 100 && row[10] < 255);
 });
+
+test('a cover without its own depth picture takes the one the server lists', () => {
+  const { api, window, seen } = load();
+  window.fumeStoreCache = [{ appid: '7', depth_url: '/data_proxy.php?type=depth&appid=7' }];
+  const a = card();
+  a.el.closest = (selector) => (selector === '[data-appid]' ? { dataset: { appid: '7' } } : null);
+  api.move(a.el, POINTER);
+  assert.equal(seen.images.length, 1);
+  assert.equal(seen.images[0].src, '/data_proxy.php?type=depth&appid=7');
+});

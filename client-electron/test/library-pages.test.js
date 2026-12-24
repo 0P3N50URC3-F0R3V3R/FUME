@@ -476,3 +476,10 @@ test('Add to library is off while this game is being downloaded', async () => {
   const { byId } = await gamePage(null, undefined, { file_size: 1 }, [{ appid: '1001', status: 'downloading' }]);
   assert.equal(byId['btn-add-library'].disabled, true);
 });
+
+test('the game page cover gets the cached depth picture, else the server one', async () => {
+  const cover = async (local, server) => (await gamePage(local, undefined, server)).byId['game-cover'].dataset.depth;
+  assert.equal(await cover({ ...LOCAL, depth_url: '/d' }, { depth_url: '/s' }), '/d');
+  assert.equal(await cover(LOCAL, { depth_url: '/s' }), '/s');
+  assert.equal(await cover(LOCAL), undefined);
+});
