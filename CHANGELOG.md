@@ -4,6 +4,8 @@ All four programs (Electron client, C# client, Node server, C# server) share one
 
 ## Unreleased
 
+## 0.12.0 - 2026-12-24
+
 ### Added
 
 - **Remote console:** a signed-in admin runs any server command from the client's Console page with `remote <command>`.
