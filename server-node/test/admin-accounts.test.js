@@ -117,8 +117,8 @@ test('new passwords need at least 8 characters', () => withServer(null, async (s
 test('guessing one account is limited even when the guesses come from many addresses', async () => {
     const { createLoginGuard } = require('../src/ratelimit');
     const guard = createLoginGuard();
-    for (let i = 0; i < 30; i++) {
-        const ip = `10.0.0.${i}`;
+    for (let i = 0; i < 300; i++) {
+        const ip = `10.${i >> 3}.${i % 8}.1`;
         assert.strictEqual(guard.retryAfter(ip, 'Boss'), 0, String(i));
         guard.fail(ip, 'Boss');
     }

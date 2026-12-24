@@ -13,7 +13,7 @@ const HELP = `Commands:
   info <appid>              one game
   hide <appid>              take a game out of the store
   show <appid>              put it back
-  passwd <name> <password>  set a password and sign the account out
+  passwd <name> <password>  set a password and sign the account out (quote a name with spaces)
   news [add <title> | <text>] [del <id>]
   update [check|install]    show, look for or install a server update
   netdiag                   what the server listens on
@@ -22,6 +22,8 @@ const HELP = `Commands:
   maintenance [on [message]|off]  pause game downloads
   verify <appid|all> [quick]  check the depot files in the background
   verify status|stop        how far it is, or end it
+  depth <appid|all> [force]  make depth pictures from the covers
+  depth status|stop         how far it is, or end it
   approve <name>            approve a pending registration
   reject <name>             reject a pending registration
   ban <name>                ban an account
@@ -131,9 +133,18 @@ function createCommands(srv, { stop }) {
         return srv.verify.start(what === 'all' ? null : what, !!flag);
     };
 
+    const depth = (rest) => {
+        const [what, flag, more] = rest.split(/\s+/);
+        if (what === 'status' && !flag) return srv.depth.status();
+        if (what === 'stop' && !flag) return srv.depth.stop();
+        if (!what || what === 'status' || what === 'stop' || more || (flag && flag !== 'force')) return 'Usage: depth <appid|all> [force] | status | stop';
+        return srv.makeDepth(what === 'all' ? null : what, !!flag);
+    };
+
     const commands = {
         help: () => HELP,
         verify,
+        depth,
         maintenance,
         news,
         update,
@@ -168,7 +179,8 @@ function createCommands(srv, { stop }) {
         hide: visibility('hide', false),
         show: visibility('show', true),
         passwd: async (rest) => {
-            const [, name, password] = /^(\S*)(?:\s+(.+))?$/.exec(rest);
+            const [, quoted, plain, password] = /^(?:"([^"]+)"|(\S*))(?:\s+(.+))?$/.exec(rest);
+            const name = quoted ?? plain;
             if (!name || !password) return 'Usage: passwd <name> <password>';
             const result = await users.setPassword(name, password);
             if (!result.success) return result.error;

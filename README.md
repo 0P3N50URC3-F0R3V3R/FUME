@@ -128,6 +128,8 @@ Everything is in the client's **Admin** page: Overview, Games, News, Players and
 
 **Console.** The server window takes commands; type `help`. A signed-in admin runs the same commands from the client's **Console** page with `remote <command>`, such as `remote players` or `remote maintenance on Back at 8`. The client has commands of its own for games, downloads, friends, logs, updates and network checks. The remote console needs a running server: with the server down, use the server machine.
 
+**Depth pictures (optional).** Covers tilt with a depth effect guessed from their colours. For a much better one, run `tools\depth-setup.bat` on the server once (Python 3.10 or newer; downloads the 99 MB Depth Anything V2 Small model, Apache-2.0, into `tools\depth\`), then type `depth all` in the console or `remote depth all` in the client. It runs in the background on the CPU, about 1.5 s per game; `depth status` shows how far it is. Games that have a depth picture are skipped, also after their cover is replaced; `depth <appid> force` redoes one.
+
 **Checking and repairing depots.** `fume-verify` (`list`, `scan`, `repair`), `fume-extract` and the window `FumeDepotTools.exe` sit in `tools\` of the server folders. See [docs/depot-tools.md](docs/depot-tools.md).
 
 ## Updating FUME itself

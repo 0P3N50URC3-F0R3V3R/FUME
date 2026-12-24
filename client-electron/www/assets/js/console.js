@@ -20,7 +20,7 @@
         out.scrollTop = out.scrollHeight;
     }
     // A password typed for a server account is not left on screen.
-    const masked = cmd => cmd.replace(/^(\s*remote\s+(?:passwd|admin)\s+\S+)\s+.+$/i, '$1 ***');
+    const masked = cmd => cmd.replace(/^(\s*remote\s+(?:passwd|admin)\s+(?:"[^"]*"|\S+))\s+.+$/i, '$1 ***');
 
     // A call to the local API; a refusal is printed and comes back as null.
     async function api(url, body) {

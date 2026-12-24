@@ -21,10 +21,20 @@ test('only home, VPN and loopback addresses count as the LAN', () => {
         assert.ok(!isLanAddress(ip), String(ip));
 });
 
-test('the account-wide lock is for internet callers only', () => {
+test('an account locks for the range that guesses, not for every outsider', () => {
     const guard = createLoginGuard();
-    for (let i = 0; i < 40; i++) guard.fail(`203.0.113.${i}`, 'owner', false);
-    assert.ok(guard.retryAfter('198.51.100.1', 'owner', false) > 60, 'locked for more than a minute');
+    for (let i = 0; i < 30; i++) guard.fail(`203.0.113.${i}`, 'owner', false);
+    for (let i = 0; i < 30; i++) guard.fail(`2001:db8:0:1::${i + 1}`, 'owner', false);
+    assert.ok(guard.retryAfter('203.0.113.200', 'owner', false) > 60, 'locked for more than a minute');
+    assert.ok(guard.retryAfter('2001:db8:0:1:ffff::9', 'owner', false) > 60, 'one /64 is one range');
+    assert.strictEqual(guard.retryAfter('198.51.100.1', 'owner', false), 0);
+    assert.strictEqual(guard.retryAfter('2001:db8:0:2::1', 'owner', false), 0);
+});
+
+test('guessing spread over many ranges still locks the account for outsiders', () => {
+    const guard = createLoginGuard();
+    for (let range = 0; range < 30; range++) for (let i = 0; i < 10; i++) guard.fail(`198.51.${range}.${i}`, 'owner', false);
+    assert.ok(guard.retryAfter('192.0.2.1', 'owner', false) > 60);
     assert.strictEqual(guard.retryAfter('192.168.1.2', 'owner', true), 0);
 });
 
@@ -236,4 +246,11 @@ forEachServer('outsiders cannot pull images without end', async (s) => {
     for (let i = 0; i < 601; i++) last = await s.raw('GET', url, { internet });
     assert.strictEqual(last.status, 429);
     assert.strictEqual((await s.raw('GET', url)).status, 404);
+});
+
+forEachServer('one outside range cannot lock an account for the others', async (s) => {
+    const guess = (address, password) => s.raw('POST', '/api.php?action=login', { headers: from(address), body: { username: 'owner', password } });
+    for (let host = 1; host <= 4; host++) for (let i = 0; i < 9; i++) await guess(`203.0.113.${host}`, 'wrong-pass');
+    assert.strictEqual((await guess('203.0.113.9', 'secret-pass')).status, 429);
+    assert.ok((await guess('198.51.100.1', 'secret-pass')).body.token);
 });

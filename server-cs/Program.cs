@@ -161,7 +161,7 @@ public sealed class Commands(FumeApp srv, Action stop)
   info <appid>              one game
   hide <appid>              take a game out of the store
   show <appid>              put it back
-  passwd <name> <password>  set a password and sign the account out
+  passwd <name> <password>  set a password and sign the account out (quote a name with spaces)
   news [add <title> | <text>] [del <id>]
   update [check|install]    show, look for or install a server update
   netdiag                   what the server listens on
@@ -170,6 +170,8 @@ public sealed class Commands(FumeApp srv, Action stop)
   maintenance [on [message]|off]  pause game downloads
   verify <appid|all> [quick]  check the depot files in the background
   verify status|stop        how far it is, or end it
+  depth <appid|all> [force]  make depth pictures from the covers
+  depth status|stop         how far it is, or end it
   approve <name>            approve a pending registration
   reject <name>             reject a pending registration
   ban <name>                ban an account
@@ -285,6 +287,15 @@ public sealed class Commands(FumeApp srv, Action stop)
         return srv.Verify.Start(parts[0] == "all" ? null : parts[0], parts.Length == 2);
     }
 
+    string Depth(string rest)
+    {
+        var parts = rest.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (parts is ["status"]) return srv.Depth.Status();
+        if (parts is ["stop"]) return srv.Depth.Stop();
+        if (parts is [] or ["status" or "stop", ..] or not ([_] or [_, "force"])) return "Usage: depth <appid|all> [force] | status | stop";
+        return srv.MakeDepth(parts[0] == "all" ? null : parts[0], parts.Length == 2);
+    }
+
     string? Pending(Row u, Action<object> a)
     {
         if (u.SN("status") != "pending") return $"{u.S("username")} is not pending.";
@@ -312,6 +323,7 @@ public sealed class Commands(FumeApp srv, Action stop)
         {
             case "help": return Help;
             case "verify": return Verify(rest);
+            case "depth": return Depth(rest);
             case "maintenance":
             {
                 var mm = Regex.Match(rest, @"^(\S*)(?:\s+(.*))?$");
@@ -353,10 +365,10 @@ public sealed class Commands(FumeApp srv, Action stop)
             case "show": return Visibility("show", rest, true);
             case "passwd":
             {
-                var mm = Regex.Match(rest, @"^(\S*)(?:\s+(.+))?$");
-                var uname = mm.Groups[1].Value;
-                if (uname.Length == 0 || !mm.Groups[2].Success) return "Usage: passwd <name> <password>";
-                var r = await srv.Users.SetPassword(uname, mm.Groups[2].Value);
+                var mm = Regex.Match(rest, @"^(?:""([^""]+)""|(\S*))(?:\s+(.+))?$");
+                var uname = mm.Groups[1].Success ? mm.Groups[1].Value : mm.Groups[2].Value;
+                if (uname.Length == 0 || !mm.Groups[3].Success) return "Usage: passwd <name> <password>";
+                var r = await srv.Users.SetPassword(uname, mm.Groups[3].Value);
                 if (!r.success) return r.error!;
                 Log.Info($"Console: {uname} has a new password");
                 return $"{uname} has a new password.";
@@ -453,6 +465,7 @@ public sealed class FumeApp
     readonly ConcurrentDictionary<HttpContext, byte> archives = new();
     public string Maintenance => settings.Maintenance;
     public VerifyJob Verify { get; private set; } = null!;
+    public DepthJob Depth { get; private set; } = null!;
     public void SetMaintenance(string message)
     {
         Config.SaveSettings(DataDir, new() { ["maintenance"] = message });
@@ -559,6 +572,8 @@ public sealed class FumeApp
         var app = new FumeApp(dataDir, cfg);
         app.Cli = new Commands(app, () => app.OnStop?.Invoke());
         app.Verify = new VerifyJob(app.DataDir, Console.WriteLine);
+        // One push for the whole run: each one resends the list and redraws the store.
+        app.Depth = new DepthJob(Console.WriteLine, app.StoreDepth, app.PushStoreUpdate);
         await app.Start(port, discoveryPort);
         return app;
     }
@@ -703,6 +718,48 @@ public sealed class FumeApp
         Db.Run("UPDATE depots SET is_active=? WHERE appid=?", on ? 1 : 0, appid);
         Log.Info($"Game changed: {appid}");
         GameChanged(appid);
+    }
+
+    // Pictures for the covers: a game that has one is left alone unless forced, also one uploaded while the job ran.
+    Row? ImageRow(string appid, string type) => Db.One("SELECT filename FROM depot_images WHERE appid=? AND type=?", appid, type);
+
+    public string MakeDepth(string? appid, bool force)
+    {
+        if (Depth.Running) return "A depth run is already running.";
+        if (DepthJob.Missing() is { } missing) return missing;
+        var games = Db.All("SELECT appid,name FROM depots ORDER BY name COLLATE NOCASE").Where(g => appid == null || g.S("appid") == appid).ToList();
+        if (appid != null && games.Count == 0) return $"No such game: {appid}";
+        var jobs = new List<DepthGame>();
+        // Its own name each run: a stopped run cleans up after the next one has started.
+        var temp = $"depth.{DateTime.UtcNow.Ticks:x}.tmp.png";
+        foreach (var g in games)
+        {
+            var id = g.S("appid");
+            var row = ImageRow(id, "cover");
+            var cover = row == null ? null : depots.Path(id, "images", System.IO.Path.GetFileName(row.S("filename")));
+            if (cover == null || !File.Exists(cover))
+            {
+                if (appid != null) return $"{g.S("name")} has no cover.";
+            }
+            else if (!force && ImageRow(id, "depth") != null)
+            {
+                if (appid != null) return $"{g.S("name")} already has a depth picture. To redo it: depth {appid} force";
+            }
+            else jobs.Add(new DepthGame(id, g.S("name"), System.IO.Path.GetFullPath(cover), System.IO.Path.GetFullPath(depots.Path(id, "images", temp)), force));
+        }
+        return jobs.Count > 0 ? Depth.Start(jobs) : "Nothing to do.";
+    }
+
+    bool StoreDepth(DepthGame job)
+    {
+        if (!Db.Any("SELECT 1 FROM depots WHERE appid=?", job.AppId)) return false;
+        var old = ImageRow(job.AppId, "depth");
+        if (old != null && !job.Force) return false;
+        File.Move(job.Out, depots.Path(job.AppId, "images", "depth.png"), true);
+        if (old != null && old.S("filename") != "depth.png") File.Delete(depots.Path(job.AppId, "images", System.IO.Path.GetFileName(old.S("filename"))));
+        Db.Run("INSERT OR REPLACE INTO depot_images (appid,type,filename) VALUES (?,?,?)", job.AppId, "depth", "depth.png");
+        depotMeta.Write(job.AppId);
+        return true;
     }
 
     // ── websocket ──
@@ -916,6 +973,7 @@ public sealed class FumeApp
     public async Task Close()
     {
         Verify?.Kill();
+        Depth?.Kill();
         sessionSweep.Dispose();
         sessionRecheck?.Dispose();
         cts.Cancel();

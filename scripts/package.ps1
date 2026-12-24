@@ -19,7 +19,7 @@ $AppOut    = Join-Path $ClientOut 'resources\app'
 $Electron  = Join-Path $ClientSrc 'node_modules\electron\dist'
 $Sqlite    = 'node_modules\better-sqlite3'
 
-$ServerItems = @('server.js', 'package.json', 'src', 'tools\lib', 'tools\extract-depot.js', 'tools\extract-depot.bat', 'tools\verify-depots.js', 'tools\verify-depots.bat')
+$ServerItems = @('server.js', 'package.json', 'src', 'tools\lib', 'tools\extract-depot.js', 'tools\extract-depot.bat', 'tools\verify-depots.js', 'tools\verify-depots.bat', 'tools\fume-depth.py', 'tools\depth-setup.bat')
 $ToolExes = @(@('fume-extract.exe', 'build-extract-exe.js'), @('fume-verify.exe', 'build-verify-exe.js'))
 $ClientItems = @('main.js', 'preload.js', 'package.json', 'net.proto',
     'Logo.png', 'Tray.png', 'Tray_OK.png', 'Tray_warning.png',
@@ -295,6 +295,7 @@ try {
         if (Test-Path -LiteralPath $toolsGui) { Remove-Item -LiteralPath $toolsGui -Recurse -Force }
     }
     foreach ($tool in $ToolExes) { Copy-Item -LiteralPath (Join-Path $ServerSrc "tools\out\$($tool[0])") -Destination (Join-Path $ServerNetOut "tools\$($tool[0])") -Force }
+    foreach ($name in @('fume-depth.py', 'depth-setup.bat')) { Copy-Item -LiteralPath (Join-Path $ServerSrc "tools\$name") -Destination (Join-Path $ServerNetOut "tools\$name") -Force }
     # The C# server finds ffmpeg beside itself, like the Node one.
     if (Test-Path -LiteralPath $ffmpeg) {
         foreach ($name in @('ffmpeg.exe', 'ffmpeg-LICENSE.txt')) { Copy-Item -LiteralPath (Join-Path $ServerSrc "tools\out\$name") -Destination (Join-Path $ServerNetOut "tools\$name") -Force }

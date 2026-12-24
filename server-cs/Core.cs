@@ -494,18 +494,30 @@ public sealed class AddressCap(int perAddress, int total)
     }
 }
 
-// The account-wide lock does not apply to the LAN: strangers must not be able to lock an owner out.
+// Neither account lock applies to the LAN, and one outside range alone cannot reach the account-wide one:
+// strangers must not be able to lock an owner out.
 public sealed class LoginGuard
 {
     readonly RateLimiter addresses = new(10, 60_000);
-    readonly RateLimiter accounts = new(30, 15 * 60_000);
+    readonly RateLimiter ranges = new(30, 15 * 60_000), accounts = new(300, 15 * 60_000);
     static string Name(string? u) { var s = (u ?? "").Trim().ToLowerInvariant(); return s.Length > 64 ? s[..64] : s; }
     public int RetryAfter(string ip, string? user, bool local)
     {
         var a = addresses.RetryAfter(ip);
-        return a != 0 || local ? a : accounts.RetryAfter(Name(user));
+        if (a != 0 || local) return a;
+        var r = ranges.RetryAfter($"{Range(ip)} {Name(user)}");
+        return r != 0 ? r : accounts.RetryAfter(Name(user));
     }
-    public void Fail(string ip, string? user, bool local) { addresses.Add(ip); if (!local) accounts.Add(Name(user)); }
+    public void Fail(string ip, string? user, bool local)
+    {
+        addresses.Add(ip);
+        if (local) return;
+        ranges.Add($"{Range(ip)} {Name(user)}");
+        accounts.Add(Name(user));
+    }
+    // The /24 or /64 an address is in: what one guesser can usually change at will.
+    static string Range(string ip) => System.Net.IPAddress.TryParse(ip, out var a)
+        ? Convert.ToHexString(a.GetAddressBytes(), 0, a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork ? 3 : 8) : ip;
 }
 
 public static class Util

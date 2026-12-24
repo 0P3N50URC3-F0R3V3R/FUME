@@ -4,6 +4,15 @@ All four programs (Electron client, C# client, Node server, C# server) share one
 
 ## Unreleased
 
+### Added
+
+- Server console: `depth all` makes a depth picture from every cover that has none, for a better tilt effect (`depth <appid> force` redoes one). Optional: run `tools\depth-setup.bat` on the server once; it needs Python 3.10 or newer and downloads a 99 MB model.
+
+### Fixed
+
+- Wrong passwords from one outside network no longer lock the account for players signing in from others.
+- `passwd` takes a user name with spaces in quotes.
+
 ## 0.12.0 - 2026-12-24
 
 ### Added

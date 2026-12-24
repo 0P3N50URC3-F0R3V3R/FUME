@@ -194,3 +194,8 @@ test('console: netdiag', async () => {
   const r = await said('netdiag', { '/api/netdiag.php': { success: true, addresses: ['10.0.0.3'], server: { url: 'http://s:7070', online: true, latency_ms: 4 }, discovered: [], players: 2 } });
   assert.deepEqual(r.out, ['Addresses: 10.0.0.3', 'Server: http://s:7070 online (4ms)', 'Discovered servers: none', 'LAN players seen: 2']);
 });
+
+test('console: the echo masks the password after a quoted name', async () => {
+  const { printed } = await consoleLine('remote passwd "John Doe" secret pass', () => ({ success: true, output: 'ok' }));
+  assert.equal(printed[0], '> remote passwd "John Doe" ***');
+});

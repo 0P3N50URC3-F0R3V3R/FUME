@@ -107,6 +107,7 @@ function Get-AssetFiles([string]$Root) {
         $rel = $f.Substring($prefix.Length)
         $first = $rel.Split('\')[0]
         if ($first -ieq 'data' -or $first -ieq 'update' -or $rel -ieq 'config.json') { continue }
+        if ($rel -match '^tools\\depth\\') { continue }
         if ($rel -notmatch '(^|\\)node_modules\\' -and $rel -match '\.(db|db-wal|db-shm|log)$|\.db\.bak') { continue }
         $rel -replace '\\', '/'
     }

@@ -14,6 +14,7 @@ const { createProfiles } = require('./profiles');
 const { loadConfig, validSettings, saveSettings } = require('./config');
 const { createCommands } = require('./commands');
 const { createVerifyJob } = require('./verifyjob');
+const { createDepthJob } = require('./depthjob');
 const { isTrusted, isLanAddress, isProxy, clientIp, peerOf } = require('./netguard');
 const { createServerUpdater } = require('./updates');
 const { createUsers } = require('./users');
@@ -975,8 +976,46 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
 
     const verify = createVerifyJob({ dataDir, serverDir: path.join(__dirname, '..'), print: (text) => console.log(text) });
 
+    // Pictures for the covers: a game that has one is left alone unless forced, also one uploaded while the job ran.
+    const imageRow = (appid, type) => db.prepare('SELECT filename FROM depot_images WHERE appid=? AND type=?').get(appid, type);
+    const depth = createDepthJob({
+        serverDir: path.join(__dirname, '..'),
+        print: (text) => console.log(text),
+        // One push for the whole run: each one resends the list and redraws the store.
+        finished: pushStoreUpdate,
+        store: ({ appid, out, force }) => {
+            if (!knownGame(appid) || (!force && imageRow(appid, 'depth'))) return false;
+            const old = imageRow(appid, 'depth');
+            fs.renameSync(out, depotPath(appid, 'images', 'depth.png'));
+            if (old && old.filename !== 'depth.png') fs.rmSync(depotPath(appid, 'images', path.basename(old.filename)), { force: true });
+            db.prepare('INSERT OR REPLACE INTO depot_images (appid,type,filename) VALUES (?,?,?)').run(appid, 'depth', 'depth.png');
+            depotMeta.write(appid);
+            return true;
+        },
+    });
+    const makeDepth = (appid, force) => {
+        if (depth.running()) return 'A depth run is already running.';
+        if (depth.missing()) return depth.missing();
+        const games = db.prepare('SELECT appid,name FROM depots ORDER BY name COLLATE NOCASE').all().filter((g) => !appid || g.appid === appid);
+        if (appid && !games.length) return `No such game: ${appid}`;
+        const jobs = [];
+        // Its own name each run: a stopped run cleans up after the next one has started.
+        const temp = `depth.${Date.now().toString(36)}.tmp.png`;
+        for (const g of games) {
+            const row = imageRow(g.appid, 'cover');
+            const cover = row && depotPath(g.appid, 'images', path.basename(row.filename));
+            if (!cover || !fs.existsSync(cover)) {
+                if (appid) return `${g.name} has no cover.`;
+            } else if (!force && imageRow(g.appid, 'depth')) {
+                if (appid) return `${g.name} already has a depth picture. To redo it: depth ${appid} force`;
+            } else jobs.push({ appid: g.appid, name: g.name, cover, out: depotPath(g.appid, 'images', temp), force });
+        }
+        return jobs.length ? depth.start(jobs) : 'Nothing to do.';
+    };
+
     async function close() {
         verify.kill();
+        depth.kill();
         clearInterval(beat);
         clearInterval(sessionSweep);
         await discovery?.close();
@@ -994,6 +1033,7 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
         users, deleteDepot, importDepots, broadcast, clientCount: () => wsClients.size,
         onStop: (fn) => { stopHook = fn; },
         verify,
+        depth, makeDepth,
         maintenance: () => settings.maintenance,
         setMaintenance: (message) => {
             saveSettings(dataDir, { maintenance: message });

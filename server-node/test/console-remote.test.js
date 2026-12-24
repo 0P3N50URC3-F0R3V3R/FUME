@@ -90,7 +90,7 @@ forEachServer('passwd sets a password, ends the sessions and leaves the role', a
     assert.doesNotMatch(s.output(), /new pass phrase/);
 });
 
-const NEW_COMMANDS = ['list', 'depots', 'info', 'hide', 'show', 'passwd', 'news', 'update', 'netdiag', 'players', 'kick', 'maintenance', 'verify'];
+const NEW_COMMANDS = ['list', 'depots', 'info', 'hide', 'show', 'passwd', 'news', 'update', 'netdiag', 'players', 'kick', 'maintenance', 'verify', 'depth'];
 let nodeHelp = null;
 forEachServer('help names the new commands, the same on both servers', async (s, t) => {
     const help = await s.line('help');
@@ -268,3 +268,164 @@ forEachServer('one verify at a time; stop and shutdown end it', async (s) => {
 forEachServer('verify says when the tool is missing', async (s) => {
     assert.strictEqual(await s.line('verify all'), 'Verify is not installed on this server.');
 }, { env: { FUME_VERIFY: path.join(stubDir, 'no-such-tool.exe') } });
+
+forEachServer('passwd takes a quoted name with spaces', async (s) => {
+    await s.player('John Doe', 'first-pass');
+    assert.strictEqual(await s.line('passwd "John Doe" new pass phrase'), 'John Doe has a new password.');
+    const login = await s.raw('POST', '/api.php?action=login', { body: { username: 'John Doe', password: 'new pass phrase' } });
+    assert.ok(login.body.token, JSON.stringify(login.body));
+    assert.strictEqual(await s.line('passwd "John Doe"'), 'Usage: passwd <name> <password>');
+});
+
+// Stands in for fume-depth.py: reads the jobs, writes a picture for each, answers like the tool.
+// A cover reading "bad" fails; a file next to the stub named "hold" delays every answer.
+const depthStub = path.join(stubDir, 'depth.js');
+const holdFile = path.join(stubDir, 'hold');
+const depthPid = path.join(stubDir, 'depth-pid');
+const holdAfterFirst = path.join(stubDir, 'hold-after-first');
+fs.writeFileSync(depthStub, `
+const fs = require('fs');
+const say = (e) => process.stdout.write(JSON.stringify(e) + '\\n');
+const jobs = fs.readFileSync(0, 'utf8').split('\\n').filter(Boolean).map(JSON.parse);
+fs.writeFileSync(${JSON.stringify(depthPid)}, String(process.pid));
+let i = 0;
+const next = () => {
+    const job = jobs[i];
+    if (!job) return say({ t: 'done' });
+    say({ t: 'depot', i: i + 1, n: jobs.length, appid: job.appid });
+    fs.writeFileSync(job.out, 'depth of ' + job.appid);
+    const answer = () => {
+        if (fs.existsSync(${JSON.stringify(holdFile)}) || (i && fs.existsSync(${JSON.stringify(holdAfterFirst)}))) return setTimeout(answer, 30);
+        if (fs.readFileSync(job.cover, 'utf8') === 'bad') say({ t: 'failed', appid: job.appid, message: 'not a picture' });
+        else say({ t: 'made', appid: job.appid });
+        i++;
+        next();
+    };
+    answer();
+};
+next();
+`);
+const upload = async (s, appid, type, content) => {
+    const form = new FormData();
+    form.append('image', new Blob([content]), `${type}.png`);
+    const r = await fetch(`${s.base}/admin/api/depots/${appid}/images/${type}`, { method: 'POST', headers: { Authorization: `Bearer ${s.token}` }, body: form });
+    assert.strictEqual(r.status, 200);
+};
+const imageFile = (s, appid, name) => path.join(s.dataDir, 'depots', appid, 'images', name);
+const picture = (s, appid) => fs.readFileSync(imageFile(s, appid, 'depth.png'), 'utf8');
+const depthDone = async (s) => {
+    for (let i = 0; i < 100; i++) {
+        const out = await s.line('depth status');
+        if (/^(Done|Depth failed)/.test(out)) return out;
+        await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error('depth did not end');
+};
+const DEPTH_USAGE = 'Usage: depth <appid|all> [force] | status | stop';
+
+forEachServer('depth makes pictures for covers that have none', async (s) => {
+    assert.strictEqual(await s.line('depth status'), 'No depth run yet.');
+    for (const line of ['depth', 'depth all twice', 'depth status force']) assert.strictEqual(await s.line(line), DEPTH_USAGE);
+    assert.strictEqual(await s.line('depth 999'), 'No such game: 999');
+    assert.strictEqual(await s.line('depth all'), 'Nothing to do.');
+    for (const [appid, name] of [['1', 'Alpha'], ['2', 'Beta'], ['3', 'Gamma'], ['4', 'Delta']]) await addGame(s, appid, name);
+    await upload(s, '1', 'cover', 'good');
+    await upload(s, '2', 'cover', 'good');
+    await upload(s, '2', 'depth', 'by hand');
+    await upload(s, '3', 'cover', 'bad');
+    await s.line('hide 1');
+    assert.strictEqual(await s.line('depth 4'), 'Delta has no cover.');
+    assert.strictEqual(await s.line('depth 2'), 'Beta already has a depth picture. To redo it: depth 2 force');
+
+    assert.strictEqual(await s.line('depth all'), 'Depth started: 2 games.');
+    assert.strictEqual(await depthDone(s), 'Done: 1 depth picture, 1 failed (3).');
+    assert.strictEqual(picture(s, '1'), 'depth of 1');
+    assert.strictEqual(picture(s, '2'), 'by hand');
+    assert.ok(!fs.existsSync(imageFile(s, '3', 'depth.png')));
+    assert.deepStrictEqual(fs.readdirSync(path.dirname(imageFile(s, '3', 'x'))), ['cover.png']);
+    await s.line('show 1');
+    const games = (await s.raw('GET', '/api.php?action=store')).body.games;
+    assert.match(JSON.stringify(games.find((g) => g.appid === '1')), /images\/depth\.png/);
+
+    assert.strictEqual(await s.line('depth 2 force'), 'Depth started: 1 game.');
+    assert.strictEqual(await depthDone(s), 'Done: 1 depth picture.');
+    assert.strictEqual(picture(s, '2'), 'depth of 2');
+}, { env: { FUME_DEPTH: depthStub } });
+
+forEachServer('one depth run at a time; a hand-made picture wins; stop and shutdown end it', async (s) => {
+    fs.writeFileSync(holdFile, '');
+    fs.rmSync(depthPid, { force: true });
+    const pid = async () => {
+        for (let i = 0; i < 100 && !(fs.existsSync(depthPid) && fs.readFileSync(depthPid, 'utf8')); i++) await new Promise((r) => setTimeout(r, 50));
+        const n = Number(fs.readFileSync(depthPid, 'utf8'));
+        fs.rmSync(depthPid);
+        return n;
+    };
+    await addGame(s, '1', 'Alpha');
+    await upload(s, '1', 'cover', 'good');
+    assert.strictEqual(await s.line('depth all'), 'Depth started: 1 game.');
+    assert.strictEqual(await s.line('depth all'), 'A depth run is already running.');
+    const first = await pid();
+    for (let i = 0; i < 100 && !/^Depth 1/.test(await s.line('depth status')); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.strictEqual(await s.line('depth status'), 'Depth 1/1: Alpha');
+    assert.strictEqual(await s.line('depth stop'), 'Depth stopped.');
+    assert.ok(await gone(first));
+    assert.strictEqual(await s.line('depth status'), 'Depth stopped.');
+    assert.strictEqual(await s.line('depth stop'), 'No depth run is running.');
+    assert.deepStrictEqual(fs.readdirSync(path.dirname(imageFile(s, '1', 'x'))), ['cover.png']);
+
+    assert.strictEqual(await s.line('depth all'), 'Depth started: 1 game.');
+    await pid();
+    await upload(s, '1', 'depth', 'by hand');
+    fs.rmSync(holdFile);
+    assert.strictEqual(await depthDone(s), 'Done: 0 depth pictures.');
+    assert.strictEqual(picture(s, '1'), 'by hand');
+    assert.deepStrictEqual(fs.readdirSync(path.dirname(imageFile(s, '1', 'x'))).sort(), ['cover.png', 'depth.png']);
+
+    fs.writeFileSync(holdFile, '');
+    assert.strictEqual(await s.line('depth 1 force'), 'Depth started: 1 game.');
+    const last = await pid();
+    await s.line('stop yes');
+    await s.exited;
+    assert.ok(await gone(last), 'the run outlived the server');
+    fs.rmSync(holdFile);
+}, { env: { FUME_DEPTH: depthStub } });
+
+forEachServer('depth says when it is not set up', async (s) => {
+    assert.strictEqual(await s.line('depth all'), 'Depth is not set up on this server. Run tools\\depth-setup.bat.');
+}, { env: { FUME_DEPTH: path.join(stubDir, 'no-such-tool.exe') } });
+
+const crashStub = path.join(stubDir, 'crash.js');
+fs.writeFileSync(crashStub, `process.stderr.write("Traceback\\nImportError: no numpy\\n"); process.exit(1);`);
+forEachServer('depth says why the tool failed', async (s) => {
+    await addGame(s, '1', 'Alpha');
+    await upload(s, '1', 'cover', 'good');
+    assert.strictEqual(await s.line('depth all'), 'Depth started: 1 game.');
+    assert.strictEqual(await depthDone(s), 'Depth failed: ImportError: no numpy');
+}, { env: { FUME_DEPTH: crashStub } });
+
+forEachServer('depth pushes the store once per run, also a stopped one', async (s) => {
+    for (const appid of ['1', '2', '3']) {
+        await addGame(s, appid, `Game ${appid}`);
+        await upload(s, appid, 'cover', 'good');
+    }
+    const ws = await connect(s, s.token);
+    let pushes = 0;
+    ws.on('message', (m) => { if (JSON.parse(m).type === 'store') pushes++; });
+    const settled = () => new Promise((r) => setTimeout(r, 300));
+    assert.strictEqual(await s.line('depth all'), 'Depth started: 3 games.');
+    assert.strictEqual(await depthDone(s), 'Done: 3 depth pictures.');
+    await settled();
+    assert.strictEqual(pushes, 1);
+
+    // The second game waits for the file to go, the first is already stored.
+    fs.writeFileSync(holdAfterFirst, '');
+    pushes = 0;
+    assert.strictEqual(await s.line('depth all force'), 'Depth started: 3 games.');
+    for (let i = 0; i < 100 && (await s.line('depth status')) !== 'Depth 2/3: Game 2'; i++) await settled();
+    await s.line('depth stop');
+    await settled();
+    assert.strictEqual(pushes, 1);
+    fs.rmSync(holdAfterFirst);
+    ws.close();
+}, { env: { FUME_DEPTH: depthStub } });
