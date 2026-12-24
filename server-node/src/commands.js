@@ -1,4 +1,5 @@
 'use strict';
+const os = require('os');
 const log = require('./log');
 const { saveSettings } = require('./config');
 
@@ -7,6 +8,20 @@ const HELP = `Commands:
   status                    port, games, users, connected clients
   games                     list the games
   users                     list the accounts
+  list games|users|players  the same, under one word
+  depots                    every game with kind, size and state
+  info <appid>              one game
+  hide <appid>              take a game out of the store
+  show <appid>              put it back
+  passwd <name> <password>  set a password and sign the account out
+  news [add <title> | <text>] [del <id>]
+  update [check|install]    show, look for or install a server update
+  netdiag                   what the server listens on
+  players                   connected clients
+  kick <name>               sign an account out and disconnect it
+  maintenance [on [message]|off]  pause game downloads
+  verify <appid|all> [quick]  check the depot files in the background
+  verify status|stop        how far it is, or end it
   approve <name>            approve a pending registration
   reject <name>             reject a pending registration
   ban <name>                ban an account
@@ -16,11 +31,14 @@ const HELP = `Commands:
   import                    add the games whose depot folder was copied in
   say <message>             send a message to every connected client
   loglevel [level]          show or set: ${log.LEVELS.join(', ')}
-  stop                      shut the server down`;
+  stop                      shut the server down (remote: stop yes)`;
 
+// Names come from players and admins: they must not add rows or steer the terminal.
+const CONTROLS = /[\x00-\x1f\x7f-\x9f]/g;
 const table = (rows) => {
-    const widths = rows.reduce((w, row) => row.map((cell, i) => Math.max(w[i] || 0, String(cell).length)), []);
-    return rows.map((row) => row.map((cell, i) => String(cell).padEnd(widths[i])).join('  ').trimEnd()).join('\n');
+    const cells = rows.map((row) => row.map((cell) => String(cell).replace(CONTROLS, ' ')));
+    const widths = cells.reduce((w, row) => row.map((cell, i) => Math.max(w[i] || 0, cell.length)), []);
+    return cells.map((row) => row.map((cell, i) => cell.padEnd(widths[i])).join('  ').trimEnd()).join('\n');
 };
 
 function createCommands(srv, { stop }) {
@@ -38,11 +56,128 @@ function createCommands(srv, { stop }) {
     };
     const pending = (action) => (user) => (user.status === 'pending' ? void action(user.id) : `${user.username} is not pending.`);
 
+    const game = (appid) => srv.depots().find((d) => d.appid === appid);
+    const onGame = (word, action) => (appid) => {
+        if (!appid) return `Usage: ${word} <appid>`;
+        const found = game(appid);
+        return found ? action(found) : `No such game: ${appid}`;
+    };
+    const state = (g) => (g.is_active ? 'active' : 'hidden');
+    const visibility = (word, on) => onGame(word, (g) => {
+        srv.setActive(g.appid, on);
+        return `${g.name} is ${on ? 'shown' : 'hidden'}.`;
+    });
+
+    const NEWS_USAGE = 'Usage: news | news add <title> | <text> | news del <id>';
+    const news = (rest) => {
+        const [, word = '', arg = ''] = /^(\S*)(?:\s+(.*))?$/.exec(rest);
+        if (!word) {
+            const rows = db.prepare('SELECT id,title,created_at,is_published FROM news ORDER BY created_at DESC, id DESC').all();
+            return rows.length
+                ? table(rows.map((n) => [n.id, new Date(n.created_at * 1000).toISOString().slice(0, 10), n.title, n.is_published ? 'published' : 'draft']))
+                : 'No news.';
+        }
+        if (word === 'add') {
+            const bar = arg.indexOf('|');
+            const title = arg.slice(0, bar).trim();
+            const body = arg.slice(bar + 1).trim();
+            if (bar < 0 || !title || !body) return 'Usage: news add <title> | <text>';
+            const id = db.prepare('INSERT INTO news (title,body,created_at,is_published) VALUES (?,?,?,1)').run(title, body, Date.now() / 1000 | 0).lastInsertRowid;
+            srv.pushNews();
+            return `Added news ${id}.`;
+        }
+        if (word === 'del' && arg) {
+            if (!db.prepare('DELETE FROM news WHERE id=?').run(arg).changes) return `No such news: ${arg}`;
+            srv.pushNews();
+            return 'Deleted.';
+        }
+        return NEWS_USAGE;
+    };
+    const version = () => {
+        const s = srv.updater.status();
+        return `Version ${s.current}. Available: ${s.available?.version ?? 'none'}.${s.error ? `\nLast error: ${s.error}` : ''}`;
+    };
+    const update = async (rest, source) => {
+        if (!rest) return version();
+        if (rest === 'check') {
+            await srv.updater.check();
+            return version();
+        }
+        if (rest !== 'install' && rest !== 'install yes') return 'Usage: update [check|install]';
+        if (source && rest !== 'install yes') return 'This restarts the server. To confirm: update install yes';
+        const target = srv.updater.status().available?.version;
+        try {
+            srv.updater.install().catch(() => {});
+        } catch (e) {
+            return e.message;
+        }
+        return `Installing ${target}.`;
+    };
+
+    const maintenance = (rest) => {
+        const [, word = '', message = ''] = /^(\S*)(?:\s+(.*))?$/.exec(rest);
+        if (word === 'on') srv.setMaintenance(message || 'Downloads are paused for maintenance.');
+        else if (word === 'off' && !message) srv.setMaintenance('');
+        else if (word) return 'Usage: maintenance [on [message]|off]';
+        return srv.maintenance() ? `Maintenance is on: ${srv.maintenance()}` : 'Maintenance is off.';
+    };
+
+    const verify = (rest) => {
+        const [what, flag, more] = rest.split(/\s+/);
+        if (what === 'status' && !flag) return srv.verify.status();
+        if (what === 'stop' && !flag) return srv.verify.stop();
+        if (!what || more || (flag && flag !== 'quick')) return 'Usage: verify <appid|all> [quick] | status | stop';
+        if (what !== 'all' && !game(what)) return `No such game: ${what}`;
+        return srv.verify.start(what === 'all' ? null : what, !!flag);
+    };
+
     const commands = {
         help: () => HELP,
+        verify,
+        maintenance,
+        news,
+        update,
+        netdiag: () => table([
+            ['HTTP', `0.0.0.0:${srv.port}`],
+            ['Addresses', Object.values(os.networkInterfaces()).flat().filter((a) => a.family === 'IPv4' && !a.internal).map((a) => a.address).join(', ') || 'none'],
+            ['Discovery', srv.discoveryPort ? `UDP ${srv.discoveryPort}` : 'off'],
+            ['Connected', srv.clientCount()],
+        ]),
+        list: (what) => (['games', 'users', 'players'].includes(what) ? commands[what]('') : 'Usage: list games|users|players'),
+        players: () => {
+            const rows = [...srv.players()].sort((a, b) => a.since - b.since);
+            const clock = (ms) => new Date(ms).toTimeString().slice(0, 5);
+            return rows.length ? table(rows.map((p) => [p.ip, p.name ?? '-', clock(p.since)])) : 'No players.';
+        },
+        kick: (name) => {
+            if (!name) return 'Usage: kick <name>';
+            const user = db.prepare('SELECT id,username FROM users WHERE username=?').get(name);
+            if (!user) return `No such user: ${name}`;
+            db.prepare('DELETE FROM sessions WHERE user_id=?').run(user.id);
+            const count = srv.disconnect(user.id);
+            log.info(`Console: ${user.username} is kicked`);
+            return `Kicked ${user.username} (${count} connections).`;
+        },
+        depots: () => {
+            const rows = srv.depots();
+            return rows.length ? table(rows.map((g) => [g.appid, g.kind, g.size_formatted, state(g)])) : 'No games.';
+        },
+        info: onGame('info', (g) => table([
+            ['App ID', g.appid], ['Name', g.name], ['Version', g.version], ['Kind', g.kind], ['Size', g.size_formatted], ['State', state(g)],
+        ])),
+        hide: visibility('hide', false),
+        show: visibility('show', true),
+        passwd: async (rest) => {
+            const [, name, password] = /^(\S*)(?:\s+(.+))?$/.exec(rest);
+            if (!name || !password) return 'Usage: passwd <name> <password>';
+            const result = await users.setPassword(name, password);
+            if (!result.success) return result.error;
+            log.info(`Console: ${name} has a new password`);
+            return `${name} has a new password.`;
+        },
         status: () => table([
             ['Port', srv.port], ['Games', count('depots')], ['Users', count('users')], ['Connected', srv.clientCount()],
-            ['Uptime', `${Math.floor(process.uptime() / 60)} min`], ['Log level', log.level()], ['Data dir', srv.dataDir],
+            ['Uptime', `${Math.floor(process.uptime() / 60)} min`], ['Log level', log.level()], ['Maintenance', srv.maintenance() ? 'on' : 'off'], ['Data dir', srv.dataDir],
         ]),
         games: () => {
             const rows = db.prepare('SELECT appid,name,version,is_active FROM depots ORDER BY name COLLATE NOCASE').all();
@@ -91,16 +226,31 @@ function createCommands(srv, { stop }) {
             }
             return `Log level: ${log.level()}`;
         },
-        stop: () => { stop(); return ''; },
+        stop: (rest, source, name) => {
+            if (!source) { stop(); return ''; }
+            if (rest !== 'yes') return `This shuts the server down. To confirm: ${name} yes`;
+            // Closing cuts every connection, so the reply leaves first.
+            source.after(stop);
+            return 'Server is stopping.';
+        },
     };
     commands.exit = commands.stop;
 
-    return async function run(line) {
+    async function dispatch(line, source) {
         const [, name, rest = ''] = /^\s*(\S*)(?:\s+(.*?))?\s*$/.exec(line);
         if (!name) return '';
         const key = name.toLowerCase();
+        if (source) log.info(`Console: ${source.admin} ran ${[key, rest.split(/\s+/)[0]].filter(Boolean).join(' ')}`);
         if (!Object.hasOwn(commands, key)) return `Unknown command "${name}". Type help.`;
-        return commands[key](rest);
+        return commands[key](rest, source, key);
+    }
+
+    // Typed and remote lines take turns.
+    let queue = Promise.resolve();
+    return function run(line, source) {
+        const reply = queue.then(() => dispatch(line, source)).then((out) => out && out.replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, ' '));
+        queue = reply.catch(() => {});
+        return reply;
     };
 }
 

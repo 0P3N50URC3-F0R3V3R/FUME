@@ -9,7 +9,6 @@ const readline = require('readline');
 const { createApp, initSchema } = require('./src/app');
 const { discoveryPortSetting, logLevelSetting, logFilesSetting } = require('./src/config');
 const { createServerUpdater } = require('./src/updates');
-const { createCommands } = require('./src/commands');
 const log = require('./src/log');
 
 const dataDir = process.env.DATA_DIR || path.join(__dirname, 'data');
@@ -86,14 +85,14 @@ function listen(app) {
     // SIGHUP is the console window being closed.
     for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(signal, stop);
 
-    const run = createCommands(app, { stop });
+    app.onStop(stop);
     const input = readline.createInterface({ input: process.stdin, output: process.stdout, prompt: '' });
     // In a terminal readline takes Ctrl+C for itself.
     input.on('SIGINT', stop);
     let queue = Promise.resolve();
     input.on('line', (line) => {
         queue = queue.then(async () => {
-            const reply = stopping ? '' : await run(line);
+            const reply = stopping ? '' : await app.console(line);
             if (reply) console.log(reply);
         }).catch((err) => log.error('Command failed:', err));
     });

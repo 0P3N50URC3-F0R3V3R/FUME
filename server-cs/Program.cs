@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net.NetworkInformation;
 using System.Net;
 using System.Net.Sockets;
 using System.Net.WebSockets;
@@ -120,7 +121,7 @@ public static class Program
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; Stop(); };
         AppDomain.CurrentDomain.ProcessExit += (_, _) => { if (Interlocked.Exchange(ref stopping, 1) == 0) try { app.Close().Wait(3000); } catch { } };
 
-        var run = new Commands(app, Stop);
+        app.OnStop = Stop;
         Console.WriteLine("Type \"help\" for the console commands.");
         _ = Task.Run(async () =>
         {
@@ -130,7 +131,7 @@ public static class Program
                 while ((line = await Console.In.ReadLineAsync()) != null)
                 {
                     if (Volatile.Read(ref stopping) == 1) continue;
-                    try { var reply = await run.Run(line); if (!string.IsNullOrEmpty(reply)) Console.WriteLine(reply); }
+                    try { var reply = await app.Cli.Run(line); if (!string.IsNullOrEmpty(reply)) Console.WriteLine(reply); }
                     catch (Exception e) { Log.Error("Command failed:", e); }
                 }
             }
@@ -143,13 +144,32 @@ public static class Program
 
 // ───────────────────────────── console commands ─────────────────────────────
 
+// A line that came over HTTP: who sent it, and how to run something once the reply is out.
+public sealed record Source(string Admin, Action<Action> After);
+
 public sealed class Commands(FumeApp srv, Action stop)
 {
+    // Typed and remote lines take turns.
+    readonly SemaphoreSlim turn = new(1, 1);
     static readonly string Help = $@"Commands:
   help                      this list
   status                    port, games, users, connected clients
   games                     list the games
   users                     list the accounts
+  list games|users|players  the same, under one word
+  depots                    every game with kind, size and state
+  info <appid>              one game
+  hide <appid>              take a game out of the store
+  show <appid>              put it back
+  passwd <name> <password>  set a password and sign the account out
+  news [add <title> | <text>] [del <id>]
+  update [check|install]    show, look for or install a server update
+  netdiag                   what the server listens on
+  players                   connected clients
+  kick <name>               sign an account out and disconnect it
+  maintenance [on [message]|off]  pause game downloads
+  verify <appid|all> [quick]  check the depot files in the background
+  verify status|stop        how far it is, or end it
   approve <name>            approve a pending registration
   reject <name>             reject a pending registration
   ban <name>                ban an account
@@ -159,10 +179,12 @@ public sealed class Commands(FumeApp srv, Action stop)
   import                    add the games whose depot folder was copied in
   say <message>             send a message to every connected client
   loglevel [level]          show or set: {string.Join(", ", Log.Levels)}
-  stop                      shut the server down";
+  stop                      shut the server down (remote: stop yes)".ReplaceLineEndings("\n");
 
     static string Table(List<string[]> rows)
     {
+        // Names come from players and admins: they must not add rows or steer the terminal.
+        rows = rows.Select(r => r.Select(c => Regex.Replace(c, @"[\x00-\x1f\x7f-\x9f]", " ")).ToArray()).ToList();
         var w = new int[rows.Max(r => r.Length)];
         foreach (var r in rows) for (int i = 0; i < r.Length; i++) w[i] = Math.Max(w[i], r[i].Length);
         return string.Join("\n", rows.Select(r => string.Join("  ", r.Select((c, i) => c.PadRight(w[i]))).TrimEnd()));
@@ -179,6 +201,90 @@ public sealed class Commands(FumeApp srv, Action stop)
         return $"{user.S("username")} is {done}.";
     }
 
+    static string State(Dictionary<string, object?> g) => (bool)g["is_active"]! ? "active" : "hidden";
+
+    string OnGame(string word, string appid, Func<Dictionary<string, object?>, string> action)
+    {
+        if (appid.Length == 0) return $"Usage: {word} <appid>";
+        var game = srv.AllDepots().FirstOrDefault(d => (string)d["appid"]! == appid);
+        return game == null ? $"No such game: {appid}" : action(game);
+    }
+
+    string Visibility(string word, string appid, bool on) => OnGame(word, appid, g =>
+    {
+        srv.SetActive(appid, on);
+        return $"{g["name"]} is {(on ? "shown" : "hidden")}.";
+    });
+
+    string News(string rest)
+    {
+        var m = Regex.Match(rest, @"^(\S*)(?:\s+(.*))?$");
+        var word = m.Groups[1].Value; var arg = m.Groups[2].Value;
+        if (word.Length == 0)
+        {
+            var rows = srv.Db.All("SELECT id,title,created_at,is_published FROM news ORDER BY created_at DESC, id DESC");
+            return rows.Count > 0 ? Table(rows.Select(n => new[] { $"{n.L("id")}", DateTimeOffset.FromUnixTimeSeconds(n.L("created_at")).ToString("yyyy-MM-dd"),
+                n.S("title"), n.L("is_published") != 0 ? "published" : "draft" }).ToList()) : "No news.";
+        }
+        if (word == "add")
+        {
+            var bar = arg.IndexOf('|');
+            var title = bar < 0 ? "" : arg[..bar].Trim(); var body = bar < 0 ? "" : arg[(bar + 1)..].Trim();
+            if (title.Length == 0 || body.Length == 0) return "Usage: news add <title> | <text>";
+            var id = srv.Db.Run("INSERT INTO news (title,body,created_at,is_published) VALUES (?,?,?,1)", title, body, Util.Now());
+            srv.PushNews();
+            return $"Added news {id}.";
+        }
+        if (word == "del" && arg.Length > 0)
+        {
+            if (srv.Db.One("SELECT 1 FROM news WHERE id=?", arg) == null) return $"No such news: {arg}";
+            srv.Db.Run("DELETE FROM news WHERE id=?", arg);
+            srv.PushNews();
+            return "Deleted.";
+        }
+        return "Usage: news | news add <title> | <text> | news del <id>";
+    }
+
+    string VersionLine()
+    {
+        var s = srv.Updater!.Status();
+        var available = s["available"] is Dictionary<string, object?> a ? $"{a["version"]}" : "none";
+        return $"Version {s["current"]}. Available: {available}.{(s["error"] is string e ? $"\nLast error: {e}" : "")}";
+    }
+
+    async Task<string> Update(string rest, Source? source)
+    {
+        if (rest.Length == 0) return VersionLine();
+        if (rest == "check") { await srv.Updater!.Check(); return VersionLine(); }
+        if (rest is not ("install" or "install yes")) return "Usage: update [check|install]";
+        if (source != null && rest != "install yes") return "This restarts the server. To confirm: update install yes";
+        var target = srv.Updater!.Status()["available"] is Dictionary<string, object?> a ? $"{a["version"]}" : "";
+        try { _ = srv.Updater!.Install().ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted); }
+        catch (UpdateException e) { return e.Message; }
+        return $"Installing {target}.";
+    }
+
+    static string NetDiag(FumeApp srv)
+    {
+        var addresses = NetworkInterface.GetAllNetworkInterfaces()
+            .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+            .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+            .Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork)
+            .Select(a => a.Address.ToString()).ToList();
+        return Table([["HTTP", $"0.0.0.0:{srv.Port}"], ["Addresses", addresses.Count > 0 ? string.Join(", ", addresses) : "none"],
+            ["Discovery", srv.DiscoveryPort != null ? $"UDP {srv.DiscoveryPort}" : "off"], ["Connected", srv.ClientCount.ToString()]]);
+    }
+
+    string Verify(string rest)
+    {
+        var parts = rest.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (parts is ["status"]) return srv.Verify.Status();
+        if (parts is ["stop"]) return srv.Verify.Stop();
+        if (parts is not ([_] or [_, "quick"])) return "Usage: verify <appid|all> [quick] | status | stop";
+        if (parts[0] != "all" && srv.AllDepots().All(d => (string)d["appid"]! != parts[0])) return $"No such game: {parts[0]}";
+        return srv.Verify.Start(parts[0] == "all" ? null : parts[0], parts.Length == 2);
+    }
+
     string? Pending(Row u, Action<object> a)
     {
         if (u.SN("status") != "pending") return $"{u.S("username")} is not pending.";
@@ -186,20 +292,80 @@ public sealed class Commands(FumeApp srv, Action stop)
         return null;
     }
 
-    public async Task<string> Run(string line)
+    public async Task<string> Run(string line, Source? source = null)
+    {
+        await turn.WaitAsync();
+        try { return await Dispatch(line, source) is { } reply ? Regex.Replace(reply, @"[\x00-\x09\x0b-\x1f\x7f-\x9f]", " ") : null!; }
+        finally { turn.Release(); }
+    }
+
+    async Task<string> Dispatch(string line, Source? source)
     {
         var m = Regex.Match(line, @"^\s*(\S*)(?:\s+(.*?))?\s*$", RegexOptions.Singleline);
         var name = m.Groups[1].Value; var rest = m.Groups[2].Success ? m.Groups[2].Value : "";
         if (name.Length == 0) return "";
         var db = srv.Db;
-        switch (name.ToLowerInvariant())
+        var key = name.ToLowerInvariant();
+        if (source != null)
+            Log.Info($"Console: {source.Admin} ran {string.Join(" ", new[] { key, Regex.Split(rest, @"\s+")[0] }.Where(p => p.Length > 0))}");
+        switch (key)
         {
             case "help": return Help;
+            case "verify": return Verify(rest);
+            case "maintenance":
+            {
+                var mm = Regex.Match(rest, @"^(\S*)(?:\s+(.*))?$");
+                var word = mm.Groups[1].Value; var message = mm.Groups[2].Value;
+                if (word == "on") srv.SetMaintenance(message.Length > 0 ? message : "Downloads are paused for maintenance.");
+                else if (word == "off" && message.Length == 0) srv.SetMaintenance("");
+                else if (word.Length > 0) return "Usage: maintenance [on [message]|off]";
+                return srv.Maintenance.Length > 0 ? $"Maintenance is on: {srv.Maintenance}" : "Maintenance is off.";
+            }
+            case "news": return News(rest);
+            case "update": return await Update(rest, source);
+            case "netdiag": return NetDiag(srv);
+            case "list":
+                return rest is "games" or "users" or "players" ? await Dispatch(rest, null) : "Usage: list games|users|players";
+            case "players":
+            {
+                var rows = srv.Players();
+                return rows.Count > 0 ? Table(rows.OrderBy(p => p.Since).Select(p => new[] { p.Ip, p.Name ?? "-", p.Since.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture) }).ToList()) : "No players.";
+            }
+            case "kick":
+            {
+                if (rest.Length == 0) return "Usage: kick <name>";
+                var user = db.One("SELECT id,username FROM users WHERE username=?", rest);
+                if (user == null) return $"No such user: {rest}";
+                db.Run("DELETE FROM sessions WHERE user_id=?", user["id"]);
+                var count = srv.Disconnect(user.L("id"));
+                Log.Info($"Console: {user.S("username")} is kicked");
+                return $"Kicked {user.S("username")} ({count} connections).";
+            }
+            case "depots":
+            {
+                var rows = srv.AllDepots();
+                return rows.Count > 0 ? Table(rows.Select(g => new[] { $"{g["appid"]}", $"{g["kind"]}", $"{g["size_formatted"]}", State(g) }).ToList()) : "No games.";
+            }
+            case "info":
+                return OnGame("info", rest, g => Table([["App ID", $"{g["appid"]}"], ["Name", $"{g["name"]}"], ["Version", $"{g["version"]}"],
+                    ["Kind", $"{g["kind"]}"], ["Size", $"{g["size_formatted"]}"], ["State", State(g)]]));
+            case "hide": return Visibility("hide", rest, false);
+            case "show": return Visibility("show", rest, true);
+            case "passwd":
+            {
+                var mm = Regex.Match(rest, @"^(\S*)(?:\s+(.+))?$");
+                var uname = mm.Groups[1].Value;
+                if (uname.Length == 0 || !mm.Groups[2].Success) return "Usage: passwd <name> <password>";
+                var r = await srv.Users.SetPassword(uname, mm.Groups[2].Value);
+                if (!r.success) return r.error!;
+                Log.Info($"Console: {uname} has a new password");
+                return $"{uname} has a new password.";
+            }
             case "status":
                 return Table([["Port", srv.Port.ToString()], ["Games", db.Count("SELECT COUNT(*) AS n FROM depots").ToString()],
                     ["Users", db.Count("SELECT COUNT(*) AS n FROM users").ToString()], ["Connected", srv.ClientCount.ToString()],
                     ["Uptime", $"{(int)(DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMinutes} min"],
-                    ["Log level", Log.Level], ["Data dir", srv.DataDir]]);
+                    ["Log level", Log.Level], ["Maintenance", srv.Maintenance.Length > 0 ? "on" : "off"], ["Data dir", srv.DataDir]]);
             case "games":
             {
                 var rows = db.All("SELECT appid,name,version,is_active FROM depots ORDER BY name COLLATE NOCASE");
@@ -256,8 +422,11 @@ public sealed class Commands(FumeApp srv, Action stop)
                 return $"Log level: {Log.Level}";
             case "stop":
             case "exit":
-                stop();
-                return "";
+                if (source == null) { stop(); return ""; }
+                if (rest != "yes") return $"This shuts the server down. To confirm: {key} yes";
+                // Closing cuts every connection, so the reply leaves first.
+                source.After(stop);
+                return "Server is stopping.";
             default: return $"Unknown command \"{name}\". Type help.";
         }
     }
@@ -274,10 +443,33 @@ public sealed class FumeApp
     public readonly Db Db;
     public readonly Users Users;
     public UpdateManager? Updater;
+    public Commands Cli { get; private set; } = null!;
+    public Action? OnStop;
     public (string Mode, string Prerelease) UpdateSources;
     public int Port { get; private set; }
     public int? DiscoveryPort { get; private set; }
     public int ClientCount => sockets.Count;
+    // Archives being sent: maintenance cuts them.
+    readonly ConcurrentDictionary<HttpContext, byte> archives = new();
+    public string Maintenance => settings.Maintenance;
+    public VerifyJob Verify { get; private set; } = null!;
+    public void SetMaintenance(string message)
+    {
+        Config.SaveSettings(DataDir, new() { ["maintenance"] = message });
+        settings.Maintenance = message;
+        if (message.Length == 0) return;
+        Broadcast(message);
+        foreach (var c in archives.Keys) { try { c.Abort(); } catch { } }
+    }
+    public sealed record Player(long? UserId, string? Name, string Ip, DateTime Since);
+    readonly ConcurrentDictionary<WebSocket, Player> players = new();
+    public List<Player> Players() => players.Values.ToList();
+    public int Disconnect(long userId)
+    {
+        var theirs = players.Where(p => p.Value.UserId == userId).Select(p => p.Key).ToList();
+        foreach (var ws in theirs) ws.Abort();
+        return theirs.Count;
+    }
 
     readonly Config config;
     readonly LiveSettings settings = new();
@@ -295,6 +487,8 @@ public sealed class FumeApp
 
     readonly Dictionary<string, RateLimiter> authLimits = new() { ["login"] = new(30, 60_000), ["register"] = new(30, 60_000) };
     readonly LoginGuard loginGuard = new();
+    // Each registration from outside waits for an admin, so an outsider gets few.
+    readonly RateLimiter outsideRegistrations = new(5, 60 * 60_000), imageLimit = new(600, 60_000);
     readonly RateLimiter chatLimit = new(120, 60_000), attachLimit = new(20, 60_000), savesLimit = new(120, 60_000);
 
     FumeApp(string dataDir, Config cfg)
@@ -319,6 +513,7 @@ public sealed class FumeApp
 
         settings.Registration = cfg.Registration;
         settings.LanChat = cfg.LanChat;
+        settings.Maintenance = cfg.Maintenance;
         saves = new UserSaves(Db, dataDir, cfg.SaveMaxUploadMb, cfg.SaveMaxAccountMb, cfg.SaveMaxTotalMb);
         profiles = new Profiles(Db, dataDir);
         Users = new Users(Db, settings, id => { saves.RemoveUser(id); profiles.RemoveUser(id); });
@@ -339,8 +534,19 @@ public sealed class FumeApp
         {
             k.AddServerHeader = false;
             k.Limits.MaxRequestBodySize = null;
+            k.Limits.MaxConcurrentConnections = 1000;
             k.Limits.KeepAliveTimeout = TimeSpan.FromSeconds(120);
-            k.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(60);
+            k.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(15);
+            // Strangers share what the LAN leaves, and no one of them takes much of it.
+            k.ConfigureEndpointDefaults(o => o.Use(next => async connection =>
+            {
+                var peer = (connection.RemoteEndPoint as IPEndPoint)?.Address;
+                if (NetGuard.IsLanAddress(peer) || NetGuard.IsProxy(peer, cfg.TrustedProxy)) { await next(connection); return; }
+                var ip = peer?.ToString() ?? "unknown";
+                if (!strangerCap.Take(ip)) return;
+                try { await next(connection); }
+                finally { strangerCap.Free(ip); }
+            }));
             k.RequestHeaderEncodingSelector = _ => Encoding.UTF8;
         });
         web = builder.Build();
@@ -351,6 +557,8 @@ public sealed class FumeApp
         var cfg = Config.Load(dataDir);
         Log.SetLevel(cfg.LogLevel);
         var app = new FumeApp(dataDir, cfg);
+        app.Cli = new Commands(app, () => app.OnStop?.Invoke());
+        app.Verify = new VerifyJob(app.DataDir, Console.WriteLine);
         await app.Start(port, discoveryPort);
         return app;
     }
@@ -435,6 +643,8 @@ public sealed class FumeApp
         var m = Regex.Match(c.Request.Headers.Authorization.ToString(), @"^Bearer (\S+)$", RegexOptions.IgnoreCase);
         return m.Success ? m.Groups[1].Value : null;
     }
+    bool Trusted(HttpContext c) => NetGuard.Trusted(c, config.Anonymous);
+
     Users.SessionUser? SessionOf(HttpContext c)
     {
         var t = Bearer(c);
@@ -485,6 +695,16 @@ public sealed class FumeApp
     List<Dictionary<string, object?>> ActiveDepots(bool nocase = false) =>
         Db.All(nocase ? "SELECT * FROM depots WHERE is_active=1 ORDER BY name COLLATE NOCASE" : "SELECT * FROM depots WHERE is_active=1 ORDER BY name").Select(DepotRow).ToList();
 
+    public List<Dictionary<string, object?>> AllDepots() =>
+        Db.All("SELECT * FROM depots ORDER BY name COLLATE NOCASE").Select(DepotRow).ToList();
+
+    public void SetActive(string appid, bool on)
+    {
+        Db.Run("UPDATE depots SET is_active=? WHERE appid=?", on ? 1 : 0, appid);
+        Log.Info($"Game changed: {appid}");
+        GameChanged(appid);
+    }
+
     // ── websocket ──
 
     static byte[] Msg(string type, object? data, bool ts = true)
@@ -515,7 +735,7 @@ public sealed class FumeApp
     }
     void WsBroadcast(string type, object? data) => Send(Msg(type, data));
     void PushStoreUpdate() => WsBroadcast("store", ActiveDepots());
-    void PushNews() => WsBroadcast("news", PublishedNews());
+    public void PushNews() => WsBroadcast("news", PublishedNews());
     List<Row> PublishedNews() => Db.All("SELECT * FROM news WHERE is_published=1 ORDER BY created_at DESC LIMIT 20");
 
     public int Broadcast(string message) =>
@@ -530,7 +750,28 @@ public sealed class FumeApp
                 || (Uri.TryCreate(origin, UriKind.Absolute, out var u2) && u2.IsDefaultPort && u2.Host == c.Request.Host.Host && !c.Request.Host.Port.HasValue);
             if (!same) { c.Response.StatusCode = 401; return; }
         }
+        // A token that does not check out leaves the socket anonymous.
+        var user = SessionOf(c);
+        if (user == null && !Trusted(c)) { c.Response.StatusCode = 401; return; }
+        var ip = Ip(c);
+        if (!socketCap.Take(ip)) { c.Response.StatusCode = 401; return; }
+        try
+        {
+            await Serve(c, user, ip);
+        }
+        finally { socketCap.Free(ip); }
+    }
+
+    readonly AddressCap socketCap = new(32, 500), strangerCap = new(64, 800);
+    // Signed-in sockets by token, rechecked so a ban, sign-out or expiry also ends them.
+    readonly ConcurrentDictionary<WebSocket, string> socketTokens = new();
+    Timer? sessionRecheck;
+
+    async Task Serve(HttpContext c, Users.SessionUser? user, string ip)
+    {
         using var ws = await c.WebSockets.AcceptWebSocketAsync();
+        players[ws] = new Player(user?.Id, user?.Username, ip, DateTime.Now);
+        if (user != null && Bearer(c) is { } token) socketTokens[ws] = token;
         sockets[ws] = new SemaphoreSlim(1, 1);
         try
         {
@@ -551,6 +792,8 @@ public sealed class FumeApp
         finally
         {
             sockets.TryRemove(ws, out _);
+            players.TryRemove(ws, out _);
+            socketTokens.TryRemove(ws, out _);
             try { if (ws.State is WebSocketState.Open or WebSocketState.CloseReceived) await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None); } catch { }
         }
     }
@@ -593,9 +836,17 @@ public sealed class FumeApp
 
     async Task Start(int port, int discoveryPort)
     {
-        web.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
+        // A client that vanished without closing is only found by asking.
+        var beat = TimeSpan.FromMilliseconds(int.TryParse(Environment.GetEnvironmentVariable("FUME_WS_BEAT_MS"), out var ms) && ms > 0 ? ms : 30_000);
+        sessionRecheck = new Timer(_ =>
+        {
+            foreach (var (ws, token) in socketTokens)
+                try { if (Users.SessionUserOf(token) == null) ws.Abort(); } catch { }
+        }, null, beat, beat);
+        web.UseWebSockets(new WebSocketOptions { KeepAliveInterval = beat, KeepAliveTimeout = beat });
         web.Use(async (c, next) =>
         {
+            if (NetGuard.ProxiedAddress(c, config.TrustedProxy) is { } real) c.Connection.RemoteIpAddress = real;
             var method = c.Request.Method; var url = c.Request.Path + c.Request.QueryString; var ip = Ip(c);
             try { await next(); }
             catch (HttpError e) when (!c.Response.HasStarted) { await Fail(c, e.Status, e.Message); }
@@ -645,7 +896,7 @@ public sealed class FumeApp
                 catch (OperationCanceledException) { return; }
                 catch (ObjectDisposedException) { return; }
                 catch { continue; }
-                if (r.Buffer.Length > 512 || !IsProbe(r.Buffer) || replies.Take(r.RemoteEndPoint.Address.ToString()) != 0) continue;
+                if (!NetGuard.IsLanAddress(r.RemoteEndPoint.Address) || r.Buffer.Length > 512 || !IsProbe(r.Buffer) || replies.Take(r.RemoteEndPoint.Address.ToString()) != 0) continue;
                 try { await sock.SendAsync(reply, r.RemoteEndPoint); } catch (Exception e) { Log.Warn($"LAN discovery (UDP {port}): {e.Message}"); }
             }
         });
@@ -664,7 +915,9 @@ public sealed class FumeApp
 
     public async Task Close()
     {
+        Verify?.Kill();
         sessionSweep.Dispose();
+        sessionRecheck?.Dispose();
         cts.Cancel();
         udp?.Dispose();
         foreach (var ws in sockets.Keys) { try { ws.Abort(); } catch { } }
@@ -693,6 +946,7 @@ public sealed class FumeApp
 
         web.MapGet("/data/depots/{appid}/images/{file}", async c =>
         {
+            if (!Trusted(c) && imageLimit.Take(Ip(c)) is var wait && wait != 0) { await TooMany(c, wait); return; }
             var appid = RV(c, "appid"); var file = RV(c, "file");
             if (!Util.SafeAppid(appid) || !Util.SafeImageName(file) || file.StartsWith('.')
                 || !Db.Any("SELECT 1 FROM depots WHERE appid=? AND is_active=1", appid)) { await NotFound(c); return; }
@@ -732,15 +986,32 @@ public sealed class FumeApp
         if (action.Length == 0) action = J.AsString(J.Get(body, "action")) ?? "";
         var ip = Ip(c);
 
+        if (action is not ("ping" or "login" or "register" or "session" or "logout") && !Trusted(c) && SessionOf(c) == null)
+        {
+            await Fail(c, 401, "Sign in required");
+            return;
+        }
+
+        var paused = settings.Maintenance;
+        if (paused.Length > 0 && action is "manifest" or "filelist" or "chunk" or "download")
+        {
+            await Reply(c, 503, new Dictionary<string, object?> { ["success"] = false, ["maintenance"] = true, ["error"] = paused });
+            return;
+        }
+
         switch (action)
         {
             case "ping":
-                await Reply(c, 200, new Dictionary<string, object?>
+            {
+                var pong = new Dictionary<string, object?>
                 {
                     ["success"] = true, ["status"] = "ok", ["app"] = "FUME", ["version"] = "2.0.0", ["time"] = Util.Now(),
-                    ["node"] = true, ["server_id"] = config.ServerId, ["lan_chat"] = settings.LanChat,
-                });
+                    ["node"] = true, ["server_id"] = config.ServerId, ["lan_chat"] = settings.LanChat && Trusted(c),
+                };
+                if (!Trusted(c)) pong["sign_in"] = true;
+                await Reply(c, 200, pong);
                 return;
+            }
 
             case "store":
             case "depot_list":
@@ -809,7 +1080,9 @@ public sealed class FumeApp
                     start = r.Item1; count = r.Item2 - r.Item1 + 1;
                 }
                 c.Response.ContentLength = count;
+                archives[c] = 0;
                 try { await c.Response.SendFileAsync(filePath, start, count, c.RequestAborted); } catch { c.Abort(); }
+                finally { archives.TryRemove(c, out _); }
                 return;
             }
 
@@ -854,11 +1127,13 @@ public sealed class FumeApp
             case "register":
             {
                 var user = J.AsString(J.Get(body, "username"));
-                var wait = action == "login" ? loginGuard.RetryAfter(ip, user) : 0;
+                var local = Trusted(c);
+                var wait = action == "login" ? loginGuard.RetryAfter(ip, user, local) : 0;
                 if (wait == 0) wait = authLimits[action].Take(ip);
                 if (wait != 0) { await TooMany(c, wait); return; }
-                var result = action == "login" ? await Users.Login(body) : await Users.Register(body);
-                if (action == "login" && result.TryGetValue("error", out var err) && (string?)err == "Invalid credentials") loginGuard.Fail(ip, user);
+                if (action == "register" && !local && outsideRegistrations.Take(ip) is var hold && hold != 0) { await TooMany(c, hold); return; }
+                var result = action == "login" ? await Users.Login(body, ip) : await Users.Register(body, local);
+                if (action == "login" && result.TryGetValue("error", out var err) && (string?)err == "Invalid credentials") loginGuard.Fail(ip, user, local);
                 await Reply(c, 200, result);
                 return;
             }
@@ -1029,7 +1304,7 @@ public sealed class FumeApp
     {
         async Task<bool> ChatAuth(HttpContext c)
         {
-            if (settings.LanChat || SessionOf(c) != null) return true;
+            if ((settings.LanChat && Trusted(c)) || SessionOf(c) != null) return true;
             await Fail(c, 401, "Unauthorized");
             return false;
         }
@@ -1072,8 +1347,10 @@ public sealed class FumeApp
 
         web.MapGet("/attachments/{filename}", async c =>
         {
-            var fp = Path.Combine(attachmentsDir, Path.GetFileName(RV(c, "filename")));
-            if (!File.Exists(fp)) { await NotFound(c); return; }
+            var name = Path.GetFileName(RV(c, "filename"));
+            var fp = Path.Combine(attachmentsDir, name);
+            // Only uploaded names, which also keeps out Windows device names and streams.
+            if (!Db.Any("SELECT 1 FROM chat_attachments WHERE filename=?", name) || !File.Exists(fp)) { await NotFound(c); return; }
             foreach (var (k, v) in InertHeaders) c.Response.Headers[k] = v;
             c.Response.Headers.ContentDisposition = "attachment";
             Mime.TryGetContentType(fp, out var ct);
@@ -1495,6 +1772,15 @@ public sealed class FumeApp
             foreach (var r in rows) try { File.Delete(Path.Combine(attachmentsDir, Path.GetFileName(r.S("filename")))); } catch { }
             Db.Run("DELETE FROM chat_attachments");
             await Ok(c, new() { ["count"] = rows.Count });
+        });
+
+        Route("POST", "/console", Json10, async (c, b) =>
+        {
+            var v = J.Get(b, "line");
+            var line = v is { ValueKind: JsonValueKind.String } s ? s.GetString()! : null;
+            if (line == null || line.IndexOfAny(['\r', '\n']) >= 0) { await Fail(c, 400, "line must be one line of text"); return; }
+            var source = new Source(SessionOf(c)!.Username, run => c.Response.OnCompleted(() => { _ = Task.Run(run); return Task.CompletedTask; }));
+            await Ok(c, new() { ["output"] = await Cli.Run(line, source) });
         });
 
         Route("POST", "/broadcast", Json10, async (c, b) =>

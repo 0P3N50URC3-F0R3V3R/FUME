@@ -294,6 +294,52 @@ public static class ApiChat
             return Result.OfJson(new { success = true, servers = await Discover.Run(targets) });
         });
 
+        r.Add(["POST"], "/api/ping.php", async c =>
+        {
+            if (c.User == null) return NotAuth();
+            var target = c.Field("target").Trim();
+            var ip = IsIPv4(target) ? target
+                : c.Db.One("SELECT ip_address FROM lan_players WHERE persona_name = ? OR username = ? ORDER BY last_seen DESC", target, target)?.S("ip_address") ?? "";
+            if (!IsIPv4(ip)) return Err(400, "Unknown target");
+            try
+            {
+                var times = new List<long>();
+                using var ping = new System.Net.NetworkInformation.Ping();
+                for (var i = 0; i < 4; i++)
+                {
+                    var reply = await ping.SendPingAsync(System.Net.IPAddress.Parse(ip), 1000);
+                    if (reply.Status == System.Net.NetworkInformation.IPStatus.Success) times.Add(reply.RoundtripTime);
+                }
+                var n = times.Count;
+                return Result.OfJson(new
+                {
+                    success = true, ip, sent = 4, received = n,
+                    min = n > 0 ? times.Min() : (long?)null, avg = n > 0 ? (long?)Math.Round(times.Average()) : null, max = n > 0 ? times.Max() : (long?)null,
+                });
+            }
+            catch (Exception e) { Log.Error("api/ping: " + e.Message); return Err(500, e.Message); }
+        });
+
+        r.Add(["GET"], "/api/netdiag.php", async c =>
+        {
+            if (c.User == null) return NotAuth();
+            var url = c.Svc.Remote?.Url ?? "";
+            var t0 = Environment.TickCount64;
+            var online = url != "" && await GameSync.RemoteGet(c.Svc, "/api.php?action=ping", 3000) != null;
+            var latency = Environment.TickCount64 - t0;
+            var targets = Ips(c.User.SN("vpn_ips")).Distinct().ToList();
+            var addresses = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+                .Where(i => i.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up && i.NetworkInterfaceType != System.Net.NetworkInformation.NetworkInterfaceType.Loopback)
+                .SelectMany(i => i.GetIPProperties().UnicastAddresses)
+                .Where(a => a.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+                .Select(a => a.Address.ToString()).ToList();
+            var players = c.Db.All("SELECT 1 FROM lan_players WHERE last_seen >= ?", Util.Now() - 30).Count;
+            return Result.OfJson(new { success = true, addresses, server = new { url, online, latency_ms = latency }, discovered = await Discover.Run(targets), players });
+        });
+
+        // Four numbers only: IPAddress.TryParse also takes "1" and "0x7f.1".
+        static bool IsIPv4(string s) => System.Text.RegularExpressions.Regex.IsMatch(s, @"^((25[0-5]|2[0-4]\d|1?\d?\d)(\.|$)){4}(?<!\.)$");
+
         Any(r, "gbe_event", c =>
         {
             if (c.Method != "POST") return new Result { Status = 405 };

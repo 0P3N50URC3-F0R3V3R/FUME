@@ -1,7 +1,7 @@
 'use strict';
 
 const { settingGet, settingSet } = require('../core/db');
-const { phpInt, isObject, validDepots } = require('../core/functions');
+const { refusalMessage, phpInt, isObject, validDepots } = require('../core/functions');
 const { NOT_AUTH, remoteGet, serverUrl } = require('./_util');
 
 function decodeCache(data) {
@@ -46,7 +46,8 @@ async function storeList(ctx) {
       if (stale !== '') {
         return { json: { success: true, online: false, stale: true, games: mark(decodeCache(stale)) } };
       }
-      return { json: { success: false, online: false, error: 'Server unreachable' } };
+      const res = await ctx.services?.remote?.request?.('/api.php?action=depot_list');
+      return { json: { success: false, online: false, error: (res && (await refusalMessage(res))) || 'Server unreachable' } };
     }
     if (!isObject(body) && !Array.isArray(body)) {
       return { json: { success: false, online: false, error: 'Bad response' } };

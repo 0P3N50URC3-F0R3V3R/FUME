@@ -9,13 +9,12 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
-const { spawn, spawnSync } = require('node:child_process');
+const { spawn } = require('node:child_process');
 const { runTool } = require('./helpers/depots');
+const { buildServer } = require('./helpers/cs-build');
 
-const CSPROJ = path.join(__dirname, '..', '..', 'server-cs', 'FumeServer.csproj');
 const CHUNK_SIZE = 8 * 1024 * 1024;
 const APPID = '2020860';
-const BUILD_MS = 5 * 60 * 1000;
 const START_MS = 60 * 1000;
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `fume-${name}-`));
@@ -28,14 +27,6 @@ const FILES = [
     { path: 'empty.txt', data: Buffer.alloc(0), zstd: false },
 ];
 const DIRS = ['saves'];
-
-function buildServer(outDir) {
-    const probe = spawnSync('dotnet', ['--version'], { encoding: 'utf8' });
-    if (probe.error || probe.status !== 0) return { reason: 'dotnet is not installed' };
-    const r = spawnSync('dotnet', ['build', CSPROJ, '-c', 'Debug', '-o', outDir, '--nologo', '-v', 'q', '-nodeReuse:false', '-p:UseSharedCompilation=false'], { encoding: 'utf8', timeout: BUILD_MS });
-    if (r.error || r.status !== 0) return { reason: `server-cs did not build (${r.error?.code ?? r.status}): ${`${r.stdout}${r.stderr}`.trim().split(/\r?\n/).slice(-3).join(' | ')}` };
-    return { dll: path.join(outDir, 'FumeServer.dll') };
-}
 
 // Port 0 lets the system pick one; the server says which. Discovery off, so no UDP port is taken.
 function start(dll, dataDir) {
@@ -94,7 +85,7 @@ test('a depot written by the C# server scans clean and is listed', async (t) => 
     const work = tmp('cs');
     let server;
     try {
-        const built = buildServer(path.join(work, 'bin'));
+        const built = await buildServer(path.join(work, 'bin'));
         if (!built.dll) return t.skip(`no C# depot test: ${built.reason}`);
         const dataDir = path.join(work, 'data');
         server = start(built.dll, dataDir);

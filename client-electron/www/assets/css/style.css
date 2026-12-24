@@ -775,6 +775,7 @@ body:has(> #fume-backdrop) {
     color: #acdbf5;
     white-space: pre-wrap;
 }
+.fume-console-output div { white-space: pre-wrap; }
 .fume-console-output .line-info  { color: #acdbf5; }
 .fume-console-output .line-warn  { color: var(--yellow); }
 .fume-console-output .line-error { color: var(--red); }

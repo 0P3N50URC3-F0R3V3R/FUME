@@ -28,6 +28,7 @@ public sealed class ServerAccount
         session = Load();
         LoadKnown();
         if (session != null && !known.ContainsKey(session.Url)) known[session.Url] = session;
+        remote.SetAuth(AuthHeaders, () => Call("/api.php?action=session"));
     }
 
     static string Seal(string s) => Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(s), null, DataProtectionScope.CurrentUser));
@@ -60,9 +61,11 @@ public sealed class ServerAccount
     void Save(Session? next)
     {
         if (next != null) known[next.Url] = next; else if (session != null) known.Remove(session.Url);
+        var changed = session?.Token != next?.Token;
         session = next;
         db.Set(Setting, next != null ? ToJson(next).ToJsonString() : "");
         db.Set(Known, new JsonArray(known.Values.Select(s => (JsonNode)ToJson(s)).ToArray()).ToJsonString());
+        if (changed) remote.Reconnect();
     }
 
     string LocalUserId() => db.Get("session_user_id", "");

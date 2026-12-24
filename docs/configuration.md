@@ -47,6 +47,9 @@ Created with defaults at the first start. Edit it with the server stopped, excep
 | `lanChat` | `true` | Allow chat logging and attachments without a server sign-in. |
 | `discovery_port` | `47586` | UDP port answering "Find server". |
 | `server_name` | none | Name shown by Find server. |
+| `anonymous` | `lan` | Who may use the server without signing in: `lan`, `all` or `none`. An unknown value means `none`. |
+| `trusted_proxy` | none | IP address, or array of them, of an HTTPS proxy on another machine. Its `X-Forwarded-For` then names the caller for limits and logs. A proxy on the server machine needs no entry. |
+| `maintenance` | none | While set, game downloads answer 503 with this message. The console command `maintenance` writes it. |
 | `log_level` | `info` | `error`, `warn`, `info` or `debug`. |
 | `save_max_upload_mb` | `256` | Largest single server save. |
 | `save_max_account_mb` | `1024` | Server saves per account. |

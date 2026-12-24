@@ -139,7 +139,11 @@ function loadConfig(dataDir) {
     if (flag(cfg.update_prerelease) === null) log.warn('config.json: update_prerelease must be 0 or 1; using 0');
     return {
         log_level: logLevel,
+        maintenance: typeof cfg.maintenance === 'string' ? cfg.maintenance : '',
         registration, lanChat: cfg.lanChat === true,
+        trusted_proxy: [].concat(cfg.trusted_proxy ?? []).filter((ip) => typeof ip === 'string'),
+        // An unknown value asks everyone to sign in.
+        anonymous: cfg.anonymous === undefined ? 'lan' : ['lan', 'all'].includes(cfg.anonymous) ? cfg.anonymous : 'none',
         discovery_port: cfg.discovery_port, server_name: cfg.server_name,
         attachment_max_total_mb: quota, server_id: cfg.server_id,
         ...saveLimits,

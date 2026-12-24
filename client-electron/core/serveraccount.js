@@ -50,9 +50,11 @@ function createServerAccount({ db, remote, secrets = null }) {
   function save(next) {
     if (next) known.set(next.url, next);
     else if (session) known.delete(session.url);
+    const changed = session?.token !== next?.token;
     session = next;
     settingSet(db, SETTING, next && secrets ? JSON.stringify(sealed(next)) : '');
     if (secrets) settingSet(db, KNOWN, JSON.stringify([...known.values()].map(sealed)));
+    if (changed) remote.reconnect?.();
   }
 
   const localUserId = () => String(settingGet(db, 'session_user_id', ''));
@@ -102,6 +104,10 @@ function createServerAccount({ db, remote, secrets = null }) {
     }
     return { status: r.status, data: data && typeof data === 'object' ? data : {} };
   }
+
+  // Any signed call finds out the session has ended, and call() then signs in again.
+  let renewing = null;
+  const renew = () => (renewing ??= call('/api.php?action=session').finally(() => { renewing = null; }));
 
   // The raw response of a signed-in request, for bodies too large for call(). null when unreachable.
   const download = (path, { signal } = {}) => remote.request(path, { headers: authHeaders(), signal, timeout_ms: TIMEOUT_MS });
@@ -159,7 +165,9 @@ function createServerAccount({ db, remote, secrets = null }) {
     return true;
   }
 
-  return { call, download, authHeaders, signIn, register, signOut, refresh, status, list, switchTo };
+  remote.setAuth?.(authHeaders, renew);
+
+  return { call, download, authHeaders, renew, signIn, register, signOut, refresh, status, list, switchTo };
 }
 
 module.exports = { createServerAccount };

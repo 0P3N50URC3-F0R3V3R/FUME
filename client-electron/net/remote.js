@@ -45,6 +45,12 @@ function createRemote({ db, push, fetchImpl, WebSocketImpl, intervals } = {}) {
   let wsConnected = false;
   let ws = null;
   let reconnectTimer = null;
+  // Who the socket is for: set by the server account. `attempt` drops a connect that was overtaken.
+  let auth = () => ({});
+  // Signs in again when the server has ended the session; `renewing` is shared by everyone who noticed.
+  let renew = () => {};
+  let renewing = null;
+  let attempt = 0;
   let storeTimer = null;
   let newsTimer = null;
   let stopped = false;
@@ -75,6 +81,8 @@ function createRemote({ db, push, fetchImpl, WebSocketImpl, intervals } = {}) {
 
   let checkedAt = 0;
   let chatOpen = true;
+  // The server says so to callers it does not take to be on the LAN.
+  let signInNeeded = false;
   let checking = null;
   let mismatch = null; // { url, pinned, seen } while the server at this URL is not the pinned one
 
@@ -107,6 +115,7 @@ function createRemote({ db, push, fetchImpl, WebSocketImpl, intervals } = {}) {
     if (!ping || ping.success !== true) return !pinned;
     checkedAt = Date.now();
     chatOpen = ping.lan_chat !== false;
+    signInNeeded = ping.sign_in === true;
     const seen = isServerId(ping.server_id) ? ping.server_id : '';
     if (pinned && seen !== pinned) {
       setMismatch({ url, pinned, seen });
@@ -136,7 +145,15 @@ function createRemote({ db, push, fetchImpl, WebSocketImpl, intervals } = {}) {
     inflight.add(ctrl);
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
-      const r = await doFetch(url, { ...init, signal: ctrl.signal });
+      const send = () => {
+        const sent = trusted ? init : signed(url, init);
+        return doFetch(url, { ...sent, signal: ctrl.signal }).then((r) => ({ r, added: sent !== init }));
+      };
+      let { r, added } = await send();
+      if (r.status === 401 && added) {
+        await renewSession();
+        ({ r } = await send());
+      }
       if (!r.ok) return null;
       return await parse(r);
     } catch {
@@ -146,6 +163,22 @@ function createRemote({ db, push, fetchImpl, WebSocketImpl, intervals } = {}) {
       clearTimeout(timer);
       inflight.delete(ctrl);
     }
+  }
+
+  function renewSession() {
+    renewing ??= Promise.resolve()
+      .then(renew)
+      .catch(() => {})
+      .finally(() => {
+        renewing = null;
+      });
+    return renewing;
+  }
+
+  // Sent only when the server demands it, and only to the server. A caller with its own sign-in handles its own 401.
+  function signed(url, init) {
+    const headers = signInNeeded && !init.headers?.Authorization && originOf(url) === originOf(baseUrl) ? auth() : {};
+    return headers.Authorization ? { ...init, headers: { ...headers, ...init.headers }, redirect: 'error' } : init;
   }
 
   const parseJson = async (r) => {
@@ -184,7 +217,13 @@ function createRemote({ db, push, fetchImpl, WebSocketImpl, intervals } = {}) {
     const timer = setTimeout(() => connectCtrl.abort(), timeout_ms || DEFAULT_TIMEOUT);
     const sig = signal ? AbortSignal.any([signal, connectCtrl.signal]) : connectCtrl.signal;
     try {
-      return await doFetch(baseUrl + path, { method, headers, body, signal: sig, ...redirectRule(headers) });
+      const init = { method, headers, body, signal: sig, ...redirectRule(headers) };
+      const sent = signed(baseUrl + path, init);
+      const r = await doFetch(baseUrl + path, sent);
+      // A stream is used up by the first try.
+      if (r.status !== 401 || sent === init || typeof body?.pipe === 'function') return r;
+      await renewSession();
+      return await doFetch(baseUrl + path, signed(baseUrl + path, init));
     } catch {
       checkedAt = 0;
       return null;
@@ -277,6 +316,7 @@ function createRemote({ db, push, fetchImpl, WebSocketImpl, intervals } = {}) {
   }
 
   function disconnect() {
+    attempt++;
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
@@ -291,12 +331,29 @@ function createRemote({ db, push, fetchImpl, WebSocketImpl, intervals } = {}) {
     }
   }
 
+  function reconnect() {
+    if (!stopped && baseUrl) connect();
+  }
+
   function connect() {
     disconnect();
     if (stopped || !baseUrl) return;
+    if (!auth().Authorization) return open({});
+    // The sign-in leaves with the handshake, so the server has to prove who it is first.
+    const mine = attempt;
+    verify({ fresh: true }).then((ok) => {
+      if (mine !== attempt || stopped) return;
+      if (ok) open(auth());
+      else scheduleReconnect();
+    }).catch(() => {
+      if (mine === attempt) scheduleReconnect();
+    });
+  }
+
+  function open(headers) {
     let sock;
     try {
-      sock = new WS(wsUrl(), { handshakeTimeout: iv.handshake });
+      sock = new WS(wsUrl(), { handshakeTimeout: iv.handshake, headers });
     } catch {
       scheduleReconnect();
       return;
@@ -345,7 +402,9 @@ function createRemote({ db, push, fetchImpl, WebSocketImpl, intervals } = {}) {
       emit('status', { online: false });
       scheduleReconnect();
     });
-    sock.on('error', () => {});
+    sock.on('error', (e) => {
+      if (headers.Authorization && /response: 401/.test(e?.message)) renewSession();
+    });
   }
 
   function scheduleReconnect() {
@@ -387,6 +446,7 @@ function createRemote({ db, push, fetchImpl, WebSocketImpl, intervals } = {}) {
     gen++;
     checkedAt = 0;
     chatOpen = true;
+    signInNeeded = false;
     checking = null;
     setMismatch(null);
     disconnect();
@@ -449,6 +509,12 @@ function createRemote({ db, push, fetchImpl, WebSocketImpl, intervals } = {}) {
     upload,
     url: () => baseUrl,
     setUrl,
+    setAuth(fn, again) {
+      auth = fn;
+      if (again) renew = again;
+      if (auth().Authorization) reconnect();
+    },
+    reconnect,
     online: () => lastOnline,
     identity: () => mismatch,
     // True when the (verified) server takes chat only from signed-in players.

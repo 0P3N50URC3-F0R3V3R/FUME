@@ -10,7 +10,7 @@ The Node server and the C# server implement 1 and 2 identically. The Electron cl
 
 ## 1. Server public API
 
-Base URL `http://<server>:7070`. Authenticated calls send `Authorization: Bearer <token>`, the token from `login`. Request bodies are JSON (or form encoded) of at most 64 KB.
+Base URL `http://<server>:7070`. A caller outside the LAN (or any caller when `anonymous` is `none`) must send a sign-in for everything but `ping`, `login`, `register`, `session`, `logout` and depot images (600 a minute per outside address); otherwise 401 `Sign in required`. A request carrying `X-Forwarded-For` or `Forwarded` counts as outside. `ping` then adds `sign_in: true`, and clients attach their token only in that case. Authenticated calls send `Authorization: Bearer <token>`, the token from `login`. Request bodies are JSON (or form encoded) of at most 64 KB.
 
 ### `/api.php?action=<name>` (also `/api/<name>`)
 
@@ -46,6 +46,8 @@ Login and registration are rate limited per address; repeated failed logins for 
 
 ### WebSocket `/ws`
 
+A client signed in to the server sends `Authorization: Bearer <token>` with the handshake; a missing or invalid token leaves the connection anonymous, and an anonymous connection from outside the LAN is refused. One address holds at most 32 connections; a ban, sign-out or expired session closes the account's connections within 30 seconds.
+
 Same origin only. The server sends `{type, data, ts}` messages:
 
 | Type | Data |
@@ -62,6 +64,12 @@ A client sends `{"type":"fume_probe","v":1}` to the server's discovery port (def
 ## 2. Server admin API
 
 Base `/admin/api`. Every request needs `Authorization: Bearer <token>` of an account whose role is `admin`, checked on every request. Errors: 401 `Sign in required`, 403 `Admin rights required`. Bodies are JSON of at most 10 MB unless stated. `:appid` accepts letters, digits, `_` and `-`.
+
+### Console
+
+`POST /admin/api/console` with `{line}` runs one console command and returns `{success, output}`. Commands take turns with those typed at the server. `line` must be a single line (400 otherwise). Remote `stop` and `update install` need a trailing `yes`. The log records the admin's name, the command and its first argument. `help` lists the commands.
+
+While the server is in maintenance (`maintenance on`), the `manifest`, `filelist`, `chunk` and `download` actions answer 503 `{success:false, maintenance:true, error}`.
 
 ### Games
 
@@ -200,6 +208,13 @@ The client serves its pages and `/api/*.php` in-process (`fume://app/` in the El
 | `notif_recent.php` | GET | | `{success, notifications}` last 20, marks nothing read |
 | `notif_stream.php` | GET | | `{notifications}` drains and marks read |
 | `gbe_event.php` | POST | | internal; emulator events |
+
+### Diagnostics
+
+| Endpoint | Method | Params | Result |
+| --- | --- | --- | --- |
+| `ping.php` | POST | `target`: IPv4 address or the name of a LAN player | `{success, ip, sent, received, min, avg, max}` in ms; 400 `Unknown target` |
+| `netdiag.php` | GET | | `{success, addresses, server:{url, online, latency_ms}, discovered, players}` |
 
 ### Admin proxy
 

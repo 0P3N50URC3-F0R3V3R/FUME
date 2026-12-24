@@ -7,7 +7,7 @@ const artwork = require('../core/artwork');
 const { NOT_AUTH, err } = require('./_util');
 
 const METHODS = ['GET', 'POST', 'PUT', 'DELETE'];
-const ADMIN_PATH = /^(depots|news|users|settings|update|messages|attachments|broadcast)(\/[A-Za-z0-9_-]+){0,2}$/;
+const ADMIN_PATH = /^(depots|news|users|settings|update|messages|attachments|broadcast|console)(\/[A-Za-z0-9_-]+){0,2}$/;
 const REMOVE_IMAGE = /^depots\/[A-Za-z0-9_-]+\/images\/[a-z0-9]+$/;
 const IMAGE_TYPES = ['icon', 'cover', 'background', 'logo', 'banner', 'depth', ...SCREENSHOTS];
 const MAX_IMAGE = 20 * 1024 * 1024;
@@ -32,8 +32,10 @@ async function admin(ctx) {
   if (!METHODS.includes(method) || !known) return err(400, 'Unknown admin request');
   const json = method === 'GET' || ctx.body.body === undefined ? undefined : ctx.body.body;
   // An import checks every chunk of every copied game before it answers.
-  const timeout = target === 'depots/import' ? 10 * 60_000 : undefined;
-  return relay(await ctx.services.account.call('/admin/api/' + target, { method, json, timeout }));
+  const timeout = target === 'depots/import' || target === 'console' ? 10 * 60_000 : undefined;
+  const r = await ctx.services.account.call('/admin/api/' + target, { method, json, timeout });
+  if (target === 'console' && r?.status === 404) return err(404, 'This server is too old for remote commands');
+  return relay(r);
 }
 
 async function adminImage(ctx) {

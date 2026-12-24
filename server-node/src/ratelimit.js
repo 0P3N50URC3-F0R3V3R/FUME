@@ -46,15 +46,16 @@ function perIp(limiter) {
 }
 
 // Failed sign-ins per address, and per account so that many addresses cannot share the guessing.
-function createLoginGuard({ perAddress = 10, perAccount = 30, windowMs = 60_000 } = {}) {
+// The account-wide lock does not apply to the LAN: strangers must not be able to lock an owner out.
+function createLoginGuard({ perAddress = 10, perAccount = 30, windowMs = 60_000, accountWindowMs = 15 * 60_000 } = {}) {
     const addresses = createRateLimiter({ max: perAddress, windowMs });
-    const accounts = createRateLimiter({ max: perAccount, windowMs });
+    const accounts = createRateLimiter({ max: perAccount, windowMs: accountWindowMs });
     const name = (username) => String(username ?? '').trim().toLowerCase().slice(0, 64);
     return {
-        retryAfter: (ip, username) => addresses.retryAfter(ip) || accounts.retryAfter(name(username)),
-        fail(ip, username) {
+        retryAfter: (ip, username, local) => addresses.retryAfter(ip) || (local ? 0 : accounts.retryAfter(name(username))),
+        fail(ip, username, local) {
             addresses.add(ip);
-            accounts.add(name(username));
+            if (!local) accounts.add(name(username));
         },
     };
 }

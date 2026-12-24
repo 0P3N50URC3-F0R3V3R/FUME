@@ -460,3 +460,143 @@ test('onOnline fires on offline -> online transitions only, and can be unsubscri
     await srv2.close();
   }
 });
+
+test('websocket: the sign-in travels in the handshake, only when there is one', async () => {
+  const srv = await startFakeServer({ serverId: 'a'.repeat(32) });
+  const { remote } = mkRemote({ url: srv.url });
+  assert.ok(await waitFor(() => srv.wsAuth.length === 1));
+  remote.setAuth(() => ({ Authorization: 'Bearer one' }));
+  assert.ok(await waitFor(() => srv.wsAuth.length === 2));
+  assert.deepEqual(srv.wsAuth, ['', 'Bearer one']);
+  assert.ok(await waitFor(() => srv.clients.size === 1));
+  remote.stop();
+  await srv.close();
+});
+
+test('websocket: a server with another identity never gets the sign-in', async () => {
+  const srv = await startFakeServer({ serverId: 'b'.repeat(32) });
+  const db = openDb(':memory:');
+  settingSet(db, 'server_id', 'a'.repeat(32));
+  settingSet(db, 'server_id_url', srv.url);
+  const { remote } = mkRemote({ url: srv.url, db });
+  remote.setAuth(() => ({ Authorization: 'Bearer secret' }));
+  await new Promise((r) => setTimeout(r, 300));
+  assert.deepEqual(srv.wsAuth.filter(Boolean), []);
+  remote.stop();
+  await srv.close();
+});
+
+test('websocket: a signed-in client started before the server connects once it is up', async () => {
+  const probe = await startFakeServer({ serverId: 'a'.repeat(32) });
+  const { url, port } = probe;
+  await probe.close();
+  const db = openDb(':memory:');
+  settingSet(db, 'server_id', 'a'.repeat(32));
+  settingSet(db, 'server_id_url', url);
+  const { remote } = mkRemote({ url, db });
+  remote.setAuth(() => ({ Authorization: 'Bearer one' }));
+  await new Promise((r) => setTimeout(r, 200));
+  const srv = await startFakeServer({ port, serverId: 'a'.repeat(32) });
+  assert.ok(await waitFor(() => srv.wsAuth.includes('Bearer one')));
+  remote.stop();
+  await srv.close();
+});
+
+test('websocket: reconnecting while the identity is being checked leaves one socket', async () => {
+  const srv = await startFakeServer({ serverId: 'a'.repeat(32) });
+  const { remote } = mkRemote({ url: srv.url });
+  remote.setAuth(() => ({ Authorization: 'Bearer one' }));
+  remote.reconnect();
+  remote.reconnect();
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(srv.clients.size, 1);
+  assert.equal(srv.wsConnections, 1);
+  remote.stop();
+  await srv.close();
+});
+
+for (const demanded of [true, false]) test(`a sign-in ${demanded ? 'the server asks for goes with every call, but not with the identity ping' : 'nothing asks for stays home'}`, async () => {
+  const srv = await startFakeServer();
+  srv.signIn = demanded;
+  const sent = [];
+  const { remote } = mkRemote({
+    url: srv.url,
+    fetchImpl: (url, init) => {
+      sent.push({ url: String(url), auth: init?.headers?.Authorization ?? '' });
+      return fetch(url, init);
+    },
+  });
+  try {
+    remote.setAuth(() => ({ Authorization: 'Bearer abc' }));
+    sent.length = 0;
+    await remote.get('/api.php?action=news');
+    await remote.getBuffer(srv.url + '/img.bin');
+    await (await remote.request('/img.bin')).arrayBuffer();
+    await remote.postJson('/api/chat_message', {});
+    await remote.upload('/api/attachment', { fields: {}, file: { name: 'a', type: 'text/plain', data: Buffer.from('a') } });
+    const calls = sent.filter((c) => !c.url.includes('action=ping'));
+    assert.equal(calls.length, 5);
+    assert.ok(calls.every((c) => c.auth === (demanded ? 'Bearer abc' : '')), JSON.stringify(calls));
+    assert.ok(sent.filter((c) => c.url.includes('action=ping')).every((c) => c.auth === ''));
+  } finally {
+    remote.stop();
+    await srv.close();
+  }
+});
+
+const session = async (srv, renews = true) => {
+  srv.signIn = true;
+  const s = { token: 'live', renewals: 0 };
+  srv.token = 'live';
+  const { remote } = mkRemote({ url: srv.url, intervals: { ...SLOW, reconnect: 30 } });
+  remote.setAuth(() => ({ Authorization: `Bearer ${s.token}` }), async () => {
+    s.renewals++;
+    if (renews) s.token = srv.token;
+  });
+  assert.ok(await waitFor(() => remote.online()));
+  return { remote, s };
+};
+
+test('an ended session: a call signs in again and goes through', async () => {
+  const srv = await startFakeServer();
+  const { remote, s } = await session(srv);
+  try {
+    srv.token = 'next';
+    assert.ok(await remote.get('/api.php?action=news'));
+    srv.token = 'third';
+    const r = await remote.request('/img.bin');
+    assert.equal(r.status, 200);
+    await r.arrayBuffer();
+    assert.equal(s.renewals, 2);
+  } finally {
+    remote.stop();
+    await srv.close();
+  }
+});
+
+test('an ended session: the socket signs in again and reconnects', async () => {
+  const srv = await startFakeServer();
+  const { remote, s } = await session(srv);
+  try {
+    srv.token = 'next';
+    for (const c of srv.clients) c.terminate();
+    assert.ok(await waitFor(() => srv.wsAuth.at(-1) === 'Bearer next'));
+    assert.ok(s.renewals >= 1);
+  } finally {
+    remote.stop();
+    await srv.close();
+  }
+});
+
+test('a sign-in that cannot be renewed is not retried without end', async () => {
+  const srv = await startFakeServer();
+  const { remote, s } = await session(srv, false);
+  try {
+    srv.token = 'next';
+    assert.equal(await remote.get('/api.php?action=news'), null);
+    assert.equal(s.renewals, 1);
+  } finally {
+    remote.stop();
+    await srv.close();
+  }
+});

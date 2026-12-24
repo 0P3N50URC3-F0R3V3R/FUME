@@ -424,17 +424,88 @@ public sealed class RateLimiter(int max, long windowMs, int maxKeys = 10000)
     }
 }
 
+// Who counts as "on the LAN". Everyone else has to sign in.
+public static class NetGuard
+{
+    // 25/8 and 26/8 are what Hamachi and Radmin VPN hand out; 100.64/10 is Tailscale.
+    static readonly System.Net.IPNetwork[] Lan =
+    [.. new[] { "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10", "25.0.0.0/8", "26.0.0.0/8", "::1/128", "fc00::/7", "fe80::/10" }
+        .Select(n => System.Net.IPNetwork.Parse(n))];
+
+    public static bool IsLanAddress(System.Net.IPAddress? a)
+    {
+        if (a == null) return false;
+        if (a.IsIPv4MappedToIPv6) a = a.MapToIPv4();
+        if (IsTestOutsider(a)) return false;
+        return Lan.Any(n => n.BaseAddress.AddressFamily == a.AddressFamily && n.Contains(a));
+    }
+
+    // Test hook: lets one loopback address stand in for a stranger. It can only take trust away.
+    static bool IsTestOutsider(System.Net.IPAddress a) => a.ToString() == Environment.GetEnvironmentVariable("FUME_WAN_ADDRESS");
+
+    // A proxy on this machine needs no configuring.
+    public static bool IsProxy(System.Net.IPAddress? a, string[] listed)
+    {
+        if (a == null) return false;
+        if (a.IsIPv4MappedToIPv6) a = a.MapToIPv4();
+        return (System.Net.IPAddress.IsLoopback(a) && !IsTestOutsider(a)) || listed.Contains(a.ToString());
+    }
+
+    // Who is really calling: behind a proxy, the entry that proxy added. Only for limits and logs, never for trust.
+    public static System.Net.IPAddress? ProxiedAddress(Microsoft.AspNetCore.Http.HttpContext c, string[] listed)
+    {
+        var last = c.Request.Headers["X-Forwarded-For"].ToString().Split(',')[^1].Trim();
+        return IsProxy(c.Connection.RemoteIpAddress, listed) && System.Net.IPAddress.TryParse(last, out var a) ? a : null;
+    }
+
+    // A proxy or tunnel on this machine makes everyone look local, so a forwarded request never does.
+    public static bool Forwarded(Microsoft.AspNetCore.Http.HttpContext c)
+        => c.Request.Headers["X-Forwarded-For"].ToString() != "" || c.Request.Headers["Forwarded"].ToString() != "";
+
+    public static bool Trusted(Microsoft.AspNetCore.Http.HttpContext c, string mode)
+        => mode == "all" || (mode == "lan" && !Forwarded(c) && IsLanAddress(c.Connection.RemoteIpAddress));
+}
+
+// How many of something each address, and everyone together, may hold at once.
+public sealed class AddressCap(int perAddress, int total)
+{
+    readonly Dictionary<string, int> held = [];
+    int all;
+
+    public bool Take(string ip)
+    {
+        lock (held)
+        {
+            var mine = held.GetValueOrDefault(ip);
+            if (all >= total || mine >= perAddress) return false;
+            held[ip] = mine + 1;
+            all++;
+            return true;
+        }
+    }
+
+    public void Free(string ip)
+    {
+        lock (held)
+        {
+            all--;
+            if (--held[ip] == 0) held.Remove(ip);
+        }
+    }
+}
+
+// The account-wide lock does not apply to the LAN: strangers must not be able to lock an owner out.
 public sealed class LoginGuard
 {
     readonly RateLimiter addresses = new(10, 60_000);
-    readonly RateLimiter accounts = new(30, 60_000);
+    readonly RateLimiter accounts = new(30, 15 * 60_000);
     static string Name(string? u) { var s = (u ?? "").Trim().ToLowerInvariant(); return s.Length > 64 ? s[..64] : s; }
-    public int RetryAfter(string ip, string? user)
+    public int RetryAfter(string ip, string? user, bool local)
     {
         var a = addresses.RetryAfter(ip);
-        return a != 0 ? a : accounts.RetryAfter(Name(user));
+        return a != 0 || local ? a : accounts.RetryAfter(Name(user));
     }
-    public void Fail(string ip, string? user) { addresses.Add(ip); accounts.Add(Name(user)); }
+    public void Fail(string ip, string? user, bool local) { addresses.Add(ip); if (!local) accounts.Add(Name(user)); }
 }
 
 public static class Util

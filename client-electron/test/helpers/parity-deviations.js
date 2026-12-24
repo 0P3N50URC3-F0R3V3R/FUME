@@ -65,18 +65,6 @@ module.exports = [
   [(name, slug) => slug === 'settings', 1, 'Developer Mode (show Logs in sidebar)', 'Developer Mode (developer shortcuts)'],
   noHandler(only('chat'), '<button class="fume-btn" id="btn-send-invite" style="display:none"', 'sendLobbyInvite()'),
   [
-    only('console'),
-    1,
-    `<button class="fume-btn" onclick="document.getElementById('console-out').innerHTML='';">`,
-    '<button class="fume-btn" id="console-clear">',
-  ],
-  [
-    only('console'),
-    1,
-    "const inp  = document.getElementById('console-in');",
-    "const inp  = document.getElementById('console-in');\ndocument.getElementById('console-clear').addEventListener('click', () => { out.innerHTML = ''; });",
-  ],
-  [
     only('downloads'),
     1,
     "if (!confirm('Clear all completed and failed downloads from history?')) return;",
@@ -91,8 +79,6 @@ module.exports = [
   ],
   // Clear empties the pane at once, also while paused.
   [only('logs'), 1, "await fetch('/api/logs_tail.php?clear=1');", "pane.replaceChildren();\nawait fetch('/api/logs_tail.php?clear=1');"],
-  // The server's reason for refusing a URL is shown.
-  [only('console'), 1, "write(j.success ? 'Server URL saved.' : 'Save failed', j.success ? 'info' : 'error');", "write(j.success ? 'Server URL saved.' : 'Save failed: ' + (j.error || 'unknown error'), j.success ? 'info' : 'error');"],
   // Popups load fume-ws.js, so a settings popup can notify the main process.
   [
     (name) => name.endsWith('_popup'),

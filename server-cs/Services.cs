@@ -12,6 +12,9 @@ namespace Fume;
 public sealed class Config
 {
     public string LogLevel = "info";
+    public string Maintenance = "";
+    public string Anonymous = "lan";
+    public string[] TrustedProxy = [];
     public string Registration = "open";
     public bool LanChat = true;
     public int DiscoveryPort = 47586;
@@ -166,6 +169,10 @@ public sealed class Config
             reg = "closed";
         }
         c.Registration = reg;
+        c.TrustedProxy = (cfg["trusted_proxy"] is JsonArray list ? list.ToArray() : [cfg["trusted_proxy"]])
+            .Select(n => n is JsonValue v && v.TryGetValue<string>(out var ip) ? ip : null).OfType<string>().ToArray();
+        // An unknown value asks everyone to sign in.
+        c.Anonymous = !cfg.ContainsKey("anonymous") ? "lan" : cfg["anonymous"] is JsonValue av && av.TryGetValue<string>(out var mode) && mode is "lan" or "all" ? mode : "none";
         var ll = cfg["log_level"] is JsonValue llv && llv.TryGetValue<string>(out var lls) ? lls : null;
         if (ll == null || !Log.Levels.Contains(ll))
         {
@@ -173,6 +180,7 @@ public sealed class Config
             ll = "info";
         }
         c.LogLevel = ll;
+        c.Maintenance = cfg["maintenance"] is JsonValue m && m.TryGetValue<string>(out var text) ? text : "";
         return c;
     }
 }
@@ -886,6 +894,7 @@ public sealed class LiveSettings
 {
     public volatile string Registration = "open";
     public volatile bool LanChat = true;
+    public volatile string Maintenance = "";
 }
 
 public sealed class Users(Db db, LiveSettings settings, Action<long> onRemove)
@@ -925,23 +934,36 @@ public sealed class Users(Db db, LiveSettings settings, Action<long> onRemove)
         var a = ActiveAdmins();
         return a.Count == 1 && a[0].L("id").ToString() == Convert.ToString(id, System.Globalization.CultureInfo.InvariantCulture);
     }
+    // Console only. Role and status stay as they are.
+    public async Task<(bool success, string? error)> SetPassword(string username, string password)
+    {
+        var user = db.One("SELECT id FROM users WHERE username=?", username);
+        if (user == null) return (false, $"No such user: {username}");
+        if (password.Length < MinPassword) return (false, $"Password must be at least {MinPassword} characters");
+        var hash = await Hash(password);
+        db.Run("UPDATE users SET password_hash=? WHERE id=?", hash, user["id"]);
+        db.Run("DELETE FROM sessions WHERE user_id=?", user["id"]);
+        return (true, null);
+    }
+
     public bool NeedsConsoleAdmin() => !Claimable() && ActiveAdmins().Count == 0;
 
-    public async Task<Dictionary<string, object?>> Register(JsonElement? body)
+    // trusted: the caller is on the LAN. Anyone else waits for an admin and can never be the first account.
+    public async Task<Dictionary<string, object?>> Register(JsonElement? body, bool trusted = true)
     {
         Dictionary<string, object?> Fail(string e) => new() { ["success"] = false, ["error"] = e };
-        bool Closed() => settings.Registration != "open" && settings.Registration != "approval" && !Claimable();
+        bool Closed() => Claimable() ? !trusted : settings.Registration != "open" && settings.Registration != "approval";
         if (Closed()) return Fail("Registration closed");
         var username = Str(J.Get(body, "username")).Trim();
         var password = Str(J.Get(body, "password"));
-        if (username.Length < 3 || username.Length > 32 || password.Length < MinPassword || password.Length > 128)
+        if (username.Length < 3 || username.Length > 32 || username.Any(char.IsControl) || password.Length < MinPassword || password.Length > 128)
             return Fail($"The username needs 3-32 characters and the password {MinPassword}-128");
-        bool NeedsApproval() => settings.Registration == "approval" && !Claimable();
+        bool NeedsApproval() => (settings.Registration == "approval" || !trusted) && !Claimable();
         Dictionary<string, object?>? Refusal()
         {
             if (Closed()) return Fail("Registration closed");
             if (db.Any("SELECT id FROM users WHERE username=?", username)) return Fail("Username taken");
-            if (NeedsApproval() && db.Count("SELECT COUNT(*) AS n FROM users WHERE status='pending'") >= MaxPending) return Fail("Too many pending registrations");
+            if (NeedsApproval() && db.Count("SELECT COUNT(*) AS n FROM users WHERE status='pending'") >= (trusted ? MaxPending : MaxPending / 2)) return Fail("Too many pending registrations");
             return null;
         }
         var early = Refusal();
@@ -962,7 +984,7 @@ public sealed class Users(Db db, LiveSettings settings, Action<long> onRemove)
         return pending ? new() { ["success"] = true, ["pending"] = true } : new() { ["success"] = true };
     }
 
-    public async Task<Dictionary<string, object?>> Login(JsonElement? body)
+    public async Task<Dictionary<string, object?>> Login(JsonElement? body, string ip)
     {
         Dictionary<string, object?> Fail(string e) => new() { ["success"] = false, ["error"] = e };
         var username = Str(J.Get(body, "username")).Trim();
@@ -972,7 +994,7 @@ public sealed class Users(Db db, LiveSettings settings, Action<long> onRemove)
         var found = Find();
         if (found == null || !await Verify(password, found.SN("password_hash")))
         {
-            Log.Warn($"Failed sign-in for {J.Str(Util.Trunc(username, 32))}");
+            Log.Warn($"Failed sign-in for {J.Str(Util.Trunc(username, 32))} from {ip}");
             return Fail("Invalid credentials");
         }
         var user = Find();

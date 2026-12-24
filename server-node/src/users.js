@@ -41,20 +41,21 @@ function createUsers({ db, settings, onRemove = () => {} }) {
         return admins.length === 1 && String(admins[0].id) === String(id);
     };
 
-    async function register(body) {
+    // trusted: the caller is on the LAN. Anyone else waits for an admin and can never be the first account.
+    async function register(body, trusted = true) {
         // The first account owns the server, so no registration setting can keep it out.
-        const closed = () => settings.registration !== 'open' && settings.registration !== 'approval' && !claimable();
+        const closed = () => (claimable() ? !trusted : settings.registration !== 'open' && settings.registration !== 'approval');
         if (closed()) return { success: false, error: 'Registration closed' };
         const username = str(body?.username).trim();
         const password = str(body?.password);
-        if (username.length < 3 || username.length > 32 || password.length < MIN_PASSWORD || password.length > 128)
+        if (username.length < 3 || username.length > 32 || /[\x00-\x1f\x7f-\x9f]/.test(username) || password.length < MIN_PASSWORD || password.length > 128)
             return { success: false, error: `The username needs 3-32 characters and the password ${MIN_PASSWORD}-128` };
-        const needsApproval = () => settings.registration === 'approval' && !claimable();
+        const needsApproval = () => (settings.registration === 'approval' || !trusted) && !claimable();
         const refusal = () => {
             if (closed()) return { success: false, error: 'Registration closed' };
             if (db.prepare('SELECT id FROM users WHERE username=?').get(username))
                 return { success: false, error: 'Username taken' };
-            if (needsApproval() && db.prepare("SELECT COUNT(*) AS n FROM users WHERE status='pending'").get().n >= MAX_PENDING)
+            if (needsApproval() && db.prepare("SELECT COUNT(*) AS n FROM users WHERE status='pending'").get().n >= (trusted ? MAX_PENDING : MAX_PENDING / 2))
                 return { success: false, error: 'Too many pending registrations' };
             return null;
         };
@@ -75,14 +76,14 @@ function createUsers({ db, settings, onRemove = () => {} }) {
         return pending ? { success: true, pending: true } : { success: true };
     }
 
-    async function login(body) {
+    async function login(body, ip) {
         const username = str(body?.username).trim();
         const password = str(body?.password);
         if (!username || !password) return { success: false, error: 'Missing credentials' };
         const find = () => db.prepare('SELECT * FROM users WHERE username=?').get(username);
         const found = find();
         if (!found || !await bcryptVerify(password, found.password_hash)) {
-            log.warn(`Failed sign-in for ${JSON.stringify(username.slice(0, 32))}`);
+            log.warn(`Failed sign-in for ${JSON.stringify(username.slice(0, 32))} from ${ip}`);
             return { success: false, error: 'Invalid credentials' };
         }
         // Re-read: an admin may have banned or removed the user while hashing.
@@ -135,6 +136,19 @@ function createUsers({ db, settings, onRemove = () => {} }) {
             }
         })();
         return { success: true, created, registered: user.register_date, lastLogin: user.last_login };
+    }
+
+    // Console only. Role and status stay as they are.
+    async function setPassword(username, password) {
+        const user = db.prepare('SELECT id FROM users WHERE username=?').get(username);
+        if (!user) return { success: false, error: `No such user: ${username}` };
+        if (password.length < MIN_PASSWORD) return { success: false, error: `Password must be at least ${MIN_PASSWORD} characters` };
+        const passwordHash = await bcrypt(password);
+        db.transaction(() => {
+            db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(passwordHash, user.id);
+            db.prepare('DELETE FROM sessions WHERE user_id=?').run(user.id);
+        })();
+        return { success: true };
     }
 
     function purgeExpiredSessions() {
@@ -196,7 +210,7 @@ function createUsers({ db, settings, onRemove = () => {} }) {
         });
     }
 
-    return { register, login, sessionUser, needsConsoleAdmin, endSession, makeAdmin, purgeExpiredSessions, mountAdmin, approve, reject, ban, unban, isLastAdmin };
+    return { register, login, sessionUser, needsConsoleAdmin, endSession, makeAdmin, setPassword, purgeExpiredSessions, mountAdmin, approve, reject, ban, unban, isLastAdmin };
 }
 
 module.exports = { createUsers };

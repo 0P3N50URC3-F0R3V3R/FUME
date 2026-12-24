@@ -11,7 +11,8 @@ const { CASES, customize } = require('../scripts/lib/page-cases');
 
 const GOLDEN = path.join(__dirname, 'golden', 'pages');
 
-const DEFERRED = new Set();
+// The console left the PHP page behind: its script is an asset both clients load (page-scripts.test.js).
+const DEFERRED = new Set(['console']);
 
 // Every other intentional deviation: [applies(name, slug), count, golden text, our text], both
 // in normalized form (one tag per line, trimmed script lines). The golden text must occur
@@ -105,7 +106,7 @@ function stripDeviations(slug, page) {
 
 // Golden HTML was captured from the retired PHP app against the same synthetic seed.
 for (const [name, qs, slug, custom] of CASES) {
-  test(`page parity: ${name}`, { skip: DEFERRED.has(slug) ? `${slug}: Task 6` : false }, async () => {
+  test(`page parity: ${name}`, { skip: DEFERRED.has(slug) ? `${slug}: no longer a PHP page` : false }, async () => {
     const { db, call } = mk();
     if (custom) customize(db);
     const res = await call('GET', '/?' + qs);

@@ -1,6 +1,6 @@
 'use strict';
 
-const { logError, phpTrim, phpString, phpEmpty, isObject, isAppId } = require('../core/functions');
+const { logError, phpTrim, phpString, phpEmpty, isObject, isAppId, refusalMessage } = require('../core/functions');
 const { cacheGame } = require('../game/metadata');
 const { NOT_AUTH, err, remoteGet } = require('./_util');
 
@@ -14,7 +14,11 @@ async function gameAdd(ctx) {
   try {
     if (ctx.db.prepare('SELECT 1 FROM games WHERE appid = ?').get(appid)) return { json: { success: true, added: false } };
     const m = await remoteGet(ctx, '/api.php?action=manifest&appid=' + encodeURIComponent(appid), 8);
-    if (m === null) return err(502, 'Game not found, or the server cannot be reached');
+    if (m === null) {
+      const res = await ctx.services?.remote?.request?.('/api.php?action=manifest&appid=' + encodeURIComponent(appid));
+      const paused = res ? await refusalMessage(res) : '';
+      return paused ? err(res.status, paused) : err(502, 'Game not found, or the server cannot be reached');
+    }
     if (!isObject(m) || phpEmpty(m.success) || m.appid !== appid) return err(404, 'Game not found on the server');
     const added = ctx.db.prepare(
       `INSERT INTO games (appid, name, install_path, exe_path, server_appid, version, manifest_json, update_available, incomplete)

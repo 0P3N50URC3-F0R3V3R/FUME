@@ -49,7 +49,7 @@ public static class PagesAdmin
     // ── APIs ──
 
     static readonly string[] Methods = ["GET", "POST", "PUT", "DELETE"];
-    static readonly Regex AdminPath = new(@"^(depots|news|users|settings|update|messages|attachments|broadcast)(/[A-Za-z0-9_-]+){0,2}$");
+    static readonly Regex AdminPath = new(@"^(depots|news|users|settings|update|messages|attachments|broadcast|console)(/[A-Za-z0-9_-]+){0,2}$");
     static readonly Regex RemoveImage = new(@"^depots/[A-Za-z0-9_-]+/images/[a-z0-9]+$");
     static readonly string[] ImageTypes = ["icon", "cover", "background", "logo", "banner", "depth", .. GameUtil.Screenshots];
     const long MaxImage = 20 * 1024 * 1024;
@@ -77,8 +77,10 @@ public static class PagesAdmin
             if (!Methods.Contains(method) || !known) return Err(400, "Unknown admin request");
             object? json = null;
             if (method != "GET" && J.Get(c.Json, "body") is { } b) json = JsonNode.Parse(b.GetRawText());
-            var timeout = target == "depots/import" ? 10 * 60_000 : 15_000;
-            return Relay(await c.Svc.Account!.Call("/admin/api/" + target, new HttpMethod(method), json, timeout: timeout));
+            var timeout = target is "depots/import" or "console" ? 10 * 60_000 : 15_000;
+            var r = await c.Svc.Account!.Call("/admin/api/" + target, new HttpMethod(method), json, timeout: timeout);
+            if (target == "console" && r?.Status == 404) return Err(404, "This server is too old for remote commands");
+            return Relay(r);
         });
 
         r.Add(["*"], "/api/admin_image.php", async c =>

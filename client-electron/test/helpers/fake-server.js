@@ -16,6 +16,7 @@ async function startFakeServer({ port = 0, games = [{ id: 1, name: 'G1' }], news
     uploads: [],
     posts: [],
     wsConnections: 0,
+    wsAuth: [],
     clients: new Set(),
     sockets: new Set(),
   };
@@ -32,6 +33,9 @@ async function startFakeServer({ port = 0, games = [{ id: 1, name: 'G1' }], news
         res.end(JSON.stringify(o));
       };
       if (u.pathname === '/slow') return;
+      // With st.token set, only that sign-in gets past the ping.
+      const refused = () => st.token && req.headers.authorization !== `Bearer ${st.token}`;
+      if (u.searchParams.get('action') !== 'ping' && refused()) return json({ success: false, error: 'Sign in required' }, 401);
       if (u.pathname === '/api.php') {
         const a = u.searchParams.get('action');
         if (a === 'depot_list') {
@@ -39,7 +43,7 @@ async function startFakeServer({ port = 0, games = [{ id: 1, name: 'G1' }], news
           return json({ success: true, games: st.games });
         }
         if (a === 'news') return json({ success: true, news: st.news });
-        if (a === 'ping') return json({ success: true, version: '2.2.0', ...(st.serverId ? { server_id: st.serverId } : {}) });
+        if (a === 'ping') return json({ success: true, version: '2.2.0', ...(st.serverId ? { server_id: st.serverId } : {}), ...(st.signIn ? { sign_in: true } : {}) });
         if (a === 'bad') return json({ error: 'nope' }, 500);
         if (a === 'html') {
           res.writeHead(200, { 'Content-Type': 'text/html' });
@@ -76,8 +80,10 @@ async function startFakeServer({ port = 0, games = [{ id: 1, name: 'G1' }], news
   });
   server.on('upgrade', (req, socket, head) => {
     if (!st.wsEnabled || !req.url.startsWith('/ws')) return socket.destroy();
+    if (st.token && req.headers.authorization !== `Bearer ${st.token}`) return socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n');
     wss.handleUpgrade(req, socket, head, (ws) => {
       st.wsConnections++;
+      st.wsAuth.push(req.headers.authorization || '');
       st.clients.add(ws);
       ws.on('close', () => st.clients.delete(ws));
       ws.send(JSON.stringify({ type: 'store', data: st.games }));

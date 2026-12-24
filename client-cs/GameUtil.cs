@@ -6,6 +6,19 @@ namespace Fume;
 
 public static class GameUtil
 {
+    // The server's words when it refuses a request for maintenance or for want of a sign-in; "" for any other answer.
+    public static async Task<string> RefusalMessage(HttpResponseMessage res)
+    {
+        var status = (int)res.StatusCode;
+        if (status is not (503 or 401)) return "";
+        try
+        {
+            var body = System.Text.Json.Nodes.JsonNode.Parse(await res.Content.ReadAsStringAsync());
+            return status == 401 || body?["maintenance"]?.GetValue<bool>() == true ? body["error"]?.ToString() ?? "" : "";
+        }
+        catch { return ""; }
+    }
+
     public static readonly string[] Screenshots = ["screenshot1", "screenshot2", "screenshot3", "screenshot4", "screenshot5", "screenshot6"];
     public static readonly string[] Videos = ["trailer", "trailer2", "trailer3", "trailer4", "trailer5"];
 

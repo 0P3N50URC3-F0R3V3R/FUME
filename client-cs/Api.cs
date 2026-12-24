@@ -184,7 +184,9 @@ public static class Api
             {
                 var stale = CachedFor(c.Svc.Remote?.Url ?? "");
                 if (stale != "") return Result.OfJson(D(("success", true), ("online", false), ("stale", true), ("games", Mark(Decode(stale)))));
-                return Result.OfJson(D(("success", false), ("online", false), ("error", "Server unreachable")));
+                using var res = c.Svc.Remote == null ? null : await c.Svc.Remote.Request("/api.php?action=depot_list");
+                var refusal = res == null ? "" : await GameUtil.RefusalMessage(res);
+                return Result.OfJson(D(("success", false), ("online", false), ("error", refusal.Length > 0 ? refusal : "Server unreachable")));
             }
             var games = Mark(ValidDepots(body["games"]));
             db.Set("store_cache_url", url);

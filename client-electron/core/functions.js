@@ -142,7 +142,19 @@ async function jsonInput(req) {
 
 const displayName = (user) => phpTrim(phpString(user.persona_name)) || phpString(user.username) || 'Player';
 
+// The server's words when it refuses a request for maintenance or for want of a sign-in; '' for any other answer.
+async function refusalMessage(res) {
+  if (res.status !== 503 && res.status !== 401) return '';
+  try {
+    const body = await res.json();
+    return res.status === 401 || body?.maintenance ? String(body.error) : '';
+  } catch {
+    return '';
+  }
+}
+
 module.exports = {
+  refusalMessage,
   displayName,
   isAppId,
   validDepots, SCREENSHOTS, VIDEOS,

@@ -1826,3 +1826,46 @@ test('a drive that fills up while extracting stops the extraction and tells the 
   assert.equal(JSON.parse(note.data_json).name, 'G');
   assert.ok(fs.existsSync(e.part('g1')));
 });
+
+for (const [name, depot, only] of [
+  ['manifest', { b1: { name: 'B', tree: { 'a.bin': 'A' } } }, ['manifest']],
+  ['file list', { b1: { name: 'B', tree: { 'a.bin': 'A' } } }, ['filelist']],
+  ['chunk', { b1: { name: 'B', tree: { 'a.bin': 'A' } } }, ['chunk']],
+  ['archive', { b1: { name: 'B', file: bytes(5000) } }, ['download']],
+]) {
+  test(`maintenance on the ${name}: fails at once with the server's message, and retry completes`, async (t) => {
+    const e = await mkEnv(t, depot);
+    e.srv.maintenance = { message: 'Back at 8', only };
+    const enqueue = e.dl.enqueue('b1');
+    if (only[0] === 'manifest') {
+      await assert.rejects(enqueue, /Back at 8/);
+      assert.equal(e.srv.requests.filter((r) => r.action === 'manifest').length, 1);
+      return;
+    }
+    const { id } = await enqueue;
+    await e.dl.onIdle();
+    assert.equal(e.row(id).status, 'error');
+    assert.match(e.row(id).error_msg, /Back at 8/);
+    assert.equal(e.srv.requests.filter((r) => r.action === only[0]).length, 1);
+    e.srv.maintenance = null;
+    e.dl.retry(id);
+    await e.dl.onIdle();
+    assert.equal(e.row(id).status, 'complete', e.row(id).error_msg);
+  });
+}
+
+test('a plain 503 is still retried', async (t) => {
+  const e = await mkEnv(t, { b1: { name: 'B', file: bytes(5000) } });
+  e.srv.maintenance = { only: ['download'] };
+  const { id } = await e.dl.enqueue('b1');
+  await e.dl.onIdle();
+  assert.equal(e.row(id).status, 'error');
+  assert.ok(e.srv.downloads().length > 1);
+});
+
+test('a server that wants a sign-in: fails at once and says so', async (t) => {
+  const e = await mkEnv(t, { b1: { name: 'B', file: bytes(5000) } });
+  e.srv.signIn = true;
+  await assert.rejects(e.dl.enqueue('b1'), /Sign in required/);
+  assert.equal(e.srv.requests.filter((r) => r.action === 'manifest').length, 1);
+});

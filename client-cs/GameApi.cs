@@ -346,7 +346,12 @@ public static class GameApi
         {
             if (c.Db.Any("SELECT 1 FROM games WHERE appid = ?", appid)) return Result.OfJson(D(("success", true), ("added", false)));
             var m = await GameSync.RemoteGet(c.Svc, "/api.php?action=manifest&appid=" + Uri.EscapeDataString(appid), 8000);
-            if (m == null) return Err(502, "Game not found, or the server cannot be reached");
+            if (m == null)
+            {
+                using var res = c.Svc.Remote == null ? null : await c.Svc.Remote.Request("/api.php?action=manifest&appid=" + Uri.EscapeDataString(appid));
+                return res != null && await GameUtil.RefusalMessage(res) is { Length: > 0 } paused
+                    ? Err((int)res.StatusCode, paused) : Err(502, "Game not found, or the server cannot be reached");
+            }
             if (!GameUtil.Truthy(m["success"]) || Str(m["appid"]) != appid) return Err(404, "Game not found on the server");
             var name = Str(m["name"]);
             var added = c.Db.Changes(@"INSERT INTO games (appid, name, install_path, exe_path, server_appid, version, manifest_json, update_available, incomplete)

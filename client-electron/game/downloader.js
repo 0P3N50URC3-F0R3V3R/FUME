@@ -8,7 +8,7 @@ const { Readable, Transform, Writable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { listLocations, defaultLocation } = require('../core/locations');
 const { settingGet, settingSet } = require('../core/db');
-const { dataDir: defaultDataDir, logInfo, logWarn, logError, safeFilename, phpInt, phpString, isAppId } = require('../core/functions');
+const { refusalMessage, dataDir: defaultDataDir, logInfo, logWarn, logError, safeFilename, phpInt, phpString, isAppId } = require('../core/functions');
 const { isSystemPath, canonical, isSameOrInside } = require('../core/pathguard');
 const { emitPush } = require('../core/push');
 const { extract } = require('./archive');
@@ -243,6 +243,8 @@ function createDownloader({ db, remote, push, tmpDir, dataDir = defaultDataDir()
     const res = await remote.request('/api.php?action=manifest&appid=' + encodeURIComponent(appid), { signal, timeout_ms: 5000 });
     if (!res) throw Object.assign(new DownloadError(502, 'Cannot reach server (0)'), { transient: true });
     if (!res.ok) {
+      const paused = await refusalMessage(res);
+      if (paused) throw new DownloadError(res.status, paused);
       res.body && (await res.body.cancel().catch(() => {}));
       if (res.status === 404) throw new DownloadError(404, 'Depot not found on server');
       throw Object.assign(new DownloadError(502, `Cannot reach server (${res.status})`), { transient: res.status >= 500 });
@@ -557,6 +559,8 @@ function createDownloader({ db, remote, push, tmpDir, dataDir = defaultDataDir()
     };
 
     if (res.status === 416) return restartFromZero('HTTP 416');
+    const paused = await refusalMessage(res);
+    if (paused) throw fatal(paused);
     if (res.status >= 500) {
       drop();
       throw new Error(`HTTP ${res.status}`);
@@ -866,6 +870,8 @@ function createDownloader({ db, remote, push, tmpDir, dataDir = defaultDataDir()
   async function readBuildResponse(res, limit, onData) {
     if (!res) throw transient('cannot reach server');
     if (res.status !== 200) {
+      const paused = await refusalMessage(res);
+      if (paused) throw fatal(paused);
       res.body && (await res.body.cancel().catch(() => {}));
       if (res.status === 404) throw buildChanged();
       if (res.status >= 500) throw transient(`HTTP ${res.status}`);

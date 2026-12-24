@@ -26,11 +26,20 @@ public sealed class Remote : IDisposable
     string baseUrl;
     JsonArray storeCache = [], newsCache = [];
     volatile bool lastOnline, wsConnected, stopped, wasOnline, chatOpen = true;
+    // The server says so to callers it does not take to be on the LAN.
+    volatile bool signInNeeded;
     long checkedAt;
     int gen;
     Mismatch? mismatch;
     Task<bool>? checking;
     CancellationTokenSource cts = new();
+    // The socket alone, linked to cts: a new sign-in replaces it without restarting the rest.
+    CancellationTokenSource? wsCts;
+    // Who the socket is for: set by the server account.
+    Func<Dictionary<string, string>> auth = () => [];
+    // Signs in again when the server has ended the session; `renewing` is shared by everyone who noticed.
+    Func<Task> renew = () => Task.CompletedTask;
+    Task? renewing;
     System.Threading.Timer? storeTimer, newsTimer;
 
     public Remote(Db db, Action<string, object?> push)
@@ -102,6 +111,7 @@ public sealed class Remote : IDisposable
         if (ping == null || ping["success"]?.GetValue<bool>() != true) return pinned == "";
         Interlocked.Exchange(ref checkedAt, NowMs);
         chatOpen = ping["lan_chat"]?.GetValue<bool>() != false;
+        signInNeeded = ping["sign_in"]?.GetValue<bool>() == true;
         var seenRaw = ping["server_id"] is JsonValue sv && sv.TryGetValue<string>(out var s0) ? s0 : null;
         var seen = IsServerId(seenRaw) ? seenRaw! : "";
         if (pinned != "" && seen != pinned) { SetMismatch(new Mismatch(url, pinned, seen)); return false; }
@@ -128,7 +138,22 @@ public sealed class Remote : IDisposable
 
     // ── HTTP helpers for handlers ──
 
-    async Task<JsonObject?> RequestJson(string url, int timeoutMs, bool trusted = false, HttpRequestMessage? req = null)
+    Task RenewSession()
+    {
+        lock (gate)
+        {
+            if (renewing == null)
+            {
+                var run = Task.Run(async () => { try { await renew(); } catch { } });
+                renewing = run;
+                _ = run.ContinueWith(_ => { lock (gate) { if (renewing == run) renewing = null; } });
+            }
+            return renewing;
+        }
+    }
+
+    // `make` builds the request anew: a sent one cannot be sent again.
+    async Task<JsonObject?> RequestJson(string url, int timeoutMs, bool trusted = false, Func<HttpRequestMessage>? make = null)
     {
         if (stopped) return null;
         if (!trusted && !await Verify()) return null;
@@ -137,13 +162,34 @@ public sealed class Remote : IDisposable
         ctl.CancelAfter(timeoutMs);
         try
         {
-            using var r = req ?? new HttpRequestMessage(HttpMethod.Get, url);
-            using var resp = await http.SendAsync(r, HttpCompletionOption.ResponseHeadersRead, ctl.Token);
+            async Task<(HttpResponseMessage, bool)> Send()
+            {
+                using var r = make?.Invoke() ?? new HttpRequestMessage(HttpMethod.Get, url);
+                var added = !trusted && Sign(r);
+                return (await http.SendAsync(r, HttpCompletionOption.ResponseHeadersRead, ctl.Token), added);
+            }
+            var (resp, signedNow) = await Send();
+            if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized && signedNow)
+            {
+                resp.Dispose();
+                await RenewSession();
+                (resp, _) = await Send();
+            }
+            using var done = resp;
             if (!resp.IsSuccessStatusCode) return null;
             var text = await resp.Content.ReadAsStringAsync(ctl.Token);
             return JsonNode.Parse(text) as JsonObject;
         }
         catch { Interlocked.Exchange(ref checkedAt, 0); return null; }
+    }
+
+    // Sent only when the server demands it, and only to the server. A caller with its own sign-in handles its own 401.
+    bool Sign(HttpRequestMessage req)
+    {
+        if (!signInNeeded || req.Headers.Contains("Authorization") || Origin(req.RequestUri?.ToString() ?? "") != Origin(baseUrl)) return false;
+        var headers = auth();
+        foreach (var (k, v) in headers) req.Headers.TryAddWithoutValidation(k, v);
+        return headers.Count > 0;
     }
 
     public Task<JsonObject?> Get(string path, int timeoutMs = DefaultTimeoutMs)
@@ -152,9 +198,14 @@ public sealed class Remote : IDisposable
     public Task<JsonObject?> PostJson(string path, object body, int timeoutMs = DefaultTimeoutMs, Dictionary<string, string>? headers = null)
     {
         if (baseUrl == "") return Task.FromResult<JsonObject?>(null);
-        var req = new HttpRequestMessage(HttpMethod.Post, baseUrl + path) { Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json") };
-        if (headers != null) foreach (var (k, v) in headers) req.Headers.TryAddWithoutValidation(k, v);
-        return RequestJson(baseUrl + path, timeoutMs, req: req);
+        var url = baseUrl + path;
+        var json = JsonSerializer.Serialize(body);
+        return RequestJson(url, timeoutMs, make: () =>
+        {
+            var req = new HttpRequestMessage(HttpMethod.Post, url) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+            if (headers != null) foreach (var (k, v) in headers) req.Headers.TryAddWithoutValidation(k, v);
+            return req;
+        });
     }
 
     static string Origin(string u) { try { var x = new Uri(u); return x.GetLeftPart(UriPartial.Authority).ToLowerInvariant(); } catch { return ""; } }
@@ -168,7 +219,9 @@ public sealed class Remote : IDisposable
         ctl.CancelAfter(timeoutMs);
         try
         {
-            using var resp = await http.GetAsync(absoluteUrl, HttpCompletionOption.ResponseHeadersRead, ctl.Token);
+            using var get = new HttpRequestMessage(HttpMethod.Get, absoluteUrl);
+            Sign(get);
+            using var resp = await http.SendAsync(get, HttpCompletionOption.ResponseHeadersRead, ctl.Token);
             if (!resp.IsSuccessStatusCode) return null;
             if (resp.Content.Headers.ContentLength > maxBytes) return null;
             await using var s = await resp.Content.ReadAsStreamAsync(ctl.Token);
@@ -190,9 +243,20 @@ public sealed class Remote : IDisposable
         connect.CancelAfter(timeoutMs);
         try
         {
-            var req = new HttpRequestMessage(method ?? HttpMethod.Get, baseUrl + path) { Content = body };
-            if (headers != null) foreach (var (k, v) in headers) req.Headers.TryAddWithoutValidation(k, v);
-            return await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, connect.Token);
+            var added = false;
+            Task<HttpResponseMessage> Send()
+            {
+                var req = new HttpRequestMessage(method ?? HttpMethod.Get, url + path) { Content = body };
+                if (headers != null) foreach (var (k, v) in headers) req.Headers.TryAddWithoutValidation(k, v);
+                added = Sign(req);
+                return http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, connect.Token);
+            }
+            var resp = await Send();
+            // A body is used up by the first try.
+            if (resp.StatusCode != System.Net.HttpStatusCode.Unauthorized || !added || body != null) return resp;
+            resp.Dispose();
+            await RenewSession();
+            return await Send();
         }
         catch { Interlocked.Exchange(ref checkedAt, 0); return null; }
     }
@@ -200,13 +264,17 @@ public sealed class Remote : IDisposable
     public async Task<JsonObject?> Upload(string path, Dictionary<string, string> fields, string fileName, string mime, byte[] data, int timeoutMs = 30000, Dictionary<string, string>? headers = null)
     {
         if (baseUrl == "") return null;
-        var form = new MultipartFormDataContent();
-        foreach (var (k, v) in fields) form.Add(new StringContent(v), k);
-        var file = new ByteArrayContent(data); file.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(mime);
-        form.Add(file, "file", fileName);
-        var req = new HttpRequestMessage(HttpMethod.Post, baseUrl + path) { Content = form };
-        if (headers != null) foreach (var (k, v) in headers) req.Headers.TryAddWithoutValidation(k, v);
-        return await RequestJson(baseUrl + path, timeoutMs, req: req);
+        var url = baseUrl + path;
+        return await RequestJson(url, timeoutMs, make: () =>
+        {
+            var form = new MultipartFormDataContent();
+            foreach (var (k, v) in fields) form.Add(new StringContent(v), k);
+            var file = new ByteArrayContent(data); file.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(mime);
+            form.Add(file, "file", fileName);
+            var req = new HttpRequestMessage(HttpMethod.Post, url) { Content = form };
+            if (headers != null) foreach (var (k, v) in headers) req.Headers.TryAddWithoutValidation(k, v);
+            return req;
+        });
     }
 
     public async Task<bool> ChatNeedsSignIn() => baseUrl != "" && await Verify() && !chatOpen;
@@ -264,7 +332,33 @@ public sealed class Remote : IDisposable
     void Start()
     {
         StartPolling();
-        _ = RunSocket(cts.Token, gen);
+        StartSocket();
+    }
+
+    void StartSocket()
+    {
+        CancellationTokenSource next;
+        lock (gate)
+        {
+            var old = wsCts;
+            wsCts = next = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+            old?.Cancel();
+        }
+        _ = RunSocket(next.Token, gen);
+    }
+
+    public void SetAuth(Func<Dictionary<string, string>> fn, Func<Task> again)
+    {
+        auth = fn;
+        renew = again;
+        if (fn().ContainsKey("Authorization")) Reconnect();
+    }
+
+    public void Reconnect()
+    {
+        if (stopped || baseUrl == "") return;
+        wsConnected = false;
+        StartSocket();
     }
 
     async Task RunSocket(CancellationToken ct, int g)
@@ -272,11 +366,22 @@ public sealed class Remote : IDisposable
         while (!ct.IsCancellationRequested && !stopped && g == gen && baseUrl != "")
         {
             using var ws = new ClientWebSocket();
+            var signedIn = false;
+            ws.Options.CollectHttpResponseDetails = true;
             ws.Options.KeepAliveInterval = db.Get("keepalive", "1") == "1" ? TimeSpan.FromSeconds(20) : TimeSpan.Zero;
             try
             {
                 using var hs = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 hs.CancelAfter(5000);
+                var headers = auth();
+                if (headers.ContainsKey("Authorization"))
+                {
+                    // The sign-in leaves with the handshake, so the server has to prove who it is first.
+                    if (!await Verify(fresh: true) || g != gen) throw new InvalidOperationException("identity");
+                    ct.ThrowIfCancellationRequested();
+                    foreach (var (k, v) in auth()) ws.Options.SetRequestHeader(k, v);
+                    signedIn = true;
+                }
                 await ws.ConnectAsync(new Uri(Regex.Replace(baseUrl, "^http", "ws", RegexOptions.IgnoreCase) + "/ws"), hs.Token);
                 // Nothing the socket says counts until the server behind it passed the identity check.
                 if (!await Verify(fresh: true) || g != gen) { ws.Abort(); }
@@ -294,7 +399,7 @@ public sealed class Remote : IDisposable
                     }
                 }
             }
-            catch { }
+            catch { if (signedIn && ws.HttpStatusCode == System.Net.HttpStatusCode.Unauthorized) _ = RenewSession(); }
             if (ct.IsCancellationRequested || g != gen) return;
             if (wsConnected) { wsConnected = false; lastOnline = false; Interlocked.Exchange(ref checkedAt, 0); EmitStatus(false); }
             try { await Task.Delay(ReconnectMs, ct); } catch { return; }
@@ -327,6 +432,7 @@ public sealed class Remote : IDisposable
         gen++;
         Interlocked.Exchange(ref checkedAt, 0);
         chatOpen = true;
+        signInNeeded = false;
         lock (gate) checking = null;
         SetMismatch(null);
         cts.Cancel(); cts.Dispose(); cts = new CancellationTokenSource();

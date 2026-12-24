@@ -4,6 +4,29 @@ All four programs (Electron client, C# client, Node server, C# server) share one
 
 ## Unreleased
 
+### Added
+
+- **Remote console:** a signed-in admin runs any server command from the client's Console page with `remote <command>`.
+- Server console: `list`, `depots`, `info`, `hide`, `show`, `passwd`, `news`, `update`, `netdiag`, `players`, `kick`, `maintenance` and `verify`.
+- Client console: `list`, `verify`, `downloads`, `friends`, `logs`, `update`, `ping` and `netdiag`.
+- **Maintenance mode** pauses game downloads and shows players the reason.
+
+### Changed
+
+- A signed-in client identifies itself on its live connection to the server, so `players` can name it.
+- **A server reached from outside the LAN asks for a sign-in**, also for the store and downloads; `anonymous` in `config.json` changes this. Accounts registered from outside wait for an admin. Read-only clients can no longer download over the internet by default.
+- Stopping a server remotely needs `stop yes`.
+
+### Security
+
+- Anonymous callers from the internet could read the store, download games, post chat and upload attachments, and register the first (admin) account on a new server.
+- User names can no longer hold control characters, and console replies strip them.
+- Only uploaded attachments are served; live connections are capped and dead ones dropped; discovery answers the LAN only.
+- Failed sign-ins are logged with the address; strangers can no longer lock an account for LAN users.
+- Outsiders get few registrations, half the approval queue, a limited share of connections and of game images.
+- A banned or signed-out account loses its live connection.
+- A client whose session has ended signs in again by itself also when only the store, downloads or the live connection notice.
+
 ## 0.11.0 - 2026-12-22
 
 ### Added

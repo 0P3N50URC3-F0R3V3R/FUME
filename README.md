@@ -85,6 +85,17 @@ On each client (LAN presence and chat on 47585, optional emulator on 47584):
 
 The client opens no TCP port.
 
+## Reaching the server from the internet
+
+A VPN (Tailscale, Radmin, Hamachi, WireGuard) is the safe way: the server treats it as LAN. If you forward a port instead:
+
+- Forward **TCP 7070 only**, never UDP 47586.
+- The server speaks plain HTTP, so passwords and sign-ins can be read on the way. Put an HTTPS reverse proxy in front of it and give players the `https://` address. The proxy must forward WebSocket upgrades on `/ws` and add `X-Forwarded-For`; if it runs on another machine, list it in `trusted_proxy`.
+- Make your admin account first: nobody outside the LAN can claim a new server.
+- Callers from outside must sign in, and their registrations wait for your approval. LAN means loopback, the private ranges, Tailscale (100.64/10), Hamachi (25/8) and Radmin (26/8).
+- Connect once from mobile data and type `players` at the server: it must show a public address. If it shows a LAN address, your router or tunnel hides who is calling; set `"anonymous": "none"`. The same applies to any tunnel or proxy that does not send `X-Forwarded-For`. With `none`, make the first admin with `--make-admin`.
+- Do not run the server as Administrator. A high port number only reduces noise.
+
 ## Administration
 
 Everything is in the client's **Admin** page: Overview, Games, News, Players and Chat. Publishing a newer version of a game, and backing up and restoring depots: [docs/UPDATING-GAMES.md](docs/UPDATING-GAMES.md).
@@ -114,6 +125,8 @@ Everything is in the client's **Admin** page: Overview, Games, News, Players and
 **Saves.** Installing, updating and verifying never overwrite a save file the player changed. **Settings > Game Saves** chooses where backups go: on this PC (default), on the server, or both. The server keeps the newest and the one before for each account and game, within `save_max_upload_mb` (256), `save_max_account_mb` (1024) and `save_max_total_mb` (20480).
 
 **Players.** Registration is `open`, `approval` or `closed`. Admins approve, reject, ban, unban and change roles; changes apply to open sessions at once. The last active admin cannot be banned or demoted. The server keeps the last 10,000 chat messages.
+
+**Console.** The server window takes commands; type `help`. A signed-in admin runs the same commands from the client's **Console** page with `remote <command>`, such as `remote players` or `remote maintenance on Back at 8`. The client has commands of its own for games, downloads, friends, logs, updates and network checks. The remote console needs a running server: with the server down, use the server machine.
 
 **Checking and repairing depots.** `fume-verify` (`list`, `scan`, `repair`), `fume-extract` and the window `FumeDepotTools.exe` sit in `tools\` of the server folders. See [docs/depot-tools.md](docs/depot-tools.md).
 

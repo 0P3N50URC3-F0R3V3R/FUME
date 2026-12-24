@@ -12,6 +12,9 @@ const crypto   = require('crypto');
 const { pipeline } = require('stream');
 const { createProfiles } = require('./profiles');
 const { loadConfig, validSettings, saveSettings } = require('./config');
+const { createCommands } = require('./commands');
+const { createVerifyJob } = require('./verifyjob');
+const { isTrusted, isLanAddress, isProxy, clientIp, peerOf } = require('./netguard');
 const { createServerUpdater } = require('./updates');
 const { createUsers } = require('./users');
 const { createUserSaves } = require('./usersaves');
@@ -189,7 +192,9 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
     initSchema(db);
     runMigrations(db, { fresh });
 
-    const settings = { registration: config.registration, lanChat: config.lanChat };
+    const settings = { registration: config.registration, lanChat: config.lanChat, maintenance: config.maintenance };
+    // Archives being sent: maintenance cuts them.
+    const archives = new Set();
     const userSaves = createUserSaves({ db, dataDir, maxUploadMb: config.save_max_upload_mb, maxAccountMb: config.save_max_account_mb, maxTotalMb: config.save_max_total_mb });
     const profiles = createProfiles({ db, dataDir });
     const users = createUsers({ db, settings, onRemove: (id) => { userSaves.removeUser(id); profiles.removeUser(id); } });
@@ -250,7 +255,26 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
     const server = http.createServer(app);
     // Clients only listen. Browsers always send Origin; the FUME client (Node ws) does not.
     const wss    = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024,
-        verifyClient: ({ origin, req }) => origin === undefined || sameHost(origin, req.headers.host) });
+        verifyClient: ({ origin, req }) => (origin === undefined || sameHost(origin, req.headers.host)) && maySubscribe(req) });
+    server.maxConnections = 1000;
+    server.headersTimeout = 15_000;
+    app.set('trust proxy', (address, hop) => hop === 0 && isProxy(address, config.trusted_proxy));
+    // Strangers share what the LAN leaves, and no one of them takes much of it.
+    const outsiders = new Map();
+    let outside = 0;
+    server.on('connection', (socket) => {
+        const ip = peerOf({ socket });
+        if (isLanAddress(ip) || isProxy(ip, config.trusted_proxy)) return;
+        const mine = outsiders.get(ip) || 0;
+        if (mine >= 64 || outside >= 800) return socket.destroy();
+        outsiders.set(ip, mine + 1);
+        outside++;
+        socket.once('close', () => {
+            outside--;
+            if (outsiders.get(ip) === 1) outsiders.delete(ip);
+            else outsiders.set(ip, outsiders.get(ip) - 1);
+        });
+    });
     wss.on('error', () => {});   // ws re-emits the HTTP server's errors; listen() below reports them
 
     let wsClients = new Set();
@@ -262,7 +286,36 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
         }
     }
 
-    wss.on('connection', ws => {
+    function maySubscribe(req) {
+        try {
+            if (!trusted(req) && !sessionOf(req)) return false;
+        } catch (e) {
+            log.error('WebSocket sign-in check failed:', e);
+            return false;
+        }
+        if (wsClients.size >= 500) return false;
+        return [...wsClients].filter((ws) => ws.player.ip === peer(req)).length < 32;
+    }
+    const peer = (req) => clientIp(req, config.trusted_proxy);
+
+    // A client that vanished without closing is only found by asking.
+    const beat = setInterval(() => {
+        for (const ws of wsClients) {
+            // Also ends the sockets of banned, signed-out and expired sessions.
+            if (!ws.alive || (ws.token && !users.sessionUser(ws.token))) { ws.terminate(); continue; }
+            ws.alive = false;
+            ws.ping();
+        }
+    }, Number(process.env.FUME_WS_BEAT_MS) || 30_000);
+    beat.unref();
+
+    wss.on('connection', (ws, req) => {
+        // A token that does not check out leaves the socket anonymous: it still gets the store and the news.
+        const user = sessionOf(req);
+        ws.player = { userId: user?.id ?? null, name: user?.username ?? null, ip: peer(req), since: Date.now() };
+        ws.token = user ? bearerToken(req) : null;
+        ws.alive = true;
+        ws.on('pong', () => { ws.alive = true; });
         wsClients.add(ws);
         ws.on('close',  () => wsClients.delete(ws));
         ws.on('error',  () => wsClients.delete(ws));
@@ -308,7 +361,9 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
     // ─── Static file serving ──────────────────────────────────────────────────
     // Uploaded files share the admin origin, so they must never run as active content there.
     // Images of active depots only; archives go through action=download.
-    app.get('/data/depots/:appid/images/:file', (req, res) => {
+    const trusted = (req) => isTrusted(req, config.anonymous);
+    const imageLimit = perIp(createRateLimiter({ max: 600, windowMs: 60_000 }));
+    app.get('/data/depots/:appid/images/:file', (req, res, next) => (trusted(req) ? next() : imageLimit(req, res, next)), (req, res) => {
         const { appid, file } = req.params;
         const notFound = () => res.status(404).send('Not found');
         if (!safeAppid(appid) || !safeImageName(file)
@@ -335,6 +390,7 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
         const user = sessionOf(req);
         if (!user) return res.status(401).json({ success: false, error: 'Sign in required' });
         if (user.role !== 'admin') return res.status(403).json({ success: false, error: 'Admin rights required' });
+        req.admin = user.username;
         next();
     }
 
@@ -342,6 +398,8 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
     const perMinute = (max) => createRateLimiter({ max, windowMs: 60_000 });
     const authLimits = { login: perMinute(30), register: perMinute(30) };
     const loginGuard = createLoginGuard();
+    // Each of these waits for an admin, so an outsider gets few.
+    const outsideRegistrations = createRateLimiter({ max: 5, windowMs: 60 * 60_000 });
     const chatLimit = perIp(perMinute(120));
     const attachLimit = perIp(perMinute(20));
 
@@ -355,12 +413,17 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
 
     async function handleAction(req, res) {
         const action = req.query.action || req.body?.action || '';
+        if (!['ping', 'login', 'register', 'session', 'logout'].includes(action) && !trusted(req) && !sessionOf(req))
+            return res.status(401).json({ success: false, error: 'Sign in required' });
+        if (settings.maintenance && ['manifest', 'filelist', 'chunk', 'download'].includes(action))
+            return res.status(503).json({ success: false, maintenance: true, error: settings.maintenance });
 
         switch (action) {
 
             case 'ping': {
                 return res.json({ success: true, status: 'ok', app: 'FUME', version: '2.0.0',
-                                  time: Date.now()/1000|0, node: true, server_id: config.server_id, lan_chat: settings.lanChat });
+                                  time: Date.now()/1000|0, node: true, server_id: config.server_id, lan_chat: settings.lanChat && trusted(req),
+                                  ...(trusted(req) ? {} : { sign_in: true }) });
             }
 
             case 'store':
@@ -443,6 +506,8 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
                     res.set('Content-Length', String(total));
                 }
                 const stream = fs.createReadStream(filePath, opts);
+                archives.add(res);
+                res.on('close', () => archives.delete(res));
                 stream.on('error', () => res.destroy());
                 res.on('close', () => stream.destroy());
                 stream.pipe(res);
@@ -474,10 +539,12 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
             case 'login':
             case 'register': {
                 // Blocked before the password is checked, so a blocked address learns nothing from further guesses.
-                const wait = (action === 'login' && loginGuard.retryAfter(req.ip, req.body?.username)) || authLimits[action].take(req.ip);
+                const local = trusted(req);
+                const wait = (action === 'login' && loginGuard.retryAfter(req.ip, req.body?.username, local)) || authLimits[action].take(req.ip)
+                    || (action === 'register' && !local && outsideRegistrations.take(req.ip));
                 if (wait) return tooMany(res, wait);
-                const result = await users[action](req.body);
-                if (action === 'login' && result.error === 'Invalid credentials') loginGuard.fail(req.ip, req.body?.username);
+                const result = await (action === 'login' ? users.login(req.body, req.ip) : users.register(req.body, local));
+                if (action === 'login' && result.error === 'Invalid credentials') loginGuard.fail(req.ip, req.body?.username, local);
                 return res.json(result);
             }
 
@@ -512,7 +579,7 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
     const capped = (v, max) => typeof v === 'string' ? v.slice(0, max) : '';
 
     function chatAuth(req, res, next) {
-        if (settings.lanChat === true) return next();
+        if (settings.lanChat === true && trusted(req)) return next();
         if (sessionOf(req)) return next();
         res.status(401).json({ success: false, error: 'Unauthorized' });
     }
@@ -548,8 +615,11 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
     });
 
     app.get('/attachments/:filename', (req, res) => {
-        const fp = path.join(ATTACHMENTS_DIR, path.basename(req.params.filename));
-        if (!fs.existsSync(fp)) return res.status(404).send('Not found');
+        const name = path.basename(req.params.filename);
+        const fp = path.join(ATTACHMENTS_DIR, name);
+        // Only uploaded names, which also keeps out Windows device names and streams.
+        if (!db.prepare('SELECT 1 FROM chat_attachments WHERE filename=?').get(name) || !fs.existsSync(fp))
+            return res.status(404).send('Not found');
         res.sendFile(fp, { headers: { ...INERT_HEADERS, 'Content-Disposition': 'attachment' } });
     });
 
@@ -856,6 +926,16 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
         res.json({ success: true, sent: broadcast(message) });
     });
 
+    let runCommand;
+    adminRouter.post('/console', (req, res, next) => {
+        const line = req.body?.line;
+        if (typeof line !== 'string' || /[\r\n]/.test(line))
+            return res.status(400).json({ success: false, error: 'line must be one line of text' });
+        // 'close' also fires for a client that left, so it cannot call off a stop.
+        const source = { admin: req.admin, after: (fn) => (res.closed ? fn() : res.once('close', fn)) };
+        runCommand(line, source).then((output) => res.json({ success: true, output }), next);
+    });
+
     app.use('/admin/api', adminRouter);
 
     app.get('/', (req, res) => {
@@ -893,7 +973,11 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
         })
         : null;
 
+    const verify = createVerifyJob({ dataDir, serverDir: path.join(__dirname, '..'), print: (text) => console.log(text) });
+
     async function close() {
+        verify.kill();
+        clearInterval(beat);
         clearInterval(sessionSweep);
         await discovery?.close();
         for (const c of wss.clients) c.terminate();
@@ -903,11 +987,38 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
         db.close();
     }
 
-    return {
+    let stopHook = () => close();
+    const running = {
         port: server.address().port, discoveryPort: discovery ? discovery.port : null, db, dataDir,
         needsConsoleAdmin: users.needsConsoleAdmin(), close,
         users, deleteDepot, importDepots, broadcast, clientCount: () => wsClients.size,
+        onStop: (fn) => { stopHook = fn; },
+        verify,
+        maintenance: () => settings.maintenance,
+        setMaintenance: (message) => {
+            saveSettings(dataDir, { maintenance: message });
+            settings.maintenance = message;
+            if (!message) return;
+            broadcast(message);
+            for (const res of archives) res.destroy();
+        },
+        players: () => [...wsClients].map((ws) => ws.player),
+        disconnect: (userId) => {
+            const theirs = [...wsClients].filter((ws) => ws.player.userId === userId);
+            for (const ws of theirs) ws.terminate();
+            return theirs.length;
+        },
+        updater, pushNews,
+        depots: () => db.prepare('SELECT * FROM depots ORDER BY name COLLATE NOCASE').all().map(depotRow),
+        setActive: (appid, on) => {
+            db.prepare('UPDATE depots SET is_active=? WHERE appid=?').run(on ? 1 : 0, appid);
+            log.info(`Game changed: ${appid}`);
+            gameChanged(appid);
+        },
     };
+    runCommand = createCommands(running, { stop: () => stopHook() });
+    running.console = runCommand;
+    return running;
 }
 
 module.exports = { createApp, initSchema, safeAppid, parseRange };

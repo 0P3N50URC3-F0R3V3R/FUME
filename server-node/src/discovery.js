@@ -1,6 +1,7 @@
 'use strict';
 const dgram = require('dgram');
 const { createRateLimiter } = require('./ratelimit');
+const { isLanAddress } = require('./netguard');
 const log = require('./log');
 
 const MAX_PROBE_BYTES = 512;
@@ -26,7 +27,7 @@ function startDiscovery({ port, httpPort, name, serverId }) {
     const replies = createRateLimiter({ max: 5, windowMs: 1000 });
 
     sock.on('message', (msg, rinfo) => {
-        if (!isProbe(msg) || replies.take(rinfo.address)) return;
+        if (!isLanAddress(rinfo.address) || !isProbe(msg) || replies.take(rinfo.address)) return;
         // send() throws synchronously for a spoofed source port of 0
         try { sock.send(reply, rinfo.port, rinfo.address, () => {}); } catch (e) { warn(e); }
     });

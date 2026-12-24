@@ -149,6 +149,7 @@ public sealed class Downloader : IDisposable
     {
         using var res = await Remote.Request("/api.php?action=manifest&appid=" + Uri.EscapeDataString(appid), ct: ct, timeoutMs: 5000)
             ?? throw new DownloadError(502, "Cannot reach server (0)") { Transient = true };
+        if (await GameUtil.RefusalMessage(res) is { Length: > 0 } paused) throw new DownloadError((int)res.StatusCode, paused);
         if (!res.IsSuccessStatusCode)
         {
             if (res.StatusCode == HttpStatusCode.NotFound) throw new DownloadError(404, "Depot not found on server");
@@ -413,6 +414,7 @@ public sealed class Downloader : IDisposable
             await DownloadOnce(id, job, appid, size, state);
         }
         if ((int)res.StatusCode == 416) { await Restart("HTTP 416"); return; }
+        if (await GameUtil.RefusalMessage(res) is { Length: > 0 } paused) throw new Fatal(paused);
         if ((int)res.StatusCode >= 500) throw new IOException($"HTTP {(int)res.StatusCode}");
         if (res.StatusCode != HttpStatusCode.OK && res.StatusCode != HttpStatusCode.PartialContent) throw new Fatal($"Download failed: HTTP {(int)res.StatusCode}");
         var append = false;
@@ -781,6 +783,7 @@ public sealed class Downloader : IDisposable
             using var res = await Remote.Request(url, ct: linked.Token, timeoutMs: 30000) ?? throw new Transient("cannot reach server");
             if (res.StatusCode != HttpStatusCode.OK)
             {
+                if (await GameUtil.RefusalMessage(res) is { Length: > 0 } paused) throw new Fatal(paused);
                 if (res.StatusCode == HttpStatusCode.NotFound) throw new BuildChanged();
                 if ((int)res.StatusCode >= 500) throw new Transient($"HTTP {(int)res.StatusCode}");
                 throw new Fatal($"Download failed: HTTP {(int)res.StatusCode}");

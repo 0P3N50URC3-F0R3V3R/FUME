@@ -13,6 +13,7 @@ const { createRemote } = require('../net/remote');
 const { createRouter } = require('../core/router');
 const { createServerAccount } = require('../core/serveraccount');
 const { startRealServer } = require('./helpers/realserver');
+const { waitFor } = require('./helpers/fake-server');
 
 let server;
 test.before(async () => { server = await startRealServer(); });
@@ -247,4 +248,26 @@ test('a remembered sign-in replaces an ended session, and survives a server that
   }
   assert.equal((await c.account.call('/api.php?action=session')).status, 200, 'the password was kept');
   c.stop();
+});
+
+test('signing in names the socket in the server console', async () => {
+  const c = client();
+  await c.call('POST', '/api/server_account.php', { action: 'login', username: 'owner', password: 'ownerpass' });
+  const players = async () => (await c.call('POST', '/api/admin.php', { method: 'POST', path: 'console', body: { line: 'players' } })).body.output ?? '';
+  const seen = await waitFor(async () => / owner /.test(await players()));
+  c.stop();
+  assert.ok(seen, await players());
+});
+
+test('renew starts the next session with the remembered password', async () => {
+  const c = client();
+  try {
+    await c.call('POST', '/api/server_account.php', { action: 'login', username: 'owner', password: 'ownerpass', remember: true });
+    const old = c.account.authHeaders().Authorization;
+    await fetch(server.url + '/api.php?action=logout', { method: 'POST', headers: c.account.authHeaders() });
+    await Promise.all([c.account.renew(), c.account.renew()]);
+    assert.notEqual(c.account.authHeaders().Authorization, old);
+  } finally {
+    c.stop();
+  }
 });
