@@ -5,6 +5,7 @@ const { settingGet } = require('./db');
 const { html } = require('./html');
 const { layout, popupLayout } = require('../pages/layout');
 const { uiLang } = require('./uilang');
+const { startPage } = require('./startpage');
 const { readOnly, SOCIAL_PAGES } = require('./readonly');
 const loginPage = require('../pages/login');
 const registerPage = require('../pages/register');
@@ -53,6 +54,8 @@ async function index(ctx) {
 
   if (page === 'login') return loginPage.handle(ctx);
   if (page === 'register') return registerPage.handle(ctx);
+  // Only the address without a page, as at app start; a link to the library stays one.
+  if (!raw && ctx.query.popup !== '1' && startPage(ctx.db) !== 'library') return redirect(startPage(ctx.db));
   if (SOCIAL_PAGES.has(page) && readOnly(ctx.db)) return redirect('library');
 
   const popup = ctx.query.popup === '1';

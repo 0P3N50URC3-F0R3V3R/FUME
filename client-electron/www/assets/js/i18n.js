@@ -651,6 +651,8 @@
         'On this PC and the server': 'Ezen a gépen és a szerveren',
         'The server needs your server account to be signed in. A copy is always kept on this PC before saves are overwritten.': 'A szerverhez be kell jelentkezned a szerverfiókodba. Felülírás előtt mindig marad másolat ezen a gépen.',
         'Appearance': 'Megjelenés',
+        'Start page': 'Kezdőlap',
+        'The page shown when FUME opens and after signing in.': 'A FUME megnyitásakor és bejelentkezés után megjelenő oldal.',
         '3D cover effect': '3D borítóeffekt',
         'Play a sound when a notification arrives': 'Hang lejátszása értesítéskor',
         'Server updates': 'Szerverfrissítések', 'Installed version:': 'Telepített verzió:', 'Updates:': 'Frissítések:', 'The server is up to date.': 'A szerver naprakész.',

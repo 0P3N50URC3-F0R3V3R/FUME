@@ -5,6 +5,7 @@ const auth = require('../core/auth');
 const { authTitlebar } = require('./auth_titlebar');
 const { settingSet } = require('../core/db');
 const { isServerUrl, tidyUrl } = require('../core/serverurl');
+const { startPage } = require('../core/startpage');
 
 function render({ error = '', first = false, values = {} } = {}) {
   return html`<!DOCTYPE html>
@@ -118,7 +119,7 @@ async function handle(ctx) {
     if (onServer?.pending) return { status: 302, headers: { Location: '/?page=admin&pending=1' } };
     // The sign-in belongs to a local user, who did not exist a moment ago.
     if (onServer) await account.signIn(username, password);
-    return { status: 302, headers: { Location: '/?page=library' } };
+    return { status: 302, headers: { Location: '/?page=' + startPage(ctx.db) } };
   }
   return again(res.error || 'Registration failed.');
 }

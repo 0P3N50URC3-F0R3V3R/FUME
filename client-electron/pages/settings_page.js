@@ -348,6 +348,18 @@ ${identityNote}<form id="settings-form">
 <div class="fume-card mb-2" style="margin-top:14px;">
     <div class="fume-card-title">Appearance</div>
     <div class="fume-form-row">
+        <label class="fume-label">Start page</label>
+        <select name="start_page" class="fume-select" style="max-width:260px;">
+            <option value="library"   ${s('start_page', 'library') === 'library' ? 'selected' : ''}>Library</option>
+            <option value="store"     ${s('start_page', 'library') === 'store' ? 'selected' : ''}>Black Market</option>
+            <option value="community" ${s('start_page', 'library') === 'community' ? 'selected' : ''}>Community</option>
+            <option value="friends"   ${s('start_page', 'library') === 'friends' ? 'selected' : ''}>Friends</option>
+            <option value="chat"      ${s('start_page', 'library') === 'chat' ? 'selected' : ''}>Chat</option>
+            <option value="downloads" ${s('start_page', 'library') === 'downloads' ? 'selected' : ''}>Downloads</option>
+        </select>
+        <small class="text-muted-2">The page shown when FUME opens and after signing in.</small>
+    </div>
+    <div class="fume-form-row">
         <label class="fume-label">
             <input type="hidden" name="cover_3d" value="0">
             <input type="checkbox" name="cover_3d" value="1" ${s('cover_3d', '1') === '1' ? 'checked' : ''}>

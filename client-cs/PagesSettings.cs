@@ -360,6 +360,18 @@ public static class PagesSettings
 <div class="fume-card mb-2" style="margin-top:14px;">
     <div class="fume-card-title">Appearance</div>
     <div class="fume-form-row">
+        <label class="fume-label">Start page</label>
+        <select name="start_page" class="fume-select" style="max-width:260px;">
+            <option value="library"   {{Sel("start_page","library","library","selected")}}>Library</option>
+            <option value="store"     {{Sel("start_page","library","store","selected")}}>Black Market</option>
+            <option value="community" {{Sel("start_page","library","community","selected")}}>Community</option>
+            <option value="friends"   {{Sel("start_page","library","friends","selected")}}>Friends</option>
+            <option value="chat"      {{Sel("start_page","library","chat","selected")}}>Chat</option>
+            <option value="downloads" {{Sel("start_page","library","downloads","selected")}}>Downloads</option>
+        </select>
+        <small class="text-muted-2">The page shown when FUME opens and after signing in.</small>
+    </div>
+    <div class="fume-form-row">
         <label class="fume-label">
             <input type="hidden" name="cover_3d" value="0">
             <input type="checkbox" name="cover_3d" value="1" {{Sel("cover_3d","1","1","checked")}}>
@@ -552,7 +564,7 @@ document.getElementById('settings-form').addEventListener('submit', async (e) =>
         "gbe_enable_account_avatar", "gbe_new_app_ticket", "gbe_gc_token",
         "gbe_record_playtime", "gbe_enable_voice_chat",
         "gbe_overlay_hotkey", "gbe_overlay_hook_delay", "fume_overlay_hotkey", "close_behavior", "game_start_action", "remember_window", "auto_sync",
-        "gbe_overlay_achievement_notif", "gbe_overlay_friend_notif", "update_mode", "update_prerelease", "full_motion", "log_max_files",
+        "gbe_overlay_achievement_notif", "gbe_overlay_friend_notif", "update_mode", "update_prerelease", "full_motion", "log_max_files", "start_page",
     ];
 
     public static Result Save(Ctx c)
@@ -568,6 +580,7 @@ document.getElementById('settings-form').addEventListener('submit', async (e) =>
         if (input.TryGetValue("server_url", out var typed) && typed.Contains('\\')) input["server_url"] = Remote.TidyUrl(typed);
         if (input.TryGetValue("server_url", out var url) && !Remote.IsServerUrl(url)) return Err(400, "Server URL must start with http:// or https://");
         if (input.TryGetValue("log_max_files", out var lm) && !System.Text.RegularExpressions.Regex.IsMatch(lm, @"^([1-9]\d?|100)$")) return Err(400, "Log files to keep must be 1 to 100");
+        if (input.TryGetValue("start_page", out var sp) && !Routes.StartPages.Contains(sp)) return Err(400, "Unknown start page");
         if (input.TryGetValue("update_mode", out var um) && um is not ("auto" or "ask" or "ignore" or "off")) return Err(400, "Updates must be auto, ask, ignore, off");
         if (input.TryGetValue("update_prerelease", out var up) && up is not ("0" or "1")) return Err(400, "Pre-releases must be 0 or 1");
         try

@@ -4,6 +4,12 @@ All four programs (Electron client, C# client, Node server, C# server) share one
 
 ## Unreleased
 
+## 0.13.3 - 2026-12-25
+
+### Added
+
+- Settings: choose the start page (Library, Black Market, Community, Friends, Chat or Downloads) shown when the client opens and after signing in.
+
 ## 0.13.2 - 2026-12-25
 
 ### Fixed

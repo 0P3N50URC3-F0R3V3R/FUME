@@ -24,7 +24,7 @@ public static class Routes
             if (first) return await FromServer(c, username.Trim(), password, remember);
             if (!Auth.Login(c.Db, username, password)) return Result.OfHtml(Pages.LoginPage("Invalid username or password.", username, noServer: ReadOnly.On(c.Db)));
             ServerSignIn(c, username, password, remember);
-            return Result.Redirect("/?page=library");
+            return Result.Redirect("/?page=" + StartPage(c));
         }
         return Result.OfHtml(Pages.LoginPage("", c.Query.GetValueOrDefault("username", ""), first, first ? c.Db.Get("server_url", "") : "", ReadOnly.On(c.Db)));
     }
@@ -59,7 +59,7 @@ public static class Routes
         // Signed in again: a session belongs to a local user, who did not exist a moment ago.
         await account.SignIn(username, password, remember);
         if (c.Svc.Profile != null) await c.Svc.Profile.Sync(restore: true, adopt: true);
-        return Result.Redirect("/?page=library");
+        return Result.Redirect("/?page=" + StartPage(c));
     }
 
     static async Task<Result> Register(Ctx c)
@@ -107,7 +107,15 @@ public static class Routes
         if (onServer is { pending: true }) return Result.Redirect("/?page=admin&pending=1");
         // The sign-in belongs to a local user, who did not exist a moment ago.
         if (onServer != null) await account!.SignIn(username, password);
-        return Result.Redirect("/?page=library");
+        return Result.Redirect("/?page=" + StartPage(c));
+    }
+
+    public static readonly string[] StartPages = ["library", "store", "community", "friends", "chat", "downloads"];
+
+    static string StartPage(Ctx c)
+    {
+        var page = c.Db.Get("start_page", "library");
+        return StartPages.Contains(page) ? page : "library";
     }
 
     static async Task<Result> Index(Ctx c)
@@ -119,6 +127,8 @@ public static class Routes
         if (c.User == null && page is not ("login" or "register")) return Redir("login");
         if (page == "login") return await Login(c);
         if (page == "register") return await Register(c);
+        // Only the address without a page, as at app start; a link to the library stays one.
+        if (string.IsNullOrEmpty(c.Query.GetValueOrDefault("page")) && c.Query.GetValueOrDefault("popup") != "1" && StartPage(c) != "library") return Redir(StartPage(c));
         if (ReadOnly.Pages.Contains(page) && ReadOnly.On(c.Db)) return Redir("library");
 
         var popup = c.Query.GetValueOrDefault("popup") == "1";

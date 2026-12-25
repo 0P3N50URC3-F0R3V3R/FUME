@@ -5,6 +5,7 @@ const auth = require('../core/auth');
 const { authTitlebar } = require('./auth_titlebar');
 const { settingGet, settingSet } = require('../core/db');
 const { isServerUrl, tidyUrl } = require('../core/serverurl');
+const { startPage } = require('../core/startpage');
 const { readOnly } = require('../core/readonly');
 const { phpTrim, logWarn } = require('../core/functions');
 
@@ -84,7 +85,7 @@ async function fromServer(ctx, username, password, remember) {
   // Signed in again: a session belongs to a local user, who did not exist a moment ago.
   await account.signIn(username, password, { remember });
   await profile?.sync({ restore: true, adopt: true });
-  return { status: 302, headers: { Location: '/?page=library' } };
+  return { status: 302, headers: { Location: '/?page=' + startPage(ctx.db) } };
 }
 
 // The username is echoed back (escaped) so a failed attempt does not clear the field.
@@ -97,7 +98,7 @@ function handle(ctx) {
     if (first) return fromServer(ctx, phpTrim(username), password, remember);
     if (auth.login(ctx.db, username, password)) {
       serverSignIn(ctx, username, password, remember);
-      return { status: 302, headers: { Location: '/?page=library' } };
+      return { status: 302, headers: { Location: '/?page=' + startPage(ctx.db) } };
     }
     return { html: render({ error: 'Invalid username or password.', username, noServer: readOnly(ctx.db) }) };
   }
