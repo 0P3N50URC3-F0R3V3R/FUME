@@ -949,8 +949,17 @@
         'Could not create the steam_settings folder': 'A steam_settings mappa nem hozható létre',
     });
 
+    Object.assign(HU, {
+        'Scan cancelled. You can continue without scan results.': 'A vizsgálat megszakítva. Folytathatod vizsgálati eredmények nélkül is.',
+        'A number, or PREFIX_number: noid_1, GOG_1207658930': 'Szám, vagy ELŐTAG_szám: noid_1, GOG_1207658930',
+    });
+
     // {} stands for a value; {1} {2} in the translation reorder them.
     const PATTERNS = [
+        ['Picked: {}', 'Kiválasztva: {}'],
+        ['Scanning {}', 'Vizsgálat: {}'],
+        ['Scan failed: {} You can continue without scan results.', 'A vizsgálat nem sikerült: {t} Folytathatod vizsgálati eredmények nélkül is.'],
+        ['Found in the game: {}', 'A játékban találva: {t}'],
         ['Refreshed {} game(s), {} no longer on the server, {} could not be refreshed', '{} játék frissítve, {} már nincs a szerveren, {} nem frissíthető'],
         ['Refreshed {} game(s), {} no longer on the server', '{} játék frissítve, {} már nincs a szerveren'],
         ['Refreshed {} game(s), {} could not be refreshed', '{} játék frissítve, {} nem frissíthető'],
@@ -1105,10 +1114,14 @@
         ['Not a valid value for {}', 'Érvénytelen érték ehhez: {}'],
         ['Server unreachable ({})', 'A szerver nem érhető el ({})'],
         ['{} per page', '{} / oldal'],
+        ['{} uploaded', '{} feltöltve'],
     ].map(([en, hu]) => [new RegExp('^' + en.split('{}').map(s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('([\\s\\S]*?)') + '$'), hu]);
 
     const SLOTS = { icon: 'ikon', cover: 'borító', background: 'háttér', logo: 'logó', banner: 'szalagkép', depth: 'mélységtérkép', screenshot: 'képernyőkép', screenshots: 'képernyőképek', trailers: 'előzetesek', messages: 'üzenet', attachments: 'melléklet' };
     const SLOT_RULES = [
+        // The line under a program in a scan: parts joined with a dot.
+        [/^(batch file · )?[\d.]+ [KMGT]?B( · Not in this scan)?( · Suggested: (launch|install step))?$/, m => m[0].split(' · ').map(p => HU[p] ?? p).join(' · ')],
+        [/^(.*): (\d+) programs?, (\d+) config files?\.$/, m => `${m[1]}: ${m[2]} program, ${m[3]} konfigurációs fájl.`],
         [/^(icon|cover|background|logo|banner|depth|screenshot|screenshots|trailers)(\d?) \((.*)\)$/, m => `${SLOTS[m[1]]}${m[2] && ' ' + m[2]} (${HU[m[3]] ?? m[3]})`],
         [/^Upload (icon|cover|background|logo|banner|depth|screenshot)(\d?)$/, m => `Feltöltés: ${SLOTS[m[1]]}${m[2] && ' ' + m[2]}`],
         [/^Remove (screenshot)(\d)$/, m => `Eltávolítás: ${SLOTS[m[1]]} ${m[2]}`],

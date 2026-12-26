@@ -2,6 +2,12 @@
 
 All four programs (Electron client, C# client, Node server, C# server) share one version number.
 
+## 0.15.1 - 2026-12-26
+
+### Fixed
+
+- Add game wizard: scan results and the notes under each program were English in the Hungarian interface.
+
 ## 0.15.0 - 2026-12-26
 
 ### Added
