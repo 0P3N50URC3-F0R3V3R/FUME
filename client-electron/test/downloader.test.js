@@ -80,6 +80,23 @@ test('while extracting, the percent of the extractor is the progress', async (t)
   assert.equal(e.dl.phaseState(id), null);
 });
 
+test('the taskbar progress is that of the running download only, one game after the other', async (t) => {
+  const gates = [];
+  const extractFn = (u, a, d, onPct) => new Promise((r) => { onPct(37 + gates.length); gates.push(r); });
+  const e = await mkEnv(t, { g1: { name: 'G', file: bytes(5000) }, g2: { name: 'H', file: bytes(5000) } }, { extractFn });
+  assert.equal(e.dl.progress(), -1);
+  await e.dl.enqueue('g1');
+  await e.dl.enqueue('g2');
+  assert.ok(await waitFor(() => gates.length === 1));
+  assert.equal(e.dl.progress(), 0.37);
+  gates[0]();
+  assert.ok(await waitFor(() => gates.length === 2));
+  assert.equal(e.dl.progress(), 0.38);
+  gates[1]();
+  await e.dl.onIdle();
+  assert.equal(e.dl.progress(), -1);
+});
+
 test('happy path: download, verify, extract, register game with manifest exe, notify, remove .part', async (t) => {
   const file = bytes(200_000);
   const e = await mkEnv(t, {

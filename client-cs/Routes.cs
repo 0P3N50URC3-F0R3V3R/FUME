@@ -22,11 +22,11 @@ public static class Routes
         {
             var username = c.Field("username"); var password = c.Field("password"); var remember = c.Field("remember") != "";
             if (first) return await FromServer(c, username.Trim(), password, remember);
-            if (!Auth.Login(c.Db, username, password)) return Result.OfHtml(Pages.LoginPage("Invalid username or password.", username, noServer: ReadOnly.On(c.Db)));
+            if (!Auth.Login(c.Db, username, password)) return Result.OfHtml(Pages.LoginPage("Invalid username or password.", username, noServer: ReadOnly.On(c.Db), lang: UiLang(c.Db)));
             ServerSignIn(c, username, password, remember);
             return Result.Redirect("/?page=" + StartPage(c));
         }
-        return Result.OfHtml(Pages.LoginPage("", c.Query.GetValueOrDefault("username", ""), first, first ? c.Db.Get("server_url", "") : "", ReadOnly.On(c.Db)));
+        return Result.OfHtml(Pages.LoginPage("", c.Query.GetValueOrDefault("username", ""), first, first ? c.Db.Get("server_url", "") : "", ReadOnly.On(c.Db), lang: UiLang(c.Db)));
     }
 
     // Signs the server account in with the password just typed. The page does not wait for it.
@@ -46,7 +46,7 @@ public static class Routes
     static async Task<Result> FromServer(Ctx c, string username, string password, bool remember)
     {
         var serverUrl = Remote.TidyUrl(c.Field("server_url"));
-        Result Again(string e) => Result.OfHtml(Pages.LoginPage(e, username, true, serverUrl));
+        Result Again(string e) => Result.OfHtml(Pages.LoginPage(e, username, true, serverUrl, lang: UiLang(c.Db)));
         if (serverUrl == "" || !Remote.IsServerUrl(serverUrl)) return Again("Server address must start with http:// or https://");
         var account = c.Svc.Account!;
         c.Db.Set("server_url", serverUrl);
@@ -66,14 +66,14 @@ public static class Routes
     {
         var first = !Auth.AnyUserExists(c.Db);
         var osLang = UiLang(c.Db) == "hu" ? "hungarian" : "english";
-        if (c.Method != "POST") return Result.OfHtml(Pages.RegisterPage("", first, new() { ["language"] = osLang }));
+        if (c.Method != "POST") return Result.OfHtml(Pages.RegisterPage("", first, new() { ["language"] = osLang }, lang: UiLang(c.Db)));
         var username = c.Field("username"); var password = c.Field("password"); var confirm = c.Field("confirm"); var email = c.Field("email");
         var values = new Dictionary<string, string>
         {
             ["persona"] = c.Field("persona"), ["server_url"] = Remote.TidyUrl(c.Field("server_url")), ["language"] = c.Field("language"), ["download_path"] = c.Field("download_path"),
             ["mode"] = c.Field("mode"),
         };
-        Result Again(string e) => Result.OfHtml(Pages.RegisterPage(e, first, values));
+        Result Again(string e) => Result.OfHtml(Pages.RegisterPage(e, first, values, lang: UiLang(c.Db)));
         if (password != confirm) return Again("Passwords do not match.");
         var url = values["server_url"];
         if (first && url != "" && !Remote.IsServerUrl(url)) return Again("Server address must start with http:// or https://");

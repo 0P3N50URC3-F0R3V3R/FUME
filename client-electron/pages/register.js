@@ -7,8 +7,9 @@ const { settingGet, settingSet } = require('../core/db');
 const { isServerUrl, tidyUrl } = require('../core/serverurl');
 const { startPage } = require('../core/startpage');
 const { readOnly } = require('../core/readonly');
+const { uiLang } = require('../core/uilang');
 
-function render({ error = '', first = false, values = {} } = {}) {
+function render({ error = '', first = false, values = {}, lang = 'en' } = {}) {
   return html`<!DOCTYPE html>
 <html lang="en" data-bs-theme="dark">
 <head>
@@ -82,20 +83,20 @@ function render({ error = '', first = false, values = {} } = {}) {
             <a href="/?page=login">Sign In</a>
         </div>
     </form>
-</body>
+${lang === 'hu' ? html`<script src="/assets/js/i18n.js"></script>\n` : ''}</body>
 </html>
 `;
 }
 
 async function handle(ctx) {
   const first = !auth.anyUserExists(ctx.db);
-  if (ctx.req.method !== 'POST') return { html: render({ first, values: { language: osLanguage() } }) };
+  if (ctx.req.method !== 'POST') return { html: render({ first, values: { language: osLanguage() }, lang: uiLang(ctx.db) }) };
   const username = String(ctx.body.username ?? '');
   const password = String(ctx.body.password ?? '');
   const confirm = String(ctx.body.confirm ?? '');
   const email = String(ctx.body.email ?? '');
   const values = { persona: String(ctx.body.persona ?? ''), server_url: tidyUrl(ctx.body.server_url), language: String(ctx.body.language ?? ''), download_path: String(ctx.body.download_path ?? ''), mode: String(ctx.body.mode ?? '') };
-  const again = (error) => ({ html: render({ error, first, values }) });
+  const again = (error) => ({ html: render({ error, first, values, lang: uiLang(ctx.db) }) });
   if (password !== confirm) return again('Passwords do not match.');
   const url = values.server_url;
   if (first && url !== '' && !isServerUrl(url)) return again('Server address must start with http:// or https://');

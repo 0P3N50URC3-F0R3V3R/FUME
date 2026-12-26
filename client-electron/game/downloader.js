@@ -1120,6 +1120,17 @@ function createDownloader({ db, remote, push, tmpDir, dataDir = defaultDataDir()
     return phase ? { ...phase } : null;
   }
 
+  // How far the download in progress is, 0..1; -1 when there is none.
+  function progress() {
+    for (const [id, job] of running) {
+      const r = getRow(id);
+      if (!['downloading', 'verifying', 'extracting'].includes(r?.status)) continue;
+      const done = job.phase ? job.phase.pct / 100 : (r.downloaded_bytes ?? 0) / Math.max(1, r.total_bytes ?? 0);
+      return Math.min(1, Math.max(0, done));
+    }
+    return -1;
+  }
+
   async function resumePending() {
     await recoverAllSaves(saveOptions);
     const rows = db.prepare("SELECT id, appid, status, manifest_json FROM downloads WHERE status IN ('queued','downloading','verifying','extracting') ORDER BY id").all();
@@ -1152,7 +1163,7 @@ function createDownloader({ db, remote, push, tmpDir, dataDir = defaultDataDir()
     return Promise.allSettled(jobs.map((job) => job.done)).then(() => {});
   }
 
-  return { enqueue, verify, locations, installOptions, pause, resume, retry, cancel, cancelApp, clearHistory, retryState, phaseState, resumePending, onIdle, stop };
+  return { enqueue, verify, locations, installOptions, pause, resume, retry, cancel, cancelApp, clearHistory, retryState, phaseState, progress, resumePending, onIdle, stop };
 }
 
 module.exports = { createDownloader, DownloadError, findFirstExe, adoptOldIds, applySavedFiles, refreshExe };

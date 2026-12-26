@@ -61,7 +61,7 @@
                 : window.fumeEscape(d.phase || d.status);
             return '<div class="fume-download-item" data-id="' + d.id + '">' +
                 '<div class="fume-download-row">' +
-                '<h4>' + (d.kind === 'verify' ? 'Verify files: ' : '') + window.fumeEscape(d.name) + ' <span style="color:var(--text-muted); font-size:11px;">[' + window.fumeEscape(d.appid) + ']</span></h4>' +
+                '<h4>' + (d.kind === 'verify' ? 'Verify files: ' : '') + '<span data-no-i18n>' + window.fumeEscape(d.name) + '</span> <span style="color:var(--text-muted); font-size:11px;">[' + window.fumeEscape(d.appid) + ']</span></h4>' +
                 '<span class="fume-status-badge ' + (d.retry ? 'retrying' : d.status) + '">' + label + '</span>' +
                 '</div>' +
                 '<div class="fume-progress-track"><div class="fume-progress-bar" style="width:' + d.pct + '%;"></div></div>' +

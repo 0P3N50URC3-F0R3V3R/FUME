@@ -303,15 +303,21 @@ async function start() {
     hotkey.register(settingGet(db, 'fume_overlay_hotkey', '').trim());
     createWindow();
     createTray(db);
+    // Set on every tick: the taskbar button, and its bar with it, is made anew when the window comes back from the tray.
+    taskbarTimer = setInterval(() => {
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setProgressBar(services.downloader.progress());
+    }, 1000);
     services.unread.refresh();
     services.downloader.resumePending().catch(e => logWarn('resumePending failed: ' + e.message));
     services.update.startup().catch(e => logWarn('update: ' + e.message));
 }
 
+let taskbarTimer = null;
 let cleanedUp = false;
 function cleanup() {
     if (cleanedUp) return;
     cleanedUp = true;
+    clearInterval(taskbarTimer);
     stopServices(services);
     trayState.stop();
     if (tray) { tray.destroy(); tray = null; }   // removes the ghost tray icon

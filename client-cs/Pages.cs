@@ -232,7 +232,7 @@ document.getElementById('wc-close').addEventListener('click', fumeWinClose);
     <link href=""/assets/vendor/bootstrap-icons/bootstrap-icons.min.css"" rel=""stylesheet"">
     <link href=""/assets/css/style.css"" rel=""stylesheet"">";
 
-    public static string LoginPage(string error = "", string username = "", bool first = false, string serverUrl = "", bool noServer = false) => $@"<!DOCTYPE html>
+    public static string LoginPage(string error = "", string username = "", bool first = false, string serverUrl = "", bool noServer = false, string lang = "en") => $@"<!DOCTYPE html>
 <html lang=""en"" data-bs-theme=""dark"">
 <head>
     {AuthHead}
@@ -274,11 +274,11 @@ document.getElementById('wc-close').addEventListener('click', fumeWinClose);
             <a href=""/?page=register"">{(first ? "Create a new account" : "Register")}</a>
         </div>
     </form>
-</body>
+{(lang == "hu" ? "<script src=\"/assets/js/i18n.js\"></script>\n" : "")}</body>
 </html>
 ";
 
-    public static string RegisterPage(string error, bool first, Dictionary<string, string> v)
+    public static string RegisterPage(string error, bool first, Dictionary<string, string> v, string lang = "en")
     {
         string V(string k) => E(v.GetValueOrDefault(k, ""));
         var firstFields = first ? $@"<!-- fume-readonly:start -->
@@ -352,7 +352,7 @@ document.getElementById('wc-close').addEventListener('click', fumeWinClose);
             <a href=""/?page=login"">Sign In</a>
         </div>
     </form>
-</body>
+{(lang == "hu" ? "<script src=\"/assets/js/i18n.js\"></script>\n" : "")}</body>
 </html>
 ";
     }

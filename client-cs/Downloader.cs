@@ -944,6 +944,22 @@ public sealed class Downloader : IDisposable
     public (int attempt, int max)? RetryState(long id) { lock (gate) return running.TryGetValue(id, out var j) && j.Retry > 0 ? (j.Retry, BackoffMs.Length) : null; }
     public (string name, int pct)? PhaseState(long id) { lock (gate) return running.TryGetValue(id, out var j) ? j.Phase : null; }
 
+    // How far the download in progress is, 0..1; -1 when there is none.
+    public double Progress()
+    {
+        lock (gate)
+        {
+            foreach (var (id, job) in running)
+            {
+                var r = GetRow(id);
+                if (r == null || r.S("status") is not ("downloading" or "verifying" or "extracting")) continue;
+                var done = job.Phase is { } phase ? phase.pct / 100.0 : (r.LN("downloaded_bytes") ?? 0) / (double)Math.Max(1, r.LN("total_bytes") ?? 0);
+                return Math.Clamp(done, 0, 1);
+            }
+        }
+        return -1;
+    }
+
     public async Task ResumePending()
     {
         await Saves.RecoverAllSaves(saveOptions);

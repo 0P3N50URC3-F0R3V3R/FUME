@@ -21,6 +21,7 @@ public sealed class MainForm : Form
     GameSync.Backfill? backfill;
     Desktop? desktop;
     IDisposable? autoSync;
+    readonly System.Windows.Forms.Timer taskbar = new() { Interval = 1000 };
 
     public MainForm()
     {
@@ -72,11 +73,14 @@ public sealed class MainForm : Form
             };
             svc.Launcher = new Launcher(svc) { OnRunningGame = (appid, name) => svc.Beacon?.SetRunningGame(appid, name) };
             svc.Downloader = new Downloader(svc, svc.Launcher.IsRunning, appid => Shortcuts.Create(db, appid, null));
+            // Set on every tick: the taskbar button, and its bar with it, is made anew when the window comes back from the tray.
+            taskbar.Tick += (_, _) => { if (Visible) Taskbar.Progress(Handle, svc.Downloader.Progress()); };
+            taskbar.Start();
             _ = Task.Run(async () => { try { await svc.Downloader.ResumePending(); } catch (Exception e) { Log.Error("resume downloads: " + e.Message); } });
             try { await updateStartup(); }
             catch (Exception e) { Log.Warn("update: " + e.Message); }
         };
-        FormClosed += (_, _) => { foreach (var p in popupForms.Values.ToList()) p.Close(); var wasReset = resetting; backfill?.Dispose(); autoSync?.Dispose(); svc.Uploader?.Dispose(); svc.Scanner?.Dispose(); desktop?.Dispose(); svc.Beacon?.Dispose(); svc.Gbe?.Dispose(); svc.Downloader?.Dispose(); svc.Launcher?.Stop(true); svc.Remote?.Dispose(); db.Dispose(); if (wasReset) ResetFiles(); };
+        FormClosed += (_, _) => { foreach (var p in popupForms.Values.ToList()) p.Close(); var wasReset = resetting; taskbar.Dispose(); backfill?.Dispose(); autoSync?.Dispose(); svc.Uploader?.Dispose(); svc.Scanner?.Dispose(); desktop?.Dispose(); svc.Beacon?.Dispose(); svc.Gbe?.Dispose(); svc.Downloader?.Dispose(); svc.Launcher?.Stop(true); svc.Remote?.Dispose(); db.Dispose(); if (wasReset) ResetFiles(); };
     }
 
     Task<bool> ConfirmUpdate(UpdateAvailable available)

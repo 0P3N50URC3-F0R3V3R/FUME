@@ -225,7 +225,6 @@
             const j = await postJson('/api/download.php', { appid, verify: true });
             if (j.success || j.error === 'Already queued or downloading') {
                 window.fumeToast(j.success ? 'Verification queued' : j.error, j.success ? 'success' : 'info');
-                setTimeout(() => window.fumeNavigate('downloads'), 600);
             } else window.fumeToast(j.error || 'Failed', 'error');
             return;
         }

@@ -2,6 +2,21 @@
 
 All four programs (Electron client, C# client, Node server, C# server) share one version number.
 
+## 0.15.0 - 2026-12-26
+
+### Added
+
+- Windows taskbar: the FUME icon shows a progress bar for the download in progress (per game, not the whole queue).
+
+### Changed
+
+- Download, update and verify add to the queue and leave you on the current page.
+
+### Fixed
+
+- Sign-in and first-start pages were never translated.
+- Many texts that stayed English in the Hungarian interface (downloads, notifications, game properties, saves, settings dialogs, admin, error messages, tray Profile entry).
+
 ## 0.14.2 - 2026-12-26
 
 ### Fixed

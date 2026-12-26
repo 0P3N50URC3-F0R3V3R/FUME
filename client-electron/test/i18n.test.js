@@ -24,3 +24,11 @@ test('Hungarian covers built strings and dialogs, and leaves what people wrote a
   window.confirm('Remove the trailer from the server?');
   assert.deepEqual(asked, ['Eltávolítod az előzetest a szerverről?']);
 });
+
+test('Hungarian translates a nested error or status, never a name', () => {
+  const window = {};
+  vm.runInNewContext(asset('i18n.js'), { window, document: { readyState: 'loading', addEventListener() {} }, MutationObserver: class {} });
+  assert.equal(window.fumeT('Update failed: the download is incomplete'), 'A frissítés nem sikerült: a letöltés hiányos');
+  assert.equal(window.fumeT('Installing Error stopped: Checksum mismatch'), 'A(z) Error telepítése leállt: Hibás ellenőrzőösszeg');
+  assert.equal(window.fumeT('Launched Saved'), 'Elindítva: Saved');
+});

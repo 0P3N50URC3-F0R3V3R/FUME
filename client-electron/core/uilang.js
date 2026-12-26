@@ -20,7 +20,7 @@ function uiLang(db) {
 // Texts the main process shows itself; the pages have their own list in i18n.js.
 const HU = {
   'Black Market': 'Feketepiac', Library: 'Könyvtár', Community: 'Közösség', Friends: 'Barátok', Chat: 'Csevegés',
-  Downloads: 'Letöltések', Settings: 'Beállítások', 'Open FUME': 'FUME megnyitása', 'Exit FUME': 'Kilépés a FUME-ból',
+  Downloads: 'Letöltések', Profile: 'Profil', Settings: 'Beállítások', 'Open FUME': 'FUME megnyitása', 'Exit FUME': 'Kilépés a FUME-ból',
   'Reset FUME': 'A FUME alaphelyzetbe állítása', Cancel: 'Mégse', Reset: 'Alaphelyzet', 'Reset the whole client?': 'Alaphelyzetbe állítod a teljes klienst?',
   'Sign-in, settings, library and cached data are erased and FUME restarts. Installed game files stay on disk.':
     'A bejelentkezés, a beállítások, a könyvtár és a gyorsítótár törlődik, majd a FUME újraindul. A telepített játékok fájljai a lemezen maradnak.',

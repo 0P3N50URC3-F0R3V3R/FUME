@@ -7,9 +7,10 @@ const { settingGet, settingSet } = require('../core/db');
 const { isServerUrl, tidyUrl } = require('../core/serverurl');
 const { startPage } = require('../core/startpage');
 const { readOnly } = require('../core/readonly');
+const { uiLang } = require('../core/uilang');
 const { phpTrim, logWarn } = require('../core/functions');
 
-function render({ error = '', username = '', first = false, serverUrl = '', noServer = false } = {}) {
+function render({ error = '', username = '', first = false, serverUrl = '', noServer = false, lang = 'en' } = {}) {
   return html`<!DOCTYPE html>
 <html lang="en" data-bs-theme="dark">
 <head>
@@ -55,7 +56,7 @@ function render({ error = '', username = '', first = false, serverUrl = '', noSe
             <a href="/?page=register">${first ? 'Create a new account' : 'Register'}</a>
         </div>
     </form>
-</body>
+${lang === 'hu' ? html`<script src="/assets/js/i18n.js"></script>\n` : ''}</body>
 </html>
 `;
 }
@@ -72,7 +73,7 @@ function serverSignIn(ctx, username, password, remember) {
 // First start on a PC, for a player who already has an account on a server.
 async function fromServer(ctx, username, password, remember) {
   const serverUrl = tidyUrl(ctx.body.server_url);
-  const again = (error) => ({ html: render({ error, username, first: true, serverUrl }) });
+  const again = (error) => ({ html: render({ error, username, first: true, serverUrl, lang: uiLang(ctx.db) }) });
   const { account, remote, profile } = ctx.services ?? {};
   if (!serverUrl || !isServerUrl(serverUrl)) return again('Server address must start with http:// or https://');
   settingSet(ctx.db, 'server_url', serverUrl);
@@ -100,9 +101,9 @@ function handle(ctx) {
       serverSignIn(ctx, username, password, remember);
       return { status: 302, headers: { Location: '/?page=' + startPage(ctx.db) } };
     }
-    return { html: render({ error: 'Invalid username or password.', username, noServer: readOnly(ctx.db) }) };
+    return { html: render({ error: 'Invalid username or password.', username, noServer: readOnly(ctx.db), lang: uiLang(ctx.db) }) };
   }
-  return { html: render({ username: String(ctx.query.username ?? ''), noServer: readOnly(ctx.db), first, serverUrl: first ? settingGet(ctx.db, 'server_url', '') : '' }) };
+  return { html: render({ username: String(ctx.query.username ?? ''), noServer: readOnly(ctx.db), first, serverUrl: first ? settingGet(ctx.db, 'server_url', '') : '', lang: uiLang(ctx.db) }) };
 }
 
 module.exports = { render, handle };

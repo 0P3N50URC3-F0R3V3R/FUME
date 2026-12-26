@@ -8,8 +8,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>FUME</AssemblyName>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
-    <InformationalVersion>0.14.2</InformationalVersion>
-    <Version>0.14.2</Version>
+    <InformationalVersion>0.15.0</InformationalVersion>
+    <Version>0.15.0</Version>
     <RootNamespace>Fume</RootNamespace>
     <ApplicationIcon>FumeClient.ico</ApplicationIcon>
     <InvariantGlobalization>true</InvariantGlobalization>

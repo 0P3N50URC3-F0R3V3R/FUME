@@ -656,7 +656,10 @@
             const j = await r.json();
             if (j.success || j.error === 'Already queued or downloading') {
                 window.fumeToast(j.success ? (options.verify ? 'Verification queued' : 'Download queued') : j.error, j.success ? 'success' : 'info');
-                setTimeout(() => window.fumeNavigate('downloads'), 600);
+                btn.disabled = false;
+                btn.innerHTML = label;
+                pending = undefined;
+                await watchDownload();
             } else {
                 window.fumeToast(j.error || 'Failed', 'error');
                 btn.disabled = false;
