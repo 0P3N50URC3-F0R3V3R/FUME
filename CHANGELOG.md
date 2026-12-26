@@ -2,6 +2,12 @@
 
 All four programs (Electron client, C# client, Node server, C# server) share one version number.
 
+## 0.14.2 - 2026-12-26
+
+### Fixed
+
+- Profile tab: Appearance, Notifications and their Save button line up with the profile's right column.
+
 ## 0.14.1 - 2026-12-26
 
 ### Changed

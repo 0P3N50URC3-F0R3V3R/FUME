@@ -1,6 +1,6 @@
 {
   "name": "fume-electron",
-  "version": "0.14.1",
+  "version": "0.14.2",
   "description": "FUME LAN gaming platform - Electron client",
   "main": "main.js",
   "scripts": {

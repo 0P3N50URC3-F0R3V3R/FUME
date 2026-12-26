@@ -1348,6 +1348,8 @@ li > .fume-profile-link { margin-left: auto; }
 .fume-settings[data-active="general"] [data-pane="general"],
 .fume-settings[data-active="updates"] [data-pane="updates"] { display: block; }
 .fume-settings-body > [data-pane] { margin-bottom: 14px; }
+/* Appearance, Notifications and their Save button line up with the profile's right column (avatar column + gap). */
+.fume-settings[data-active="profile"] #settings-form { margin-left: 264px; }
 
 .fume-name-warning { position: fixed; right: 16px; bottom: 48px; z-index: 2000; max-width: 340px; padding: 14px 16px; background: var(--bg-secondary, #1b2838); border: 1px solid #c89b3c; border-radius: 4px; box-shadow: 0 6px 24px rgba(0, 0, 0, .5); }
 .fume-name-warning p { margin: 0 0 6px; }
