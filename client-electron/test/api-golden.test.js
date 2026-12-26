@@ -14,7 +14,7 @@ const { seedDb } = require('./helpers/seed');
 
 const GOLDEN_DIR = path.join(__dirname, 'golden');
 // exe_missing depends on what is on this PC's disk (missing-exe.test.js); from_build is new (install-library.test.js).
-const VOLATILE = new Set(['now', 'ts', 'timestamp', 'last_seen', 'exe_missing', 'from_build', 'favorite', 'category']);
+const VOLATILE = new Set(['now', 'ts', 'timestamp', 'last_seen', 'exe_missing', 'from_build', 'favorite', 'category', 'overrides', 'globals', 'overrides_json']);
 const OTHER_BATCH = new Set();
 
 function strip(v) {

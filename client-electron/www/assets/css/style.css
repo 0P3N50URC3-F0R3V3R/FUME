@@ -1330,3 +1330,26 @@ li > .fume-profile-link { margin-left: auto; }
 .fume-players-item:hover { background: var(--bg-tertiary); }
 .fume-players-item strong { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fume-players-head { display: flex; gap: 16px; align-items: center; margin-bottom: 12px; }
+
+/* ========== SETTINGS TABS ========== */
+.fume-settings { display: flex; gap: 24px; align-items: flex-start; }
+.fume-settings-nav { flex: 0 0 180px; display: flex; flex-direction: column; gap: 2px; position: sticky; top: 0; }
+.fume-settings-nav button {
+    display: flex; gap: 10px; align-items: center; padding: 9px 12px; text-align: left;
+    background: none; border: 0; border-radius: 3px; color: var(--text-secondary); cursor: pointer;
+}
+.fume-settings-nav button:hover { color: var(--text-primary); }
+.fume-settings-nav button.active { background: rgba(255, 255, 255, 0.1); color: var(--text-primary); }
+.fume-settings-body { flex: 1; min-width: 0; }
+.fume-settings-body [data-pane] { display: none; }
+.fume-settings[data-active="profile"] [data-pane="profile"],
+.fume-settings[data-active="emulator"] [data-pane="emulator"],
+.fume-settings[data-active="network"] [data-pane="network"],
+.fume-settings[data-active="general"] [data-pane="general"],
+.fume-settings[data-active="updates"] [data-pane="updates"] { display: block; }
+.fume-settings-body > [data-pane] { margin-bottom: 14px; }
+
+.fume-name-warning { position: fixed; right: 16px; bottom: 48px; z-index: 2000; max-width: 340px; padding: 14px 16px; background: var(--bg-secondary, #1b2838); border: 1px solid #c89b3c; border-radius: 4px; box-shadow: 0 6px 24px rgba(0, 0, 0, .5); }
+.fume-name-warning p { margin: 0 0 6px; }
+.fume-name-warning strong { display: block; margin-bottom: 6px; }
+.fume-name-warning .fume-btn { margin: 6px 8px 0 0; }

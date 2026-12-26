@@ -513,7 +513,9 @@ public sealed class GbeNet : IDisposable
     void HandleMsg(Common cm, string fromIp)
     {
         var src = cm.Source.ToString(); var my = MySteamId();
-        if (src == my || !Peers.IsSteamId(src)) return;
+        var aliases = GameOverrides.SteamIds(db);
+        bool Mine(string id) => id == my || aliases.Contains(id);
+        if (Mine(src) || !Peers.IsSteamId(src)) return;
         if ((cm.Announce != null || cm.Friend != null) && !presence.Allow(fromIp)) return;
 
         if (cm.Announce is { } a && Peers.IsPlayerId(src) && a.appid > 0)
@@ -533,11 +535,11 @@ public sealed class GbeNet : IDisposable
         {
             var text = Peers.Clip(sm.message, Peers.MaxMessage);
             var dest = cm.Dest.ToString();
-            if ((dest == my || dest == "0") && limiter.Allow(fromIp) && !IsDup($"chat:{src}:{text}"))
+            if ((Mine(dest) || dest == "0") && limiter.Allow(fromIp) && !IsDup($"chat:{src}:{text}"))
                 GbeEvents.Handle(db, new JsonObject { ["type"] = "chat", ["from_steam_id"] = src, ["message"] = text, ["from_ip"] = fromIp }, push);
         }
 
-        if (cm.FriendMessages is { } fm && cm.Dest.ToString() == my)
+        if (cm.FriendMessages is { } fm && Mine(cm.Dest.ToString()))
         {
             var lobby = fm.lobby != 0 ? fm.lobby.ToString() : null;
             if (limiter.Allow(fromIp) && !IsDup($"invite:{src}:{fm.type}:{lobby}"))

@@ -10,7 +10,8 @@ const path = require('node:path');
 const { settingGet, settingSet, activeUser } = require('../core/db');
 const { dataDir: defaultDataDir, logError, logWarn, phpEmpty, phpString, phpTrim, isObject } = require('../core/functions');
 const { writeGbeSettings, launchGame } = require('../core/gbe_settings');
-const { applyOverrides } = require('./overrides');
+const { gameOverrides, overrideInis, withPersona } = require('../core/gameoverrides');
+const { applyOverrides, mergeIni, writeContained } = require('./overrides');
 const { playerNames, ownIds, ensureGameIdentity, applyGbeIdentity, nemirFile, applyNemirIdentity } = require('./identity');
 const { canonical, isSameOrInside } = require('../core/pathguard');
 const { emitPush } = require('../core/push');
@@ -176,6 +177,20 @@ function createLauncher({
     return vars;
   }
 
+  // Over the admin's saved files, which were written after FUME's own settings.
+  function reapplyOverrides({ appid, installPath, gbeTarget, own }) {
+    for (const [name, ini] of overrideInis(own)) {
+      try {
+        const file = path.join(gbeTarget, 'steam_settings', name);
+        const current = fs.existsSync(file) ? fs.readFileSync(file, 'latin1') : '';
+        const next = mergeIni(current, ini);
+        if (next !== current) writeContained(installPath, path.relative(installPath, file), Buffer.from(next, 'latin1'));
+      } catch (e) {
+        logWarn(`launch: per-game ${name} failed for appid=${appid}: ${e.message}`);
+      }
+    }
+  }
+
   async function launch(appid, { commandIndex = -1, user = null } = {}) {
     appid = phpTrim(phpString(appid));
     const u = user || activeUser(db);
@@ -211,16 +226,20 @@ function createLauncher({
     game.exe_path = exe;
     let gbeTarget = '';
     let legacy = false;
+    // Every emulator is told the same player.
+    const own = gameOverrides(db, appid);
+    const player = withPersona(u, own);
     try {
       writeGbeSettings({
-        game, user: u, vpnIps: phpString(u.vpn_ips ?? ''), opts: { show_console: settingGet(db, 'gbe_show_console', '0') === '1' },
+        game, user: player, vpnIps: phpString(player.vpn_ips ?? ''), opts: { show_console: (own.gbe_show_console ?? settingGet(db, 'gbe_show_console', '0')) === '1' },
         db, dataDir, gbeDir, convertAvatar, onTarget: (dir, info) => { gbeTarget = dir; legacy = info.legacy; },
       });
     } catch (e) {
       logError('api/launch: ' + e.message);
       throw e;
     }
-    const vars = applySavedFilesAndIdentity({ appid, installPath, manifest, user: u, gbeTarget, legacy });
+    const vars = applySavedFilesAndIdentity({ appid, installPath, manifest, user: player, gbeTarget, legacy });
+    if (gbeTarget && !legacy) reapplyOverrides({ appid, installPath, gbeTarget, own });
     const launchArgs = vars ? expandPlaceholders(args, Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, String(v).replace(/"/g, '')]))) : args;
 
     let started;

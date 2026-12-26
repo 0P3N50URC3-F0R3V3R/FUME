@@ -9,6 +9,7 @@ const TABS = [
   ['news', 'News', 'bi-newspaper'],
   ['players', 'Players', 'bi-people'],
   ['chat', 'Chat', 'bi-chat-dots'],
+  ['rules', 'Upload rules', 'bi-shield-x'],
 ];
 
 const header = (title, extra = '') => html`<div class="fume-page-header">
@@ -50,7 +51,7 @@ async function render(ctx) {
 
   if (!s || !s.url) {
     return { body: html`${header('Server account')}
-<div class="fume-card"><p>No server is set. Enter its address on the <a href="/?page=settings">Settings</a> page.</p></div>
+<div class="fume-card"><p>No server is set. Enter its address on the <a href="/?page=settings&tab=general">Settings</a> page.</p></div>
 ` };
   }
   if (!s.signedIn) return { body: signInForm(s.url, ctx.user?.username ?? '', ctx.query?.pending === '1') };

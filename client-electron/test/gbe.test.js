@@ -263,3 +263,16 @@ test('game server ids announced by a running game are not listed as players', as
     gbe.stop();
   }
 });
+
+test('a steam id a game overrides is this player too: its announce is not a peer, chat to it arrives', async () => {
+  const { db, port, gbe } = await setup();
+  try {
+    db.prepare("INSERT INTO game_gbe_settings (appid, overrides_json) VALUES ('480', ?)").run(JSON.stringify({ steam_id: OTHER }));
+    await sendTo(enc({ source_id: OTHER, announce: { appid: 480 } }), port);
+    await sendTo(enc({ source_id: PEER, dest_id: OTHER, steam_messages: { type: 0, message: Buffer.from('for the alias').toString('base64') } }), port);
+    assert.ok(await waitFor(() => count(db, "SELECT COUNT(*) c FROM chat_messages WHERE message='for the alias'") > 0));
+    assert.equal(count(db, 'SELECT COUNT(*) c FROM lan_players WHERE steam_id = ?', OTHER), 0);
+  } finally {
+    gbe.stop();
+  }
+});

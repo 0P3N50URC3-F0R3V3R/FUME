@@ -19,15 +19,14 @@ function playtime(db) {
   </table>`;
 }
 
-function render(ctx) {
+// The Profile tab of Settings, and the profile fields that live in other tabs.
+function profileParts(ctx) {
   const user = ctx.user ?? {};
   const status = user.status ?? 'online';
   const bg = user.profile_background ?? '';
+  const save = html`<button type="submit" form="profile-form" class="fume-btn primary"><i class="bi bi-save"></i> Save Profile</button>`;
   return {
-    body: html`<div class="fume-page-header">
-    <h2>Profile</h2>
-</div>
-
+    panes: html`<div data-pane="profile">
 <div class="fume-profile-wrap">
     <div class="fume-profile-left">
         <img src="${avatarUrlFor(user)}" class="fume-avatar-lg" id="profile-avatar">
@@ -76,11 +75,6 @@ function render(ctx) {
                 </select>
             </div>
 
-            <div class="fume-form-row">
-                <label class="fume-label">VPN / Custom Broadcast IPs (one per line)</label>
-                <textarea name="vpn_ips" class="fume-input" rows="4" placeholder="10.0.0.1&#10;10.0.0.2">${user.vpn_ips}</textarea>
-                <small class="text-muted-2">Written to <code>custom_broadcasts.txt</code> for GBE.</small>
-            </div>
 
             <div class="fume-form-row">
                 <label class="fume-label">Current Status</label>
@@ -89,36 +83,7 @@ function render(ctx) {
                 </select>
             </div>
 
-            <h3 style="margin:0 0 10px;font-size:15px">Emulator identity</h3>
 
-            <div class="fume-form-row">
-                <label class="fume-label">Steam ID</label>
-                <div class="flex-row" style="align-items:center;">
-                    <input type="text" name="steam_id" class="fume-input" value="${user.steam_id}" maxlength="17" id="steam-id-field">
-                    <button type="button" class="fume-btn" id="randomize-id"><i class="bi bi-shuffle"></i> Randomize</button>
-                </div>
-            </div>
-
-            <div class="fume-form-row">
-                <label class="fume-label">GBE player name</label>
-                <input type="text" name="gbe_name" class="fume-input" maxlength="64" value="${user.gbe_name}" placeholder="${displayName(user)}">
-            </div>
-
-            <div class="fume-form-row">
-                <label class="fume-label">Epic player name</label>
-                <input type="text" name="epic_name" class="fume-input" maxlength="64" value="${user.epic_name}" placeholder="${displayName(user)}">
-            </div>
-<!-- fume-epicids:start -->
-            <div class="fume-form-row">
-                <label class="fume-label">Epic account ID (EpicId)</label>
-                <input type="text" name="emu_epic_id" class="fume-input" maxlength="32" spellcheck="false" data-no-i18n value="${user.emu_epic_id}">
-            </div>
-
-            <div class="fume-form-row">
-                <label class="fume-label">Epic product user ID (ProductUserId)</label>
-                <input type="text" name="emu_epic_uid" class="fume-input" maxlength="32" spellcheck="false" data-no-i18n value="${user.emu_epic_uid}">
-                <small class="text-muted-2">32 hexadecimal characters, used for every game. Empty: a random pair per game.</small>
-            </div><!-- fume-epicids:end -->
 
             <!-- fume-maint:start -->
             <div class="fume-form-row">
@@ -135,13 +100,6 @@ document.getElementById('ui-language').addEventListener('change', async (e) => {
             </script>
             <!-- fume-maint:end --><button type="submit" class="fume-btn primary"><i class="bi bi-save"></i> Save Profile</button>
         </form>
-        <!-- fume-profile-update:start -->
-        <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-            <button type="button" class="fume-btn" id="update-check"><i class="bi bi-arrow-repeat"></i> Check for FUME updates</button>
-            <button type="button" class="fume-btn primary" id="update-install" style="display:none"><i class="bi bi-download"></i> Install and restart</button>
-            <span id="update-status" class="text-muted-2"></span>
-        </div>
-        <!-- fume-profile-update:end -->
 <!-- fume-playtime:start -->
         <div class="fume-card" style="margin-top:14px;" id="profile-playtime">
             <div class="fume-card-title">Playtime per game</div>
@@ -150,8 +108,53 @@ document.getElementById('ui-language').addEventListener('change', async (e) => {
 <!-- fume-playtime:end -->
     </div>
 </div>
+</div>
 
-<script nonce="${NONCE}">
+<div class="fume-card mb-2" data-pane="emulator">
+            <div class="fume-card-title">Emulator identity</div>
+
+            <div class="fume-form-row">
+                <label class="fume-label">Steam ID</label>
+                <div class="flex-row" style="align-items:center;">
+                    <input form="profile-form" type="text" name="steam_id" class="fume-input" value="${user.steam_id}" maxlength="17" id="steam-id-field">
+                    <button type="button" class="fume-btn" id="randomize-id"><i class="bi bi-shuffle"></i> Randomize</button>
+                </div>
+            </div>
+
+            <div class="fume-form-row">
+                <label class="fume-label">GBE player name</label>
+                <input form="profile-form" type="text" name="gbe_name" class="fume-input" maxlength="64" value="${user.gbe_name}" placeholder="${displayName(user)}">
+            </div>
+
+            <div class="fume-form-row">
+                <label class="fume-label">Epic player name</label>
+                <input form="profile-form" type="text" name="epic_name" class="fume-input" maxlength="64" value="${user.epic_name}" placeholder="${displayName(user)}">
+            </div>
+<!-- fume-epicids:start -->
+            <div class="fume-form-row">
+                <label class="fume-label">Epic account ID (EpicId)</label>
+                <input form="profile-form" type="text" name="emu_epic_id" class="fume-input" maxlength="32" spellcheck="false" data-no-i18n value="${user.emu_epic_id}">
+            </div>
+
+            <div class="fume-form-row">
+                <label class="fume-label">Epic product user ID (ProductUserId)</label>
+                <input form="profile-form" type="text" name="emu_epic_uid" class="fume-input" maxlength="32" spellcheck="false" data-no-i18n value="${user.emu_epic_uid}">
+                <small class="text-muted-2">32 hexadecimal characters, used for every game. Empty: a random pair per game.</small>
+            </div><!-- fume-epicids:end -->
+            ${save}
+</div>
+
+<div class="fume-card mb-2" data-pane="network">
+    <div class="fume-card-title">LAN addresses</div>
+            <div class="fume-form-row">
+                <label class="fume-label">VPN / Custom Broadcast IPs (one per line)</label>
+                <textarea form="profile-form" name="vpn_ips" class="fume-input" rows="4" placeholder="10.0.0.1&#10;10.0.0.2">${user.vpn_ips}</textarea>
+                <small class="text-muted-2">Written to <code>custom_broadcasts.txt</code> for GBE.</small>
+            </div>
+            ${save}
+</div>
+`,
+    script: html`<script nonce="${NONCE}">
 document.getElementById('randomize-id').addEventListener('click', () => {
     const base = 76561197960265728n;
     const r = BigInt(Math.floor(Math.random() * 0xFFFFFFFF) + 1);
@@ -172,7 +175,7 @@ document.getElementById('profile-form').addEventListener('submit', async (e) => 
         });
         const j = await r.json();
         window.fumeToast(j.success ? 'Profile saved' : (j.error || 'Failed'), j.success ? 'success' : 'error');
-        if (j.success) setTimeout(() => location.reload(), 600);
+        if (j.success) window.fumeSettingsSaved('profile-form');
     } catch (err) { window.fumeToast('Network error', 'error'); }
 });
 
@@ -192,4 +195,4 @@ document.getElementById('avatar-input').addEventListener('change', async (e) => 
   };
 }
 
-module.exports = { render };
+module.exports = { profileParts };

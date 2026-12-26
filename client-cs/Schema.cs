@@ -48,6 +48,7 @@ CREATE INDEX IF NOT EXISTS idx_lan_seen ON lan_players (last_seen);
 
     public static readonly Dictionary<string, (string col, string def)[]> ColumnMigrations = new()
     {
+        ["game_gbe_settings"] = [("overrides_json", "TEXT DEFAULT ''")],
         ["users"] = [("gbe_name", "TEXT DEFAULT ''"), ("epic_name", "TEXT DEFAULT ''"), ("emu_epic_id", "TEXT DEFAULT ''"), ("emu_epic_uid", "TEXT DEFAULT ''")],
         ["games"] = [("server_appid", "TEXT"), ("gbe_settings_path", "TEXT DEFAULT ''"), ("description", "TEXT DEFAULT ''"),
             ("genre", "TEXT DEFAULT ''"), ("dev", "TEXT DEFAULT ''"), ("release_year", "INTEGER"), ("logo_path", "TEXT"),

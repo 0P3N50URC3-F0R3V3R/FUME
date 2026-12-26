@@ -3,6 +3,9 @@
 const { phpTrim, phpString, phpInt, phpEmpty, isObject } = require('../core/functions');
 const { NOT_AUTH, err, remoteGet, serverUrl } = require('./_util');
 const { launchOptions } = require('../game/launcher');
+const { settingGet } = require('../core/db');
+const { SETTINGS, DEFAULTS, invalidOverride, gameOverrides } = require('../core/gameoverrides');
+const { playerNames } = require('../game/identity');
 
 // The launcher works from the cached manifest, so its commands are offered first (also works offline).
 function commandsFor(db, appid, serverSettings) {
@@ -27,7 +30,14 @@ async function gameSettings(ctx) {
       if (isObject(decoded) && !phpEmpty(decoded.success)) serverSettings = decoded;
     }
     const options = launchOptions(commandsFor(ctx.db, appid, serverSettings));
-    return { json: { success: true, local: row || null, server: serverSettings, ...(options.length ? { launch_options: options } : {}) } };
+    // What each field shows while it follows Settings or the profile.
+    const names = playerNames(ctx.user);
+    const globals = {
+      ...Object.fromEntries(Object.keys(SETTINGS).map((k) => [k, settingGet(ctx.db, k, DEFAULTS[k] ?? '0')])),
+      gbe_name: names.gbe, epic_name: names.epic,
+      ...Object.fromEntries(['steam_id', 'emu_epic_id', 'emu_epic_uid', 'vpn_ips'].map((k) => [k, phpString(ctx.user[k] ?? '')])),
+    };
+    return { json: { success: true, local: row || null, server: serverSettings, overrides: gameOverrides(ctx.db, appid), globals, ...(options.length ? { launch_options: options } : {}) } };
   }
 
   if (ctx.req.method === 'POST') {
@@ -40,10 +50,19 @@ async function gameSettings(ctx) {
     const gbeOffline = phpEmpty(input.gbe_offline) ? 0 : 1;
     const disOverlay = input.disable_overlay !== undefined && input.disable_overlay !== null ? phpInt(input.disable_overlay) : -1;
 
+    // A save that does not name them keeps what is there.
+    let overrides = null;
+    if (input.overrides !== undefined) {
+      if (!isObject(input.overrides)) return err(400, 'Bad overrides');
+      const bad = invalidOverride(input.overrides);
+      if (bad) return err(400, 'Not a valid value for ' + bad);
+      overrides = JSON.stringify(input.overrides);
+    }
+
     ctx.db
       .prepare(
-        `INSERT INTO game_gbe_settings (appid, launch_preset, extra_args, dlc_enabled_json, gbe_listen_port, gbe_offline, disable_overlay, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO game_gbe_settings (appid, launch_preset, extra_args, dlc_enabled_json, gbe_listen_port, gbe_offline, disable_overlay, updated_at, overrides_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(appid) DO UPDATE SET
              launch_preset    = excluded.launch_preset,
              extra_args       = excluded.extra_args,
@@ -51,9 +70,10 @@ async function gameSettings(ctx) {
              gbe_listen_port  = excluded.gbe_listen_port,
              gbe_offline      = excluded.gbe_offline,
              disable_overlay  = excluded.disable_overlay,
-             updated_at       = excluded.updated_at`
+             updated_at       = excluded.updated_at,
+             overrides_json   = COALESCE(excluded.overrides_json, game_gbe_settings.overrides_json)`
       )
-      .run(appid, launchPreset, extraArgs, JSON.stringify(dlcEnabled), gbeListen, gbeOffline, disOverlay, Math.floor(Date.now() / 1000));
+      .run(appid, launchPreset, extraArgs, JSON.stringify(dlcEnabled), gbeListen, gbeOffline, disOverlay, Math.floor(Date.now() / 1000), overrides);
     return { json: { success: true } };
   }
 

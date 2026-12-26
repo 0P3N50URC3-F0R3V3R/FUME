@@ -12,6 +12,7 @@ const crypto   = require('crypto');
 const { pipeline } = require('stream');
 const { createProfiles } = require('./profiles');
 const { loadConfig, validSettings, saveSettings } = require('./config');
+const { mountUploadRules } = require('./uploadrules');
 const { createCommands } = require('./commands');
 const { createVerifyJob } = require('./verifyjob');
 const { createDepthJob } = require('./depthjob');
@@ -397,7 +398,8 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
 
     // Per IP. Generous: every player at a LAN party has an own address.
     const perMinute = (max) => createRateLimiter({ max, windowMs: 60_000 });
-    const authLimits = { login: perMinute(30), register: perMinute(30) };
+    const authLimits = { login: perMinute(30), register: perMinute(30), name: perMinute(30) };
+    const outsideNameChecks = createRateLimiter({ max: 20, windowMs: 60 * 60_000 });
     const loginGuard = createLoginGuard();
     // Each of these waits for an admin, so an outsider gets few.
     const outsideRegistrations = createRateLimiter({ max: 5, windowMs: 60 * 60_000 });
@@ -414,7 +416,7 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
 
     async function handleAction(req, res) {
         const action = req.query.action || req.body?.action || '';
-        if (!['ping', 'login', 'register', 'session', 'logout'].includes(action) && !trusted(req) && !sessionOf(req))
+        if (!['ping', 'login', 'register', 'username_check', 'session', 'logout'].includes(action) && !trusted(req) && !sessionOf(req))
             return res.status(401).json({ success: false, error: 'Sign in required' });
         if (settings.maintenance && ['manifest', 'filelist', 'chunk', 'download'].includes(action))
             return res.status(503).json({ success: false, maintenance: true, error: settings.maintenance });
@@ -547,6 +549,14 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
                 const result = await (action === 'login' ? users.login(req.body, req.ip) : users.register(req.body, local));
                 if (action === 'login' && result.error === 'Invalid credentials') loginGuard.fail(req.ip, req.body?.username, local);
                 return res.json(result);
+            }
+
+            case 'username_check': {
+                if (req.method !== 'POST') return res.status(405).json({ success: false, error: 'POST required' });
+                const local = trusted(req);
+                const wait = authLimits.name.take(req.ip) || (!local && outsideNameChecks.take(req.ip));
+                if (wait) return tooMany(res, wait);
+                return res.json(users.nameTaken(req.body, local));
             }
 
             case 'session': {
@@ -839,6 +849,7 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
     });
 
     users.mountAdmin(adminRouter);
+    mountUploadRules(adminRouter, dataDir);
 
     const settingsReply = () => ({ success: true, registration: settings.registration, lanChat: settings.lanChat });
     adminRouter.get('/settings', (req, res) => res.json(settingsReply()));

@@ -283,7 +283,12 @@ public static class GameApi
                 var label = Str(cmd["label"]); var exe = Str(cmd["exe_name"]);
                 return D(("key", GameUtil.CommandKey(cmd)), ("label", label != "" && exe != "" ? $"{label} ({exe})" : label != "" ? label : exe != "" ? exe : $"Command {i + 1}"));
             }).ToList();
-            var o = D(("success", true), ("local", row), ("server", serverSettings));
+            // What each field shows while it follows Settings or the profile.
+            var names = Identity.PlayerNames(c.User);
+            var globals = GameOverrides.Settings.Keys.ToDictionary(k => k, k => c.Db.Get(k, GameOverrides.Defaults.GetValueOrDefault(k, "0")));
+            (globals["gbe_name"], globals["epic_name"]) = names;
+            foreach (var k in new[] { "steam_id", "emu_epic_id", "emu_epic_uid", "vpn_ips" }) globals[k] = c.User.SN(k) ?? "";
+            var o = D(("success", true), ("local", row), ("server", serverSettings), ("overrides", GameOverrides.For(c.Db, appid)), ("globals", globals));
             if (options.Count > 0) o["launch_options"] = options;
             return Result.OfJson(o);
         }
@@ -295,10 +300,19 @@ public static class GameApi
             long.TryParse(c.Field("gbe_listen_port"), out var port);
             var offline = Truthy(c.Field("gbe_offline")) ? 1 : 0;
             long overlay = c.HasField("disable_overlay") && long.TryParse(c.Field("disable_overlay"), out var ov) ? ov : -1;
-            c.Db.Run(@"INSERT INTO game_gbe_settings (appid, launch_preset, extra_args, dlc_enabled_json, gbe_listen_port, gbe_offline, disable_overlay, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            // A save that does not name them keeps what is there.
+            string? overrides = null;
+            if (J.Get(c.Json, "overrides") is { } given)
+            {
+                if (given.ValueKind != JsonValueKind.Object || JsonNode.Parse(given.GetRawText()) is not JsonObject named) return Err(400, "Bad overrides");
+                if (GameOverrides.Invalid(named) is { } bad) return Err(400, "Not a valid value for " + bad);
+                overrides = named.ToJsonString();
+            }
+            c.Db.Run(@"INSERT INTO game_gbe_settings (appid, launch_preset, extra_args, dlc_enabled_json, gbe_listen_port, gbe_offline, disable_overlay, updated_at, overrides_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(appid) DO UPDATE SET launch_preset = excluded.launch_preset, extra_args = excluded.extra_args, dlc_enabled_json = excluded.dlc_enabled_json,
-                gbe_listen_port = excluded.gbe_listen_port, gbe_offline = excluded.gbe_offline, disable_overlay = excluded.disable_overlay, updated_at = excluded.updated_at",
-                appid, preset, extra, dlc, port, offline, overlay, Util.Now());
+                gbe_listen_port = excluded.gbe_listen_port, gbe_offline = excluded.gbe_offline, disable_overlay = excluded.disable_overlay, updated_at = excluded.updated_at,
+                overrides_json = COALESCE(excluded.overrides_json, game_gbe_settings.overrides_json)",
+                appid, preset, extra, dlc, port, offline, overlay, Util.Now(), overrides);
             return Result.OfJson(new { success = true });
         }
         return Err(405, "Method not allowed");

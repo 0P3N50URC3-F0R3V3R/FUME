@@ -3,6 +3,15 @@
 const { phpString, phpTrim } = require('../core/functions');
 const { NOT_AUTH, err } = require('./_util');
 const { settingSet } = require('../core/db');
+const { readOnly } = require('../core/readonly');
+
+// Is the local username someone's account on a server this player has never signed in to?
+async function nameCheck(ctx, account) {
+  const { url, signedIn } = account.status();
+  const name = String(ctx.user.username);
+  if (!url || signedIn || readOnly(ctx.db) || account.isMine(name) || account.list().some((s) => s.url === url)) return { json: { success: true, taken: false } };
+  return { json: { success: true, taken: await account.nameTaken(name, { cached: true }), url, name } };
+}
 
 async function serverAccount(ctx) {
   if (!ctx.user) return NOT_AUTH();
@@ -11,6 +20,7 @@ async function serverAccount(ctx) {
   const reply = (extra = {}) => ({ json: { success: true, ...account.status(), ...extra } });
 
   if (ctx.req.method === 'GET') {
+    if (ctx.query?.check === 'name') return nameCheck(ctx, account);
     await account.refresh();
     return reply();
   }

@@ -7,6 +7,7 @@ const { emitPush } = require('../core/push');
 const { removeTree } = require('../core/saferemove');
 const { scanArchive, scanFolder } = require('./scan');
 const { ARCHIVE } = require('./uploader');
+const { fetchRules, sourceProblem } = require('./uploadrules');
 
 // Quitting during a scan leaves its work folder behind.
 function sweep(tmpDir) {
@@ -31,6 +32,9 @@ function createScanner({ account, push = null, unrarPath, tmpDir, scanFn = scanA
   async function run(source, isFolder, signal) {
     const onProgress = (p) => { if (!signal.aborted) emitPush(push, 'scan', p); };
     try {
+      const barred = sourceProblem(source, await fetchRules(account));
+      if (barred) return refuse(barred);
+      if (signal.aborted) return refuse('Cancelled');
       const scan = isFolder
         ? await folderFn({ folder: source, signal, onProgress })
         : await scanFn({ archive: source, unrarPath, tmpDir, signal, onProgress });

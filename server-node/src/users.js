@@ -41,6 +41,14 @@ function createUsers({ db, settings, onRemove = () => {} }) {
         return admins.length === 1 && String(admins[0].id) === String(id);
     };
 
+    // For a client about to make an account: is the name in use? Closed registration tells a stranger nothing.
+    function nameTaken(body, trusted = true) {
+        if (!trusted && !claimable() && settings.registration !== 'open' && settings.registration !== 'approval')
+            return { success: false, error: 'Registration closed' };
+        const username = str(body?.username).trim();
+        return { success: true, taken: !!db.prepare('SELECT id FROM users WHERE username=?').get(username) };
+    }
+
     // trusted: the caller is on the LAN. Anyone else waits for an admin and can never be the first account.
     async function register(body, trusted = true) {
         // The first account owns the server, so no registration setting can keep it out.
@@ -210,7 +218,7 @@ function createUsers({ db, settings, onRemove = () => {} }) {
         });
     }
 
-    return { register, login, sessionUser, needsConsoleAdmin, endSession, makeAdmin, setPassword, purgeExpiredSessions, mountAdmin, approve, reject, ban, unban, isLastAdmin };
+    return { register, nameTaken, login, sessionUser, needsConsoleAdmin, endSession, makeAdmin, setPassword, purgeExpiredSessions, mountAdmin, approve, reject, ban, unban, isLastAdmin };
 }
 
 module.exports = { createUsers };

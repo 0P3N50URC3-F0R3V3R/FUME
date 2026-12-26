@@ -2,7 +2,18 @@
 
 All four programs (Electron client, C# client, Node server, C# server) share one version number.
 
-## Unreleased
+## 0.14.0 - 2026-12-26
+
+### Changed
+
+- Settings and Profile are one page with tabs down the left: Profile, Emulator, Network, General, Updates.
+
+### Added
+
+- The client checks a new account's name against the server. A name that is already taken there needs its password or another name; if the server is added later, a warning offers to sign in.
+- A game's Properties can override the emulator settings for that game alone: persona (names, Steam ID, Epic IDs, language), network, Goldberg and overlay options. A field left on "Global" or empty follows Settings and the profile. Nemirtingas and SmartSteamEmu are given the same player.
+- Upload rules (Server admin > Upload rules): folders and file names that the admin clients refuse to upload or scan. Windows and system folders are listed by default; a drive root and the Windows folder are always refused. Needs a server of this version; with an older one only those two apply.
+- Client console: a server admin types server commands (`depth`, `users`, `maintenance`, ...) without `remote`, and `help` lists them. Where a name is also a client command, `remote` still picks the server one. `stop` and `exit` always need `remote`.
 
 ## 0.13.3 - 2026-12-25
 

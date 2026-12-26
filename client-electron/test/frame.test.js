@@ -62,12 +62,12 @@ test('each page loads its scripts', async () => {
   const expected = {
     library: ['gamelist.js', 'gamelist-resize.js', 'library.js'],
     store: 'store.js',
-    profile: ['description.js', 'profile.js', 'updates.js'],
+    profile: ['description.js', 'profile.js', 'updates.js', 'settings-tabs.js'],
     downloads: 'downloads.js',
     chat: 'chat.js',
     game: ['gamelist.js', 'gamelist-resize.js', 'description.js', 'game.js'],
     admin: ['description.js', 'admin-scan.js', 'admin-art.js', 'admin-wizard.js', 'admin.js'],
-    settings: 'updates.js',
+    settings: ['description.js', 'profile.js', 'updates.js', 'settings-tabs.js'],
     players: ['description.js', 'players.js'],
   };
   assert.deepEqual(PAGE_SCRIPTS, expected);

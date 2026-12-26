@@ -119,7 +119,7 @@ public sealed class Config
     {
         var file = Path.Combine(dir, "config.json");
         var cfg = ReadFile(file) ?? throw new InvalidOperationException($"{file} is missing; settings not saved");
-        foreach (var (k, v) in patch) cfg[k] = v switch { null => null, string s => s, bool b => b, long l => l, int i => i, _ => v.ToString() };
+        foreach (var (k, v) in patch) cfg[k] = v switch { null => null, JsonNode n => n.DeepClone(), string s => s, bool b => b, long l => l, int i => i, _ => v.ToString() };
         WriteFile(file, cfg);
     }
 
@@ -947,6 +947,15 @@ public sealed class Users(Db db, LiveSettings settings, Action<long> onRemove)
     }
 
     public bool NeedsConsoleAdmin() => !Claimable() && ActiveAdmins().Count == 0;
+
+    // For a client about to make an account: is the name in use? Closed registration tells a stranger nothing.
+    public Dictionary<string, object?> NameTaken(JsonElement? body, bool trusted = true)
+    {
+        if (!trusted && !Claimable() && settings.Registration != "open" && settings.Registration != "approval")
+            return new() { ["success"] = false, ["error"] = "Registration closed" };
+        var username = Str(J.Get(body, "username")).Trim();
+        return new() { ["success"] = true, ["taken"] = db.Any("SELECT id FROM users WHERE username=?", username) };
+    }
 
     // trusted: the caller is on the LAN. Anyone else waits for an admin and can never be the first account.
     public async Task<Dictionary<string, object?>> Register(JsonElement? body, bool trusted = true)

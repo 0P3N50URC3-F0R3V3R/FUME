@@ -4,8 +4,17 @@ const { html } = require('../core/html');
 const { readOnly } = require('../core/readonly');
 const { NONCE } = require('../core/nonce');
 const { settingGet } = require('../core/db');
+const { profileParts } = require('./profile');
 
 const VERSION = require('../package.json').version;
+
+const SETTINGS_TABS = [
+  ['profile', 'Profile', 'bi-person'],
+  ['emulator', 'Emulator', 'bi-controller'],
+  ['network', 'Network', 'bi-wifi'],
+  ['general', 'General', 'bi-gear'],
+  ['updates', 'Updates', 'bi-arrow-repeat'],
+];
 
 const LANGUAGES = [
   'english', 'german', 'french', 'spanish', 'russian', 'schinese', 'tchinese', 'japanese', 'koreana', 'polish',
@@ -13,7 +22,9 @@ const LANGUAGES = [
   'turkish',
 ];
 
-function render(ctx) {
+function render(ctx, tab = ctx.query?.tab) {
+  const active = SETTINGS_TABS.some(([id]) => id === tab) ? tab : 'profile';
+  const profile = profileParts(ctx);
   const s = (key, def = '') => settingGet(ctx.db, key, def);
   const hotkey = s('fume_overlay_hotkey', 'F9');
   const personas = ctx.db.prepare('SELECT id, username, persona_name, steam_id, is_active FROM users ORDER BY id').all();
@@ -47,9 +58,15 @@ function render(ctx) {
     <h2>Settings</h2>
 </div>
 
-${identityNote}<form id="settings-form">
+${identityNote}<div class="fume-settings" id="fume-settings" data-active="${active}">
+<nav class="fume-settings-nav">
+    ${SETTINGS_TABS.map(([id, label, icon]) => html`<button type="button" data-tab="${id}"><i class="bi ${icon}"></i> ${label}</button>`)}
+</nav>
+<div class="fume-settings-body">
+${profile.panes}
+<form id="settings-form">
 
-<div class="fume-card mb-2">
+<div class="fume-card mb-2" data-pane="general">
     <div class="fume-card-title">General</div>
     <div class="fume-form-row">
         <label class="fume-label">Server URL</label>
@@ -96,10 +113,21 @@ ${identityNote}<form id="settings-form">
         <!-- fume-discover:end -->
     </div>
     <div class="fume-form-row">
-        <label class="fume-label">Language</label>
-        <select name="language" class="fume-select">
-            ${LANGUAGES.map((lang) => html`<option value="${lang}" ${s('language') === lang ? 'selected' : ''}>${lang[0].toUpperCase() + lang.slice(1)}</option>`)}
+        <label class="fume-label">Start page</label>
+        <select name="start_page" class="fume-select" style="max-width:260px;">
+            <option value="library"   ${s('start_page', 'library') === 'library' ? 'selected' : ''}>Library</option>
+            <option value="store"     ${s('start_page', 'library') === 'store' ? 'selected' : ''}>Black Market</option>
+            <option value="community" ${s('start_page', 'library') === 'community' ? 'selected' : ''}>Community</option>
+            <option value="friends"   ${s('start_page', 'library') === 'friends' ? 'selected' : ''}>Friends</option>
+            <option value="chat"      ${s('start_page', 'library') === 'chat' ? 'selected' : ''}>Chat</option>
+            <option value="downloads" ${s('start_page', 'library') === 'downloads' ? 'selected' : ''}>Downloads</option>
         </select>
+        <small class="text-muted-2">The page shown when FUME opens and after signing in.</small>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">Log files to keep</label>
+        <input type="number" name="log_max_files" class="fume-input" min="1" max="100" style="max-width:100px" value="${s('log_max_files', '10')}">
+        <small class="text-muted-2">The oldest log files are deleted at start.</small>
     </div>
     <div class="fume-form-row">
         <label class="fume-label">
@@ -140,7 +168,7 @@ ${identityNote}<form id="settings-form">
     <!-- fume-maint:end -->
 </div>
 
-<div class="fume-card mb-2" style="margin-top:14px;">
+<div class="fume-card mb-2" style="margin-top:14px;" data-pane="general">
     <div class="fume-card-title">Downloads</div>
     <!-- fume-locations:start -->
     <div class="fume-form-row">
@@ -199,7 +227,7 @@ ${identityNote}<form id="settings-form">
     <!-- fume-locations:end -->
 </div>
 
-<div class="fume-card mb-2" style="margin-top:14px;">
+<div class="fume-card mb-2" style="margin-top:14px;" data-pane="network">
     <div class="fume-card-title">LAN Discovery</div>
     <div class="fume-form-row">
         <label class="fume-label">Beacon Port</label>
@@ -211,9 +239,15 @@ ${identityNote}<form id="settings-form">
     </div>
 </div>
 
-<div class="fume-card mb-2" style="margin-top:14px;">
+<div class="fume-card mb-2" style="margin-top:14px;" data-pane="emulator">
     <div class="fume-card-title">Goldberg Emulator — Global Defaults</div>
     <small class="text-muted-2" style="display:block;margin-bottom:10px;">These apply to all games. Per-game overrides can be set via Library → right-click → Properties.</small>
+    <div class="fume-form-row">
+        <label class="fume-label">Language</label>
+        <select name="language" class="fume-select">
+            ${LANGUAGES.map((lang) => html`<option value="${lang}" ${s('language') === lang ? 'selected' : ''}>${lang[0].toUpperCase() + lang.slice(1)}</option>`)}
+        </select>
+    </div>
 
     <div class="fume-card-subtitle" style="margin-top:8px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--text-secondary);">Network</div>
     <div class="fume-form-row">
@@ -329,7 +363,7 @@ ${identityNote}<form id="settings-form">
 </div>
 
 <!-- fume-save-sync:start -->
-<div class="fume-card mb-2" style="margin-top:14px;">
+<div class="fume-card mb-2" style="margin-top:14px;" data-pane="general">
     <div class="fume-card-title">Game Saves</div>
     <div class="fume-form-row">
         <label class="fume-label">Back up saves after playing</label>
@@ -345,20 +379,8 @@ ${identityNote}<form id="settings-form">
 <!-- fume-save-sync:end -->
 
 <!-- fume-cover3d:start -->
-<div class="fume-card mb-2" style="margin-top:14px;">
+<div class="fume-card mb-2" style="margin-top:14px;" data-pane="profile">
     <div class="fume-card-title">Appearance</div>
-    <div class="fume-form-row">
-        <label class="fume-label">Start page</label>
-        <select name="start_page" class="fume-select" style="max-width:260px;">
-            <option value="library"   ${s('start_page', 'library') === 'library' ? 'selected' : ''}>Library</option>
-            <option value="store"     ${s('start_page', 'library') === 'store' ? 'selected' : ''}>Black Market</option>
-            <option value="community" ${s('start_page', 'library') === 'community' ? 'selected' : ''}>Community</option>
-            <option value="friends"   ${s('start_page', 'library') === 'friends' ? 'selected' : ''}>Friends</option>
-            <option value="chat"      ${s('start_page', 'library') === 'chat' ? 'selected' : ''}>Chat</option>
-            <option value="downloads" ${s('start_page', 'library') === 'downloads' ? 'selected' : ''}>Downloads</option>
-        </select>
-        <small class="text-muted-2">The page shown when FUME opens and after signing in.</small>
-    </div>
     <div class="fume-form-row">
         <label class="fume-label">
             <input type="hidden" name="cover_3d" value="0">
@@ -375,16 +397,11 @@ ${identityNote}<form id="settings-form">
             Keep 3D and fade effects when Windows animations are off
         </label>
     </div>
-    <div class="fume-form-row">
-        <label class="fume-label">Log files to keep</label>
-        <input type="number" name="log_max_files" class="fume-input" min="1" max="100" style="max-width:100px" value="${s('log_max_files', '10')}">
-        <small class="text-muted-2">The oldest log files are deleted at start.</small>
-    </div>
 </div>
 <!-- fume-cover3d:end -->
 
 <!-- fume-notif-sound:start -->
-<div class="fume-card mb-2" style="margin-top:14px;">
+<div class="fume-card mb-2" style="margin-top:14px;" data-pane="profile">
     <div class="fume-card-title">Notifications</div>
     <div class="fume-form-row">
         <label class="fume-label">
@@ -397,7 +414,7 @@ ${identityNote}<form id="settings-form">
 <!-- fume-notif-sound:end -->
 
 <!-- fume-updates:start -->
-<div class="fume-card mb-2" style="margin-top:14px;" id="fume-updates">
+<div class="fume-card mb-2" style="margin-top:14px;" id="fume-updates" data-pane="updates">
     <div class="fume-card-title">Updates</div>
     <div class="fume-form-row">
         <label class="fume-label">Installed version</label>
@@ -426,7 +443,7 @@ ${identityNote}<form id="settings-form">
 </div>
 <!-- fume-updates:end -->
 
-<div class="fume-card mb-2" style="margin-top:14px;">
+<div class="fume-card mb-2" style="margin-top:14px;" data-pane="general">
     <div class="fume-card-title">Window Behavior</div>
     <div class="fume-form-row">
         <label class="fume-label">When pressing Close (✕)</label>
@@ -466,7 +483,7 @@ document.getElementById('btn-reset-client').addEventListener('click', () => wind
     <!-- fume-maint:end -->
 </div>
 
-<div class="fume-card mb-2" style="margin-top:14px;">
+<div class="fume-card mb-2" style="margin-top:14px;" data-pane="general">
     <div class="fume-card-title">FUME Overlay</div>
     <small class="text-muted-2" style="display:block;margin-bottom:10px;">Global hotkey to show/hide FUME on top of any running game. Works in borderless windowed and most fullscreen games.</small>
     <div class="fume-form-row">
@@ -492,7 +509,7 @@ document.getElementById('btn-reset-client').addEventListener('click', () => wind
     </script>
 </div>
 
-<div class="fume-card mb-2" style="margin-top:14px;">
+<div class="fume-card mb-2" style="margin-top:14px;" data-pane="emulator">
     <div class="fume-card-title">Account / Personas</div>
     <table class="fume-table">
         <thead>
@@ -514,7 +531,10 @@ document.getElementById('btn-reset-client').addEventListener('click', () => wind
     <button type="submit" class="fume-btn primary"><i class="bi bi-save"></i> Save Settings</button>
 </div>
 </form>
+</div>
+</div>
 
+${profile.script}
 <script nonce="${NONCE}">
 document.getElementById('settings-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -529,6 +549,8 @@ document.getElementById('settings-form').addEventListener('submit', async (e) =>
         });
         const j = await r.json();
         window.fumeToast(j.success ? 'Settings saved' : (j.error || 'Failed'), j.success ? 'success' : 'error');
+        if (j.success) window.fumeSettingsSaved?.('settings-form');
+        if (j.success) window.fumeCheckName?.();
         if (j.success && data.server_url && window.fumeNotifyServerUrlChanged) {
             window.fumeNotifyServerUrlChanged(data.server_url);
         }

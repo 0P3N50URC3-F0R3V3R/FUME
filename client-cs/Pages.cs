@@ -14,10 +14,10 @@ public static class Pages
     public static readonly Dictionary<string, string[]> PageScripts = new()
     {
         ["library"] = ["gamelist.js", "gamelist-resize.js", "library.js"],
-        ["settings"] = ["updates.js"],
+        ["settings"] = ["description.js", "profile.js", "updates.js", "settings-tabs.js"],
         ["players"] = ["description.js", "players.js"],
         ["store"] = ["store.js"],
-        ["profile"] = ["description.js", "profile.js", "updates.js"],
+        ["profile"] = ["description.js", "profile.js", "updates.js", "settings-tabs.js"],
         ["downloads"] = ["downloads.js"],
         ["chat"] = ["chat.js"],
         ["game"] = ["gamelist.js", "gamelist-resize.js", "description.js", "game.js"],
@@ -210,6 +210,7 @@ document.getElementById('wc-close').addEventListener('click', fumeWinClose);
 <script src=""/assets/js/navbar.js""></script>
 <script src=""/assets/js/app.js""></script>
 <script src=""/assets/js/notifications.js""></script>
+<script src=""/assets/js/name-check.js""></script>
 {scriptHtml}</body>
 </html>
 ";

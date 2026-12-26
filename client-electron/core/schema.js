@@ -133,6 +133,9 @@ const TABLES = [
 
 // ALTER TABLE ... ADD COLUMN when missing; runs on every open (mirrors db.php).
 const COLUMN_MIGRATIONS = {
+  game_gbe_settings: {
+    overrides_json: "TEXT DEFAULT ''",
+  },
   users: {
     gbe_name: "TEXT DEFAULT ''",
     epic_name: "TEXT DEFAULT ''",

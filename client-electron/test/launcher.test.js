@@ -10,7 +10,7 @@ const path = require('node:path');
 
 process.env.FUME_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'fume-launcher-log-'));
 
-const { openDb } = require('../core/db');
+const { openDb, settingSet } = require('../core/db');
 const { createLauncher, LaunchError } = require('../game/launcher');
 const { FIXTURE_GBE } = require('../scripts/lib/gbe-cases');
 const { fakePush, waitFor } = require('./helpers/fake-server');
@@ -63,7 +63,7 @@ function world({ manifest = MANIFEST, row = {}, extraArgs = null, settings = {} 
   let clock = 1_700_000_000_000;
   // findPids is always stubbed: the real CIM scan takes seconds under load and would race the stand-ins.
   const opts = { db, push, beacon, spawnFn: fakeSpawn, dataDir, gbeDir: FIXTURE_GBE, now: () => clock, pollMs: 20, findPids: async () => [] };
-  const cleanup = () => { try { db.close(); } catch {} fs.rmSync(root, { recursive: true, force: true }); };
+  const cleanup = () => { try { db.close(); } catch {} fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); };
   return { root, install, db, dataDir, calls, beacon, push, fakeSpawn, opts, cleanup, tick: (ms) => { clock += ms; } };
 }
 
@@ -609,6 +609,59 @@ test('a game whose update is unfinished cannot be launched', async () => {
   try {
     await assert.rejects(createLauncher(w.opts).launch(APPID), refused('This game is still updating', 409));
     assert.equal(w.fakeSpawn.calls.length, 0);
+  } finally {
+    w.cleanup();
+  }
+});
+
+const setOverrides = (db, o) => db.prepare('INSERT INTO game_gbe_settings (appid, overrides_json) VALUES (?, ?) ON CONFLICT(appid) DO UPDATE SET overrides_json = excluded.overrides_json').run(APPID, JSON.stringify(o));
+const written = (w, name) => fs.readFileSync(path.join(w.dataDir, 'games', APPID, 'steam_settings', name), 'utf8');
+
+test('per-game overrides beat the global settings and the profile', async () => {
+  const w = world();
+  try {
+    setOverrides(w.db, {
+      gbe_name: 'PerGame', steam_id: '76561198000000001', language: 'german', gbe_offline: '1',
+      gbe_record_playtime: '0', gbe_listen_port: '50000', vpn_ips: '10.9.9.9',
+    });
+    const l = createLauncher(w.opts);
+    await l.launch(APPID);
+    assert.match(written(w, 'configs.user.ini'), /account_name=PerGame\naccount_steamid=76561198000000001\nlanguage=german\n/);
+    const main = written(w, 'configs.main.ini');
+    for (const line of ['offline=1', 'record_playtime=0', 'listen_port=50000']) assert.ok(main.includes('\n' + line + '\n'), line);
+    assert.ok(written(w, 'custom_broadcasts.txt').includes('10.9.9.9'));
+    l.stop();
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('an override can switch off what is on globally', async () => {
+  const w = world();
+  try {
+    settingSet(w.db, 'gbe_offline', '1');
+    w.db.prepare('INSERT INTO game_gbe_settings (appid, gbe_offline) VALUES (?, 1) ON CONFLICT(appid) DO UPDATE SET gbe_offline = 1').run(APPID);
+    setOverrides(w.db, { gbe_offline: '0' });
+    const l = createLauncher(w.opts);
+    await l.launch(APPID);
+    assert.ok(written(w, 'configs.main.ini').includes('\noffline=0\n'));
+    l.stop();
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('a per-game override beats the admin\'s saved ini; a global setting does not', async () => {
+  const file_overrides = [{ path: 'bin/steam_settings/configs.main.ini', content: '[main::connectivity]\nlisten_port=1234\noffline=1\n' }];
+  const w = world({ manifest: { ...MANIFEST, file_overrides }, settings: { gbe_listen_port: '40000' } });
+  try {
+    setOverrides(w.db, { gbe_offline: '0' });
+    const l = createLauncher(w.opts);
+    await l.launch(APPID);
+    const main = fs.readFileSync(path.join(w.install, 'bin', 'steam_settings', 'configs.main.ini'), 'utf8');
+    assert.match(main, /^offline=0\r?$/m);
+    assert.match(main, /^listen_port=1234\r?$/m);
+    l.stop();
   } finally {
     w.cleanup();
   }

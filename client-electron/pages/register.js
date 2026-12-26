@@ -3,9 +3,10 @@
 const { html } = require('../core/html');
 const auth = require('../core/auth');
 const { authTitlebar } = require('./auth_titlebar');
-const { settingSet } = require('../core/db');
+const { settingGet, settingSet } = require('../core/db');
 const { isServerUrl, tidyUrl } = require('../core/serverurl');
 const { startPage } = require('../core/startpage');
+const { readOnly } = require('../core/readonly');
 
 function render({ error = '', first = false, values = {} } = {}) {
   return html`<!DOCTYPE html>
@@ -101,10 +102,23 @@ async function handle(ctx) {
   // A server that wants a sign-in is no use without an account on it, so that one is made first: its rules apply.
   const { account, remote } = ctx.services ?? {};
   let onServer = null;
-  if (first && url !== '' && values.mode !== 'read_only' && account && remote) {
-    settingSet(ctx.db, 'server_url', url);
-    remote.setUrl(url);
-    if (await remote.demandsSignIn()) {
+  const server = first ? (values.mode === 'read_only' ? '' : url) : (readOnly(ctx.db) ? '' : settingGet(ctx.db, 'server_url', ''));
+  let existing = false;
+  if (server !== '' && account && remote) {
+    if (first) {
+      settingSet(ctx.db, 'server_url', url);
+      remote.setUrl(url);
+    }
+    // The name is taken on the server: its password makes this the same player, anything else needs another name.
+    if (await account.nameTaken(username)) {
+      const signed = await account.signIn(username, password);
+      if (!signed.ok) {
+        return again(signed.error === 'Invalid credentials'
+          ? 'This name is taken on the server. Enter its password to use that account, or choose another name.'
+          : signed.error);
+      }
+      existing = true;
+    } else if (first && await remote.demandsSignIn()) {
       onServer = await account.register(username, password);
       if (!onServer.ok) return again(onServer.error);
     }
@@ -115,6 +129,11 @@ async function handle(ctx) {
     if (first) {
       applySetup(ctx.db, res.user_id, values);
       if (url !== '') remote?.setUrl?.(url);
+    }
+    // Signed in again for the same reason as below: the local user is new.
+    if (existing) {
+      await account.signIn(username, password);
+      await ctx.services.profile?.sync({ restore: true, adopt: true });
     }
     if (onServer?.pending) return { status: 302, headers: { Location: '/?page=admin&pending=1' } };
     // The sign-in belongs to a local user, who did not exist a moment ago.

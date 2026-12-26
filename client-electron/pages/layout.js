@@ -16,11 +16,11 @@ const { avatarFile } = require('../core/profilesync');
 const PAGE_SCRIPTS = {
   library: ['gamelist.js', 'gamelist-resize.js', 'library.js'],
   store: 'store.js',
-  profile: ['description.js', 'profile.js', 'updates.js'],
+  profile: ['description.js', 'profile.js', 'updates.js', 'settings-tabs.js'],
   downloads: 'downloads.js',
   chat: 'chat.js',
   game: ['gamelist.js', 'gamelist-resize.js', 'description.js', 'game.js'],
-  settings: 'updates.js',
+  settings: ['description.js', 'profile.js', 'updates.js', 'settings-tabs.js'],
   players: ['description.js', 'players.js'],
   admin: ['description.js', 'admin-scan.js', 'admin-art.js', 'admin-wizard.js', 'admin.js'],
 };
@@ -182,6 +182,7 @@ document.getElementById('wc-close').addEventListener('click', fumeWinClose);
 <script src="/assets/js/navbar.js"></script>
 <script src="/assets/js/app.js"></script>
 <script src="/assets/js/notifications.js"></script>
+<script src="/assets/js/name-check.js"></script>
 ${lang === 'hu' ? html`<script src="/assets/js/i18n.js"></script>\n` : ''}${pageScripts.map((s) => html`<script src="/assets/js/${s}"></script>\n`)}</body>
 </html>
 `;

@@ -7,6 +7,7 @@ const { gbeEvent } = require('../core/gbe_events');
 const { emitPush } = require('../core/push');
 const { MAX_MESSAGE, MAX_NAME, isSteamId, isPlayerId, clip, createLimiter } = require('../core/peers');
 const { readOnly } = require('../core/readonly');
+const { overrideSteamIds } = require('../core/gameoverrides');
 
 const net = require('node:net');
 const GBE_PORT = 47584;
@@ -53,7 +54,9 @@ async function startGbe({ db, push = null, port = GBE_PORT, sendPort = port, pro
   function handle(cm, fromIp) {
     const srcId = cm.source_id ? cm.source_id.toString() : '0';
     const my = mySteamId();
-    if (srcId === my || !isSteamId(srcId)) return;
+    const aliases = overrideSteamIds(db);
+    const mine = (id) => id === my || aliases.has(id);
+    if (mine(srcId) || !isSteamId(srcId)) return;
     if ((cm.announce || cm.friend) && !presenceLimiter.allow(fromIp)) return;
 
     if (cm.announce) {
@@ -82,7 +85,7 @@ async function startGbe({ db, push = null, port = GBE_PORT, sendPort = port, pro
       if (sm.type === 0 && sm.message && sm.message.length) {
         const text = clip(Buffer.from(sm.message).toString('utf8'), MAX_MESSAGE);
         const destId = cm.dest_id ? cm.dest_id.toString() : '0';
-        if (destId === my || destId === '0') {
+        if (mine(destId) || destId === '0') {
           if (limiter.allow(fromIp) && !isDup(`chat:${srcId}:${text}`)) {
             logDebug(`[GBE] chat from ${srcId}: ${text}`);
             gbeEvent(db, { type: 'chat', from_steam_id: srcId, message: text, from_ip: fromIp }, { push });
@@ -94,7 +97,7 @@ async function startGbe({ db, push = null, port = GBE_PORT, sendPort = port, pro
     if (cm.friend_messages) {
       const fm = cm.friend_messages;
       const destId = cm.dest_id ? cm.dest_id.toString() : '0';
-      if (destId === my) {
+      if (mine(destId)) {
         const lobbyId = fm.lobby_id ? fm.lobby_id.toString() : null;
         if (limiter.allow(fromIp) && !isDup(`invite:${srcId}:${fm.type}:${lobbyId}`)) {
           gbeEvent(

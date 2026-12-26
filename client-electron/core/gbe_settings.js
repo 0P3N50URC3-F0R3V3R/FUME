@@ -10,6 +10,7 @@ const path = require('node:path');
 const { settingGet } = require('./db');
 const { logInfo, logWarn, logError, safeFilename, phpEmpty, phpInt, phpString } = require('./functions');
 const { canonical, isSameOrInside } = require('./pathguard');
+const { gameOverrides } = require('./gameoverrides');
 
 const trimSlashes = (s) => s.replace(/^[\\/]+|[\\/]+$/g, '');
 const isFile = (p) => {
@@ -106,20 +107,14 @@ function writeGbeSettings({
   const persona = phpString(user.gbe_name || (phpEmpty(user.persona_name) ? (user.username ?? 'Player') : user.persona_name));
   const steamId = phpString(user.steam_id ?? '0');
 
-  const perGame = db.prepare('SELECT * FROM game_gbe_settings WHERE appid = ?').get(appid) || {};
-
-  const pgOverlay = perGame.disable_overlay !== undefined && perGame.disable_overlay !== null ? phpInt(perGame.disable_overlay) : -1;
-  const disableOverlay = pgOverlay === -1 ? settingGet(db, 'gbe_disable_overlay', '0') === '1' : pgOverlay === 0;
-
-  let gbePort = phpInt(perGame.gbe_listen_port ?? 0);
-  if (gbePort <= 0) {
-    const s = settingGet(db, 'gbe_listen_port', '47584');
-    gbePort = phpInt(phpEmpty(s) ? 47584 : s);
-  }
-
-  const language = settingGet(db, 'language', 'english');
-  const gb = (k, def = '0') => settingGet(db, k, def) === '1';
-  const gbeOffline = !phpEmpty(perGame.gbe_offline) ? true : gb('gbe_offline');
+  const own = gameOverrides(db, appid);
+  const get = (k, def) => own[k] ?? settingGet(db, k, def);
+  const gb = (k, def = '0') => get(k, def) === '1';
+  const disableOverlay = gb('gbe_disable_overlay');
+  const port = get('gbe_listen_port', '47584');
+  const gbePort = phpInt(phpEmpty(port) ? 47584 : port);
+  const language = get('language', 'english');
+  const gbeOffline = gb('gbe_offline');
   const gbeDisableNetworking = gb('gbe_disable_networking');
   const gbeLobbyDisable = gb('gbe_disable_lobby_creation');
   const gbeDisableLanOnly = gb('gbe_disable_lan_only');
@@ -128,7 +123,7 @@ function writeGbeSettings({
   const gbePlaytime = gb('gbe_record_playtime', '1');
   const gbeNewTicket = gb('gbe_new_app_ticket', '1');
   const gbeGcToken = gb('gbe_gc_token', '1');
-  const hd = settingGet(db, 'gbe_overlay_hook_delay', '3');
+  const hd = get('gbe_overlay_hook_delay', '3');
   const overlayHookDelay = Math.max(0, phpInt(phpEmpty(hd) ? 3 : hd));
   const overlayAchievNotif = gb('gbe_overlay_achievement_notif', '1');
   const overlayFriendNotif = gb('gbe_overlay_friend_notif', '1');

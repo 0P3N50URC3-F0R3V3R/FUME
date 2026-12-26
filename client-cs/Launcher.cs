@@ -118,17 +118,14 @@ public static class Gbe
         var gbeName = (user.SN("gbe_name") ?? "");
         var persona = gbeName != "" ? gbeName : (user.SN("persona_name") is { Length: > 0 } pn ? pn : user.SN("username") ?? "Player");
         var steamId = user.SN("steam_id") ?? "0";
-        var perGame = db.One("SELECT * FROM game_gbe_settings WHERE appid = ?", appid) ?? new Row();
-
-        long pgOverlay = perGame.TryGetValue("disable_overlay", out var ov) && ov != null ? Convert.ToInt64(ov) : -1;
-        var disableOverlay = pgOverlay == -1 ? db.Get("gbe_disable_overlay", "0") == "1" : pgOverlay == 0;
-        long gbePort = perGame.L("gbe_listen_port");
-        if (gbePort <= 0) { var s = db.Get("gbe_listen_port", "47584"); gbePort = long.TryParse(s, out var p) && p != 0 ? p : 47584; }
-
-        var language = db.Get("language", "english");
-        bool Gb(string k, string def = "0") => db.Get(k, def) == "1";
-        var offline = perGame.L("gbe_offline") != 0 ? true : Gb("gbe_offline");
-        var hd = db.Get("gbe_overlay_hook_delay", "3");
+        var mine = GameOverrides.For(db, appid);
+        string Get(string k, string def) => mine.GetValueOrDefault(k) ?? db.Get(k, def);
+        bool Gb(string k, string def = "0") => Get(k, def) == "1";
+        var disableOverlay = Gb("gbe_disable_overlay");
+        long gbePort = long.TryParse(Get("gbe_listen_port", "47584"), out var p) && p != 0 ? p : 47584;
+        var language = Get("language", "english");
+        var offline = Gb("gbe_offline");
+        var hd = Get("gbe_overlay_hook_delay", "3");
         var hookDelay = Math.Max(0, long.TryParse(hd, out var h) ? h : 3);
 
         File.WriteAllText(Path.Combine(baseDir, "configs.user.ini"),
@@ -301,9 +298,24 @@ public sealed class Launcher : IDisposable
 
         game["exe_path"] = exe;
         string gbeTarget = ""; bool legacy = false;
-        try { Gbe.WriteSettings(db, game, u, db.Get("gbe_show_console", "0") == "1", (d, l) => { gbeTarget = d; legacy = l; }); }
+        // Every emulator is told the same player.
+        var mine = GameOverrides.For(db, appid);
+        var player = GameOverrides.WithPersona(u, mine);
+        var console = (mine.GetValueOrDefault("gbe_show_console") ?? db.Get("gbe_show_console", "0")) == "1";
+        try { Gbe.WriteSettings(db, game, player, console, (d, l) => { gbeTarget = d; legacy = l; }); }
         catch (Exception e) { Log.Error("api/launch: " + e.Message); throw; }
-        var vars = ApplySavedFilesAndIdentity(appid, installPath, manifest, u, gbeTarget, legacy);
+        var vars = ApplySavedFilesAndIdentity(appid, installPath, manifest, player, gbeTarget, legacy);
+        // Over the admin's saved files, which were written after FUME's own settings.
+        if (gbeTarget != "" && !legacy)
+            foreach (var (name, ini) in GameOverrides.Inis(mine))
+                try
+                {
+                    var file = Path.Combine(gbeTarget, "steam_settings", name);
+                    var current = File.Exists(file) ? File.ReadAllText(file, Encoding.Latin1) : "";
+                    var next = Overrides.MergeIni(current, ini);
+                    if (next != current) Fs.WriteContained(installPath, Path.GetRelativePath(installPath, file), Encoding.Latin1.GetBytes(next));
+                }
+                catch (Exception e) { Log.Warn($"launch: per-game {name} failed for appid={appid}: {e.Message}"); }
         var launchArgs = vars != null ? Placeholders.Expand(args, vars.ToDictionary(k => k.Key, k => k.Value.Replace("\"", ""))) : args;
 
         int pid; Process? child;

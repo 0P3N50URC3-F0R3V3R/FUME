@@ -36,6 +36,10 @@
         'Keep the server connection alive and reconnect when it drops': 'Szerverkapcsolat fenntartása és újracsatlakozás megszakadáskor',
         'Empty cache and IndexedDB': 'Gyorsítótár és IndexedDB ürítése', 'Reset the whole client': 'A teljes kliens alaphelyzetbe állítása',
         'Server URL': 'Szerver címe', 'Language': 'Nyelv', 'Interface language': 'Felület nyelve', 'Automatic (follow Windows)': 'Automatikus (Windows nyelve)',
+        'This name already has an account on the server:': 'Ez a név már foglalt a szerveren:',
+        'Sign in with it, or create your server account under another name.': 'Jelentkezz be vele, vagy hozz létre szerverfiókot más néven.',
+        'Dismiss': 'Bezárás',
+        'Emulator': 'Emulátor', 'Upload rules': 'Feltöltési szabályok', 'LAN addresses': 'LAN címek', 'Emulator settings for this game': 'A játék emulátorbeállításai',
         // Profile
         'Persona Name': 'Megjelenített név', 'Email': 'E-mail', 'Custom Note': 'Egyéni megjegyzés', 'Profile Background': 'Profil háttere',
         'Upload Avatar': 'Avatár feltöltése', 'Save Profile': 'Profil mentése', 'GBE player name': 'GBE játékosnév', 'Epic player name': 'Epic játékosnév', 'Randomize': 'Véletlen',

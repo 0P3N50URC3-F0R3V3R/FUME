@@ -7,7 +7,7 @@ const artwork = require('../core/artwork');
 const { NOT_AUTH, err } = require('./_util');
 
 const METHODS = ['GET', 'POST', 'PUT', 'DELETE'];
-const ADMIN_PATH = /^(depots|news|users|settings|update|messages|attachments|broadcast|console)(\/[A-Za-z0-9_-]+){0,2}$/;
+const ADMIN_PATH = /^(depots|news|users|settings|update|messages|attachments|broadcast|console|uploadrules)(\/[A-Za-z0-9_-]+){0,2}$/;
 const REMOVE_IMAGE = /^depots\/[A-Za-z0-9_-]+\/images\/[a-z0-9]+$/;
 const IMAGE_TYPES = ['icon', 'cover', 'background', 'logo', 'banner', 'depth', ...SCREENSHOTS];
 const MAX_IMAGE = 20 * 1024 * 1024;

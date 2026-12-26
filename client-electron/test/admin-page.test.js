@@ -678,3 +678,18 @@ test('edit game: a server that does not know tools has the type locked, and says
     assert.equal('kind' in p.changes()[0][2], !locked);
   }
 });
+
+test('upload rules: one line per entry, saved and reset on the server', async () => {
+  const p = adminScript({ uploadrules: { success: true, folders: ['%SystemRoot%', 'D:\\Private'], only: ['%ProgramFiles%'], files: [] } });
+  await p.open('rules');
+  const box = (name) => p.find((n) => n.tag === 'textarea' && n.name === name)[0];
+  assert.equal(box('folders').value, '%SystemRoot%\nD:\\Private');
+  box('files').value = '*.key\n\n  pagefile.sys  ';
+  await p.buttons('Save rules')[0].onclick();
+  await p.buttons('Restore defaults')[0].onclick();
+  await p.settle();
+  assert.deepEqual(p.changes(), [
+    ['PUT', 'uploadrules', { folders: ['%SystemRoot%', 'D:\\Private'], only: ['%ProgramFiles%'], files: ['*.key', 'pagefile.sys'] }],
+    ['PUT', 'uploadrules', { reset: true }],
+  ]);
+});

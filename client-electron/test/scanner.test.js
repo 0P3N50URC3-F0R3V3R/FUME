@@ -16,7 +16,7 @@ fs.writeFileSync(RAR, 'x');
 fs.writeFileSync(path.join(FILES, 'game.tar'), 'x');
 test.after(() => fs.rmSync(FILES, { recursive: true, force: true }));
 
-const account = (who = { signedIn: true, role: 'admin' }) => ({ status: () => who });
+const account = (who = { signedIn: true, role: 'admin' }) => ({ status: () => who, call: async () => ({ status: 404 }) });
 
 function make(scanFn, extra = {}) {
   const events = [];
@@ -86,8 +86,10 @@ test('a second scan cancels the first', async () => {
   const p = pending();
   const { scanner, events } = make(p.scanFn);
   const first = scanner.start(RAR);
+  await waitFor(() => p.calls.length === 1);
   const second = scanner.start(RAR);
   assert.deepEqual(await first, { ok: false, error: 'Cancelled' });
+  await waitFor(() => p.calls.length === 2);
   assert.equal(p.calls[1].signal.aborted, false);
   p.calls[0].onProgress({ stage: 'reading' });
   assert.deepEqual(events, []);
@@ -99,6 +101,7 @@ test('a refused request leaves the running scan alone', async () => {
   const p = pending();
   const { scanner } = make(p.scanFn);
   const first = scanner.start(RAR);
+  await waitFor(() => p.calls.length === 1);
   await scanner.start('x.zip');
   assert.equal(p.calls[0].signal.aborted, false);
   p.calls[0].resolve(1);

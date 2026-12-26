@@ -63,7 +63,7 @@ public sealed class Uploader : IDisposable
     {
         public CancellationTokenSource Ctrl = new();
         public bool Running; public string? Work; public Dictionary<string, object?> State = [];
-        public string Mode = "resume", Source = ""; public Chunks.Folder? Found; public bool Publish;
+        public string Mode = "resume", Source = ""; public Chunks.Folder? Found; public bool Publish; public UploadRules.Rules Rules = UploadRules.None;
         public Task Finished = Task.CompletedTask;
     }
 
@@ -115,11 +115,11 @@ public sealed class Uploader : IDisposable
         }).ToArray()),
     };
 
-    static Chunks.Folder Inventory(string root, string emptyError)
+    static Chunks.Folder Inventory(string root, string emptyError, UploadRules.Rules rules)
     {
         var found = Chunks.ListFolder(root);
         if (found.Files.Count == 0) throw new IOException(emptyError);
-        var problem = ListProblem(found.Files, found.Dirs);
+        var problem = ListProblem(found.Files, found.Dirs) ?? UploadRules.FileProblem(found.Files.Select(f => f.Path), rules);
         if (problem != null) throw new IOException(problem);
         return found;
     }
@@ -313,7 +313,7 @@ public sealed class Uploader : IDisposable
         try
         {
             if (job.Found != null) await Send(job, job.Source, job.Found);
-            else { await UnpackArchive(job, job.Source); await Send(job, job.Work!, Inventory(job.Work!, "The archive has no files")); }
+            else { await UnpackArchive(job, job.Source); await Send(job, job.Work!, Inventory(job.Work!, "The archive has no files", job.Rules)); }
         }
         finally { if (job.Work != null) Discard(job.Work); }
         if (job.Mode == "check")
@@ -380,17 +380,21 @@ public sealed class Uploader : IDisposable
         string? Busy() { lock (gate) return jobs.TryGetValue(appid, out var known) && (known.Running || waiting.Contains(known)) ? known.Running ? "This game is already uploading" : "This game is already in the queue" : null; }
         if (Busy() is { } taken) return (false, taken);
         Chunks.Folder? found = null; long total = 0;
+        UploadRules.Rules rules;
+        try { rules = await UploadRules.Fetch(account); } catch (Exception e) { return (false, e.Message); }
+        if (UploadRules.SourceProblem(source, rules) is { } barred) return (false, barred);
         if (Directory.Exists(source))
         {
-            try { found = await Task.Run(() => Inventory(source, "The folder is empty")); total = Total(found.Files); } catch (Exception e) { return (false, e.Message); }
-            // Another start of the same game may have got in while the folder was read.
-            if (Busy() is { } raced) return (false, raced);
+            try { found = await Task.Run(() => Inventory(source, "The folder is empty", rules)); total = Total(found.Files); } catch (Exception e) { return (false, e.Message); }
         }
         else if (!File.Exists(source)) return (false, "The folder or file cannot be read");
         else if (!ArchiveExt.IsMatch(Path.GetExtension(source))) return (false, "Pick a folder or a .rar, .zip or .7z file");
         else if (new FileInfo(source).Length == 0) return (false, "The file is empty");
 
-        var job = new Job { Mode = mode, Source = source, Found = found, Publish = publish && mode != "check" };
+        // Another start of the same game may have got in while the rules and the folder were read.
+        if (Busy() is { } raced) return (false, raced);
+
+        var job = new Job { Mode = mode, Source = source, Rules = rules, Found = found, Publish = publish && mode != "check" };
         job.State = new()
         {
             ["appid"] = appid, ["filename"] = Path.GetFileName(Path.GetFullPath(source)), ["sent"] = 0L, ["total"] = total, ["stored"] = 0L, ["status"] = "queued", ["error"] = null,
@@ -592,6 +596,8 @@ public sealed class Scanner : IDisposable
         void Progress(string stage) { if (!ct.IsCancellationRequested) push("scan", new Dictionary<string, object?> { ["stage"] = stage }); }
         try
         {
+            if (UploadRules.SourceProblem(source, await UploadRules.Fetch(account)) is { } barred) return Refuse(barred);
+            ct.ThrowIfCancellationRequested();
             JsonObject scan;
             if (isFolder)
             {

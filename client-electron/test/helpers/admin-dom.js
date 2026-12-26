@@ -71,7 +71,7 @@ function adminScript(responses, fume = {}, localStorage = undefined) {
   const dom = adminDom();
   const { element, walk } = dom;
   const view = Object.assign(element('div'), { dataset: { server: 'http://s' } });
-  const tabs = ['overview', 'games', 'uploads', 'news', 'players', 'chat'].map((tab) => Object.assign(element('button'), { dataset: { tab } }));
+  const tabs = ['overview', 'games', 'uploads', 'news', 'players', 'chat', 'rules'].map((tab) => Object.assign(element('button'), { dataset: { tab } }));
   const pushes = {};
   const sent = [];
   const refuse = new Set();

@@ -114,6 +114,16 @@ function createServerAccount({ db, remote, secrets = null }) {
 
   const failure = (r) => ({ ok: false, error: !r ? 'Server is not reachable' : phpString(r.data.error) || `Server error ${r.status}` });
 
+  // Names this player has made or used on a server: their own account is never reported as taken,
+  // also while it waits for approval or after signing out.
+  const mineSetting = () => new Set(JSON.parse(settingGet(db, 'server_names', '') || '[]'));
+  function markMine(url, ...usernames) {
+    const names = mineSetting();
+    const local = db.prepare('SELECT username FROM users WHERE id = ?').get(localUserId())?.username;
+    for (const n of [...usernames, local]) if (n) names.add(`${url}|${n}`);
+    settingSet(db, 'server_names', JSON.stringify([...names]));
+  }
+
   async function signIn(username, password, { remember = false } = {}) {
     const localUser = localUserId();
     const url = remote.url();
@@ -121,6 +131,7 @@ function createServerAccount({ db, remote, secrets = null }) {
     if (!r || r.data.success !== true) return failure(r);
     // The server or the local user changed while the answer was on its way: that token is not ours to keep.
     if (url !== remote.url() || localUser !== localUserId()) return { ok: false, error: 'The server address changed. Try again.' };
+    markMine(url, username);
     save({ localUser, url, serverId: pinnedId(db, url) || '', token: phpString(r.data.token), username: phpString(r.data.user?.username), role: phpString(r.data.user?.role), ...(remember ? { password } : {}) });
     return { ok: true };
   }
@@ -128,9 +139,27 @@ function createServerAccount({ db, remote, secrets = null }) {
   async function register(username, password, options) {
     const r = await call('/api.php?action=register', { method: 'POST', json: { username, password }, fresh: true });
     if (!r || r.data.success !== true) return failure(r);
-    if (r.data.pending) return { ok: true, pending: true };
+    if (r.data.pending) {
+      markMine(remote.url(), username);
+      return { ok: true, pending: true };
+    }
     return signIn(username, password, options);
   }
+
+  // Only a clear yes counts: an unreachable or older server says nothing about the name.
+  // Answers are kept a while: a caller from outside the LAN may only ask a few times an hour.
+  const answers = new Map();
+  async function nameTaken(username, { cached = false } = {}) {
+    const key = `${remote.url()}|${username}`;
+    const known = answers.get(key);
+    if (cached && known && Date.now() - known.at < 10 * 60_000) return known.taken;
+    const r = await call('/api.php?action=username_check', { method: 'POST', json: { username }, fresh: true, timeout: 4000 });
+    if (r?.data.success !== true) return false;
+    answers.set(key, { taken: r.data.taken === true, at: Date.now() });
+    return r.data.taken === true;
+  }
+
+  const isMine = (username) => mineSetting().has(`${remote.url()}|${username}`);
 
   async function signOut() {
     if (!current()) return;
@@ -167,7 +196,7 @@ function createServerAccount({ db, remote, secrets = null }) {
 
   remote.setAuth?.(authHeaders, renew);
 
-  return { call, download, authHeaders, renew, signIn, register, signOut, refresh, status, list, switchTo };
+  return { call, download, authHeaders, renew, signIn, register, nameTaken, isMine, signOut, refresh, status, list, switchTo };
 }
 
 module.exports = { createServerAccount };

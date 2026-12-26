@@ -1018,8 +1018,31 @@
         });
     }
 
+    // ── Upload rules ──────────────────────────────────────────────────────────
+    function rules() {
+        return show(() => all('uploadrules'), ([r]) => {
+            const lists = [
+                ['folders', 'Blocked folders', 'These and everything inside them.'],
+                ['only', 'Blocked only as the picked folder', 'A game in a folder further down can still be uploaded.'],
+                ['files', 'Blocked file names', 'An upload that holds one is refused. * and ? are allowed.'],
+            ].map(([key, label, hint]) => ({ key, label, hint, box: area(key, (r[key] || []).join('\n'), 10) }));
+            const save = async (body) => {
+                if (!await api('PUT', 'uploadrules', body)) return;
+                window.fumeToast('Saved', 'success');
+                rules();
+            };
+            const lines = (box) => box.value.split('\n').map((x) => x.trim()).filter(Boolean);
+            return [card(null,
+                note('Checked on the computer that uploads. One per line; %VARIABLES% are that computer\'s, ?: means any drive. A drive root and the Windows folder are always refused.'),
+                ...lists.map((l) => field(l.label, l.box, l.hint)),
+                el('div', { className: 'fume-admin-bar' },
+                    button('Save rules', () => save(Object.fromEntries(lists.map((l) => [l.key, lines(l.box)]))), 'primary'),
+                    button('Restore defaults', () => confirm('Replace the lists with the defaults?') && save({ reset: true }))))];
+        });
+    }
+
     // ── Tabs ──────────────────────────────────────────────────────────────────
-    const tabs = { overview, games, uploads, news, players, chat };
+    const tabs = { overview, games, uploads, news, players, chat, rules };
     const tabButtons = [...document.querySelectorAll('#admin-tabs [data-tab]')];
     function openTab(name) {
         tabButtons.forEach((b) => b.classList.toggle('active', b.dataset.tab === name));

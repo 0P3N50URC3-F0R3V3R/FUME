@@ -80,11 +80,23 @@ public static class Routes
         // A server that wants a sign-in is no use without an account on it, so that one is made first: its rules apply.
         var account = c.Svc.Account; var remote = c.Svc.Remote;
         (bool ok, string? error, bool pending)? onServer = null;
-        if (first && url != "" && values["mode"] != "read_only" && account != null && remote != null)
+        var server = first ? (values["mode"] == "read_only" ? "" : url) : (ReadOnly.On(c.Db) ? "" : c.Db.Get("server_url", ""));
+        var existing = false;
+        if (server != "" && account != null && remote != null)
         {
-            c.Db.Set("server_url", url);
-            remote.SetUrl(url);
-            if (await remote.DemandsSignIn())
+            if (first)
+            {
+                c.Db.Set("server_url", url);
+                remote.SetUrl(url);
+            }
+            // The name is taken on the server: its password makes this the same player, anything else needs another name.
+            if (await account.NameTaken(username))
+            {
+                var (ok, error) = await account.SignIn(username, password);
+                if (!ok) return Again(error == "Invalid credentials" ? "This name is taken on the server. Enter its password to use that account, or choose another name." : error ?? "Server is not reachable");
+                existing = true;
+            }
+            else if (first && await remote.DemandsSignIn())
             {
                 onServer = await account.Register(username, password);
                 if (!onServer.Value.ok) return Again(onServer.Value.error ?? "Registration failed.");
@@ -103,6 +115,12 @@ public static class Routes
             c.Db.Set("language", hu ? "hungarian" : "english");
             c.Db.Set("ui_language", hu ? "hu" : "en");
             if (values["download_path"].Trim() != "") c.Db.Set("download_path", values["download_path"].Trim());
+        }
+        // Signed in again for the same reason as below: the local user is new.
+        if (existing)
+        {
+            await account!.SignIn(username, password);
+            if (c.Svc.Profile != null) await c.Svc.Profile.Sync(restore: true, adopt: true);
         }
         if (onServer is { pending: true }) return Result.Redirect("/?page=admin&pending=1");
         // The sign-in belongs to a local user, who did not exist a moment ago.
@@ -153,8 +171,8 @@ public static class Routes
         "player" => PagesChat.Player(c.Db, c.User, c.Query.GetValueOrDefault("sid", "")),
         "community" => PagesProfile.Community(c.Db),
         "players" => PagesProfile.Players(),
-        "profile" => PagesProfile.Profile(c.Db, c.User),
-        "settings" => PagesSettings.Body(c.Svc, c.Db),
+        "profile" => PagesSettings.Body(c.Svc, c.Db, c.User, "profile"),
+        "settings" => PagesSettings.Body(c.Svc, c.Db, c.User, c.Query.GetValueOrDefault("tab")),
         "admin" => await PagesAdmin.Body(c.Svc, c.User, c.Query.GetValueOrDefault("pending") == "1"),
         "game" => GamePage.Body(c.Query.GetValueOrDefault("appid", "").Trim()),
         _ => null,

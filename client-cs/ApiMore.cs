@@ -243,6 +243,13 @@ public static class ApiChat
                 if (pending) o["pending"] = true;
                 return o;
             }
+            if (c.Method == "GET" && c.Query.GetValueOrDefault("check") == "name")
+            {
+                // Is the local username someone's account on a server this player has never signed in to?
+                var at = account.GetStatus(); var name = c.User.S("username");
+                if (at.Url == "" || at.SignedIn || ReadOnly.On(c.Db) || account.IsMine(name) || account.List().Any(x => (string?)x["url"] == at.Url)) return Result.OfJson(new { success = true, taken = false });
+                return Result.OfJson(new { success = true, taken = await account.NameTaken(name, cached: true), url = at.Url, name });
+            }
             if (c.Method == "GET") { await account.Refresh(); return Result.OfJson(Reply()); }
             if (c.Method != "POST") return Err(405, "Method not allowed");
             var action = c.Field("action");

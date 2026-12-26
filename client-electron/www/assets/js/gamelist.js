@@ -292,6 +292,53 @@
         return [...new Set(allGames.map(g => (g.category || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
     }
 
+    // ── Per-game emulator overrides ──
+    const LANGUAGES = ['english', 'german', 'french', 'spanish', 'russian', 'schinese', 'tchinese', 'japanese', 'koreana', 'polish',
+        'portuguese', 'italian', 'dutch', 'hungarian', 'czech', 'danish', 'finnish', 'norwegian', 'swedish', 'romanian', 'turkish'];
+    // [setting, label, kind]; kind: 'flag' (on/off), 'language', 'text', 'number' or 'lines'
+    const OVERRIDES = [
+        ['Persona', [
+            ['gbe_name', 'GBE player name', 'text'], ['epic_name', 'Epic player name', 'text'], ['steam_id', 'Steam ID', 'text'],
+            ['emu_epic_id', 'Epic account ID (EpicId)', 'text'], ['emu_epic_uid', 'Epic product user ID (ProductUserId)', 'text'],
+            ['language', 'Language', 'language'],
+        ]],
+        ['Network', [
+            ['gbe_listen_port', 'GBE Listen Port', 'number'], ['gbe_offline', 'Offline Mode', 'flag'],
+            ['gbe_disable_networking', 'Disable GBE Networking', 'flag'], ['gbe_disable_lobby_creation', 'Disable Lobby Creation', 'flag'],
+            ['gbe_disable_lan_only', 'Disable LAN-Only Restriction', 'flag'], ['vpn_ips', 'VPN / Custom Broadcast IPs (one per line)', 'lines'],
+        ]],
+        ['General', [
+            ['gbe_enable_account_avatar', 'Enable Account Avatar', 'flag'], ['gbe_new_app_ticket', 'New App Ticket', 'flag'],
+            ['gbe_gc_token', 'Game Coordinator Token', 'flag'], ['gbe_record_playtime', 'Record Playtime', 'flag'],
+            ['gbe_enable_voice_chat', 'Enable Experimental Voice Chat', 'flag'],
+        ]],
+        ['Overlay', [
+            ['gbe_disable_overlay', 'Disable Overlay', 'flag'], ['gbe_overlay_hook_delay', 'Hook Delay (seconds)', 'number'],
+            ['gbe_overlay_achievement_notif', 'Show Achievement Notifications', 'flag'], ['gbe_overlay_friend_notif', 'Show Friend Notifications', 'flag'],
+            ['gbe_show_console', 'Show GBE Console Window', 'flag'],
+        ]],
+    ];
+
+    function overrideField([key, label, kind], own, globals) {
+        const esc = window.fumeEscape;
+        const value = own[key] ?? '';
+        const global = String(globals[key] ?? '');
+        const options = (list, first) => [['', first], ...list]
+            .map(([v, text]) => `<option value="${v}" ${value === v ? 'selected' : ''}>${text}</option>`).join('');
+        let control;
+        if (kind === 'flag') control = `<select data-override="${key}" class="fume-select" style="max-width:220px">${options([['1', 'On'], ['0', 'Off']], 'Global (' + (global === '1' ? 'On' : 'Off') + ')')}</select>`;
+        else if (kind === 'language') control = `<select data-override="${key}" class="fume-select" style="max-width:220px">${options(LANGUAGES.map(l => [l, l]), 'Global (' + esc(global) + ')')}</select>`;
+        else if (kind === 'lines') control = `<textarea data-override="${key}" class="fume-input" rows="3" placeholder="${esc(global)}">${esc(value)}</textarea>`;
+        else control = `<input type="${kind}" data-override="${key}" class="fume-input" value="${esc(value)}" placeholder="${esc(global)}">`;
+        return `<div class="fume-form-row"><label class="fume-label">${label}</label>${control}</div>`;
+    }
+
+    // A group with something set starts open.
+    const overrideFields = (own, globals) => OVERRIDES.map(([title, fields]) =>
+        `<details ${fields.some(([key]) => key in own) ? 'open' : ''}><summary style="cursor:pointer;padding:6px 0">${title}</summary>
+            ${fields.map(f => overrideField(f, own, globals)).join('')}
+        </details>`).join('');
+
     // ── Per-game Properties modal ──────────────────────────────────────────
     async function openProperties(g) {
         if (!g) return;
@@ -319,11 +366,13 @@
         modal.onclick = e => { if (e.target === modal) modal.style.display = 'none'; };
 
         // Fetch server settings for this game
-        let local = null, launchOptions = [], identity = null;
+        let local = null, launchOptions = [], identity = null, own = {}, globals = {};
         try {
             const r = await fetch('/api/game_settings.php?appid=' + encodeURIComponent(g.appid));
             const j = await r.json();
             local = j.local  || null;
+            own = j.overrides || {};
+            globals = j.globals || {};
             launchOptions = j.launch_options || [];
         } catch {}
         try {
@@ -339,9 +388,6 @@
         const selectedPreset = local ? (local.launch_preset || '') : '';
         const extraArgs      = local ? (local.extra_args || '')    : '';
         const dlcEnabled     = local ? JSON.parse(local.dlc_enabled_json || '{}') : {};
-        const portOverride   = local ? (local.gbe_listen_port || 0) : 0;
-        const offlineOvr     = local ? (local.gbe_offline || 0)     : 0;
-        const overlayOvr     = local ? (local.disable_overlay ?? -1): -1;
 
         const dlcHtml = '<p style="color:var(--text-muted);font-size:12px">DLC is configured inside the game\'s GBE steam_settings (achievements.json / DLC.json).</p>';
 
@@ -385,29 +431,15 @@
                 </div>
 
                 <div class="fume-card mb-0">
-                    <div class="fume-card-title">GBE Overrides (leave default to use global settings)</div>
-                    <div class="fume-form-row">
-                        <label class="fume-label">Listen Port (0 = use global)</label>
-                        <input type="number" id="prop-port" class="fume-input" value="${portOverride}" min="0" max="65535" style="max-width:120px">
-                    </div>
-                    <div class="fume-form-row">
-                        <label class="fume-label">
-                            <input type="checkbox" id="prop-offline" ${offlineOvr?'checked':''}> GBE Offline Mode
-                        </label>
-                    </div>
-                    <div class="fume-form-row">
-                        <label class="fume-label">Overlay</label>
-                        <select id="prop-overlay" class="fume-select" style="max-width:220px">
-                            <option value="-1" ${overlayOvr==-1?'selected':''}>Use global setting</option>
-                            <option value="1"  ${overlayOvr==1 ?'selected':''}>Enable overlay</option>
-                            <option value="0"  ${overlayOvr==0 ?'selected':''}>Disable overlay</option>
-                        </select>
-                    </div>
+                    <div class="fume-card-title">Emulator settings for this game</div>
+                    <p style="color:var(--text-muted);font-size:12px">A field left on "Global" or empty follows Settings and your profile.</p>
+                    ${overrideFields(own, globals)}
                 </div>
 
                 ${identity ? `
                 <div class="fume-card mb-0">
                     <div class="fume-card-title">Epic emulator IDs</div>
+                    <p style="color:var(--text-muted);font-size:12px">IDs set in your profile, or for this game under Persona above, are used instead of these.</p>
                     <div class="fume-form-row">
                         <label class="fume-label">EpicId</label>
                         <input type="text" id="prop-epic-id" class="fume-input" maxlength="32" spellcheck="false" value="${window.fumeEscape(identity.epic_id)}">
@@ -465,10 +497,11 @@
                 launch_preset:   document.getElementById('prop-preset').value,
                 extra_args:      document.getElementById('prop-extra-args').value.trim(),
                 dlc_enabled:     dlcResult,
-                gbe_listen_port: parseInt(document.getElementById('prop-port').value, 10) || 0,
-                gbe_offline:     document.getElementById('prop-offline').checked ? 1 : 0,
-                disable_overlay: parseInt(document.getElementById('prop-overlay').value, 10),
+                overrides: Object.fromEntries([...modal.querySelectorAll('[data-override]')]
+                    .map(f => [f.dataset.override, f.value.trim()]).filter(([, v]) => v !== '')),
             };
+            if ((payload.overrides.steam_id || '') !== (own.steam_id || '')
+                && !confirm('Changing the Steam ID: saves tied to the old ID may not be picked up. Continue?')) return;
             const ids = identity && { appid: g.appid, epic_id: epicInput.value.trim(), epic_product_id: productInput.value.trim() };
             const idsChanged = ids && (ids.epic_id !== identity.epic_id || ids.epic_product_id !== identity.epic_product_id);
             if (idsChanged && ![ids.epic_id, ids.epic_product_id].every(v => /^[0-9a-f]{32}$/i.test(v))) return window.fumeToast('Epic IDs must be 32 hexadecimal characters', 'error');

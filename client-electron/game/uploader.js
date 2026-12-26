@@ -9,6 +9,7 @@ const { emitPush } = require('../core/push');
 const { removeTree } = require('../core/saferemove');
 const { extract, listEntries } = require('./archive');
 const { CHUNK_SIZE, MAX_FILES, MAX_LIST_BYTES, listFolder, packChunk, chunkLength, checkList } = require('./chunks');
+const { fetchRules, sourceProblem, fileProblem } = require('./uploadrules');
 
 const ARCHIVE = /^\.(rar|zip|7z)$/i;
 const REQUEST_TIMEOUT_MS = 10 * 60_000;
@@ -43,10 +44,10 @@ function listProblem(files, dirs) {
   return bytes > MAX_LIST_BYTES ? `The file list of this game is larger than ${MAX_LIST_BYTES / 1024 ** 2} MiB` : null;
 }
 
-async function inventory(root, emptyError, signal) {
+async function inventory(root, emptyError, rules, signal) {
   const found = await listFolder(root, { signal });
   if (!found.files.length) throw new Error(emptyError);
-  const problem = listProblem(found.files, found.dirs);
+  const problem = listProblem(found.files, found.dirs) ?? fileProblem(found.files, rules);
   if (problem) throw new Error(problem);
   return found;
 }
@@ -266,7 +267,7 @@ function createUploader({ account, push = null, unrarPath, tmpDir, parallel = 3,
       if (found) await send(job, source, found);
       else {
         await unpackArchive(job, source);
-        await send(job, job.work, await inventory(job.work, 'The archive has no files', job.ctrl.signal));
+        await send(job, job.work, await inventory(job.work, 'The archive has no files', job.rules, job.ctrl.signal));
       }
     } finally {
       if (job.work) discard(job.work);
@@ -334,19 +335,28 @@ function createUploader({ account, push = null, unrarPath, tmpDir, parallel = 3,
     } catch {
       return refuse('The folder or file cannot be read');
     }
+    let rules;
+    try {
+      rules = await fetchRules(account);
+    } catch (e) {
+      return refuse(e.message);
+    }
+    const barred = sourceProblem(source, rules);
+    if (barred) return refuse(barred);
     let found = null;
     if (stat.isDirectory()) {
       try {
-        found = await inventory(source, 'The folder is empty');
+        found = await inventory(source, 'The folder is empty', rules);
       } catch (e) {
         return refuse(e.message);
       }
-      // Another start of the same game may have got in while the folder was read.
-      const raced = busy();
-      if (raced) return raced;
     } else if (!stat.isFile()) return refuse('The folder or file cannot be read');
     else if (!ARCHIVE.test(path.extname(source))) return refuse('Pick a folder or a .rar, .zip or .7z file');
     else if (stat.size === 0) return refuse('The file is empty');
+
+    // Another start of the same game may have got in while the rules and the folder were read.
+    const raced = busy();
+    if (raced) return raced;
 
     const queued = [...jobs.values()].some((j) => j.running);
     const state = {
@@ -359,7 +369,7 @@ function createUploader({ account, push = null, unrarPath, tmpDir, parallel = 3,
       error: null,
       ...(publish && mode !== 'check' ? { publish: true } : {}),
     };
-    const job = { ctrl: new AbortController(), running: false, work: null, state, mode, source, found, publish: !!state.publish, finished: Promise.resolve() };
+    const job = { ctrl: new AbortController(), running: false, work: null, state, mode, source, found, rules, publish: !!state.publish, finished: Promise.resolve() };
     jobs.delete(appid);
     jobs.set(appid, job);
     if (queued) {

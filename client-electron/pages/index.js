@@ -6,7 +6,7 @@ module.exports = {
   library: require('./library').render,
   game: require('./game').render,
   store: require('./store').render,
-  profile: require('./profile').render,
+  profile: (ctx) => require('./settings_page').render(ctx, 'profile'),
   settings: require('./settings_page').render,
   logs: require('./logs').render,
   console: require('./console').render,

@@ -100,7 +100,7 @@ test('first start outside the LAN: a new account is made on the server too and w
     assert.match(page, /Account created\. An admin has to approve it before you can sign in\./);
     const taken = client({ url: '' });
     const again = await (await setup(taken, { server_url: server.url })).text();
-    assert.match(again, /class="error">[^<]*taken/i);
+    assert.match(again, /class="error">Account pending approval/);
     assert.equal(localUsers(taken), 0);
     taken.stop();
   } finally {
@@ -138,7 +138,7 @@ test('an address typed with backslashes is taken as the slashes meant', async ()
   const login = client({ url: '', outside: false });
   const settings = client({ url: '', outside: false });
   try {
-    assert.equal((await setup(reg, { server_url: typed })).status, 302);
+    assert.equal((await setup(reg, { server_url: typed, username: 'typist' })).status, 302);
     assert.equal(settingGet(reg.db, 'server_url', ''), server.url);
     assert.equal((await login.call('POST', '/?page=login', { server_url: typed, username: 'owner', password: 'ownerpass' })).status, 302);
     assert.equal(settingGet(login.db, 'server_url', ''), server.url);
@@ -151,5 +151,53 @@ test('an address typed with backslashes is taken as the slashes meant', async ()
     reg.stop();
     login.stop();
     settings.stop();
+  }
+});
+
+test('setup with a name the server already has needs its password, and then signs in as that account', async () => {
+  const c = client({ outside: false, url: '' });
+  try {
+    const refused = await (await setup(c, { username: 'owner', server_url: server.url })).text();
+    assert.match(refused, /taken on the server/);
+    assert.equal(localUsers(c), 0);
+    const made = await c.call('POST', '/?page=register', { username: 'owner', password: 'ownerpass', confirm: 'ownerpass', language: 'english', mode: 'full', server_url: server.url });
+    assert.equal(made.status, 302);
+    assert.equal(localUsers(c), 1);
+    assert.equal(c.account.status().username, 'owner');
+  } finally {
+    c.stop();
+  }
+});
+
+test('a server added later warns about a taken name until this player signs in there', async () => {
+  const c = client({ outside: false, url: '' });
+  signedInLocally(c);
+  c.db.prepare("UPDATE users SET username = 'owner'").run();
+  const check = async () => (await c.call('GET', '/api/server_account.php?check=name')).json();
+  try {
+    assert.deepEqual(await check(), { success: true, taken: false });
+    settingSet(c.db, 'server_url', server.url);
+    c.remote.setUrl(server.url);
+    assert.deepEqual(await check(), { success: true, taken: true, url: server.url, name: 'owner' });
+    c.db.prepare("UPDATE users SET username = 'somebody'").run();
+    assert.equal((await check()).taken, false);
+    c.db.prepare("UPDATE users SET username = 'owner'").run();
+    await c.account.signIn('owner', 'ownerpass');
+    assert.equal((await check()).taken, false);
+    await c.account.signOut();
+    assert.equal((await check()).taken, false);
+  } finally {
+    c.stop();
+  }
+});
+
+test('an account waiting for approval is this player\'s own, not a taken name', async () => {
+  const c = client({ url: '' });
+  try {
+    const made = await setup(c, { username: 'waiting', server_url: server.url });
+    assert.match(made.headers.get('location'), /page=admin&pending=1$/);
+    assert.deepEqual(await (await c.call('GET', '/api/server_account.php?check=name')).json(), { success: true, taken: false });
+  } finally {
+    c.stop();
   }
 });

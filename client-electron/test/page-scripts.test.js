@@ -199,3 +199,44 @@ test('console: the echo masks the password after a quoted name', async () => {
   const { printed } = await consoleLine('remote passwd "John Doe" secret pass', () => ({ success: true, output: 'ok' }));
   assert.equal(printed[0], '> remote passwd "John Doe" ***');
 });
+
+const signedAs = (role) => ({ '/api/server_account.php': { success: true, signedIn: !!role, role }, '/api/admin.php': { success: true, output: 'done' } });
+const relayed = (calls) => calls.filter((c) => c.url === '/api/admin.php').map((c) => c.body.body.line);
+
+test('console: an admin runs a server command without remote', async () => {
+  const r = await said('depth all force', signedAs('admin'));
+  assert.deepEqual(relayed(r.calls), ['depth all force']);
+  assert.deepEqual(r.out, ['done']);
+});
+
+test('console: a player and a signed-out user get no server commands', async () => {
+  for (const role of ['user', null]) {
+    const r = await said('depth all', signedAs(role));
+    assert.deepEqual(relayed(r.calls), []);
+    assert.deepEqual(r.out, ['Unknown command: depth (type "help")']);
+  }
+});
+
+test('console: stopping the server needs remote', async () => {
+  for (const line of ['stop yes', 'exit']) {
+    const r = await said(line, signedAs('admin'));
+    assert.deepEqual(relayed(r.calls), []);
+    assert.match(r.out[0], /^This stops the server\. Type: remote stop/);
+  }
+});
+
+test('console: help adds the server commands for an admin only', async () => {
+  const admin = await said('help', signedAs('admin'));
+  assert.deepEqual(relayed(admin.calls), ['help']);
+  assert.equal(admin.out.at(-1), 'done');
+  const player = await said('help', signedAs('user'));
+  assert.deepEqual(relayed(player.calls), []);
+  assert.ok(!player.out.some((l) => l.startsWith('Server commands')));
+});
+
+test('console: a bare passwd or admin line is echoed with ***', async () => {
+  for (const word of ['passwd', 'admin']) {
+    const { printed } = await consoleLine(`${word} bob secret`, by(signedAs('admin')));
+    assert.equal(printed[0], `> ${word} bob ***`);
+  }
+});

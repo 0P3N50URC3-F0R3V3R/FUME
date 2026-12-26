@@ -9,7 +9,8 @@ public static class PagesAdmin
     static string E(object? s) => H.E(s);
     static readonly (string id, string label, string icon)[] Tabs =
     [("overview", "Overview", "bi-speedometer2"), ("games", "Games", "bi-archive"), ("uploads", "Uploads", "bi-cloud-upload"),
-     ("news", "News", "bi-newspaper"), ("players", "Players", "bi-people"), ("chat", "Chat", "bi-chat-dots")];
+     ("news", "News", "bi-newspaper"), ("players", "Players", "bi-people"), ("chat", "Chat", "bi-chat-dots"),
+     ("rules", "Upload rules", "bi-shield-x")];
 
     static string Header(string title, string extra = "") => $"<div class=\"fume-page-header\">\n    <h2>{E(title)}</h2>\n    <div class=\"fume-page-tools\">{extra}</div>\n</div>\n";
 
@@ -41,7 +42,7 @@ public static class PagesAdmin
         var account = svc.Account;
         if (account != null) await account.Refresh();
         var s = account?.GetStatus();
-        if (s == null || s.Url == "") return Header("Server account") + "<div class=\"fume-card\"><p>No server is set. Enter its address on the <a href=\"/?page=settings\">Settings</a> page.</p></div>\n";
+        if (s == null || s.Url == "") return Header("Server account") + "<div class=\"fume-card\"><p>No server is set. Enter its address on the <a href=\"/?page=settings&tab=general\">Settings</a> page.</p></div>\n";
         if (!s.SignedIn) return SignInForm(s.Url, user?.SN("username") ?? "", pending);
         if (s.Role != "admin") return Header("Server account", SignedInAs(s)) + "<div class=\"fume-card\"><p>You are signed in as a player. Ask a server admin for admin rights to manage games, news and players.</p></div>\n";
         var tabs = string.Concat(Tabs.Select(t => $"<button class=\"fume-btn\" data-tab=\"{t.id}\"><i class=\"bi {t.icon}\"></i> {t.label}</button>"));
@@ -51,7 +52,7 @@ public static class PagesAdmin
     // ── APIs ──
 
     static readonly string[] Methods = ["GET", "POST", "PUT", "DELETE"];
-    static readonly Regex AdminPath = new(@"^(depots|news|users|settings|update|messages|attachments|broadcast|console)(/[A-Za-z0-9_-]+){0,2}$");
+    static readonly Regex AdminPath = new(@"^(depots|news|users|settings|update|messages|attachments|broadcast|console|uploadrules)(/[A-Za-z0-9_-]+){0,2}$");
     static readonly Regex RemoveImage = new(@"^depots/[A-Za-z0-9_-]+/images/[a-z0-9]+$");
     static readonly string[] ImageTypes = ["icon", "cover", "background", "logo", "banner", "depth", .. GameUtil.Screenshots];
     const long MaxImage = 20 * 1024 * 1024;

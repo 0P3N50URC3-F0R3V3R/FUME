@@ -14,8 +14,15 @@ public static class PagesSettings
         "portuguese", "italian", "dutch", "hungarian", "czech", "danish", "finnish", "norwegian", "swedish", "romanian", "turkish",
     ];
 
-    public static string Body(Services svc, Db db)
+    static readonly (string id, string label, string icon)[] Tabs =
+    [("profile", "Profile", "bi-person"), ("emulator", "Emulator", "bi-controller"), ("network", "Network", "bi-wifi"),
+     ("general", "General", "bi-gear"), ("updates", "Updates", "bi-arrow-repeat")];
+
+    public static string Body(Services svc, Db db, Row? user, string? tab = null)
     {
+        var active = Tabs.Any(t => t.id == tab) ? tab : "profile";
+        var nav = string.Concat(Tabs.Select(t => $"<button type=\"button\" data-tab=\"{t.id}\"><i class=\"bi {t.icon}\"></i> {t.label}</button>"));
+        var (profilePanes, profileScript) = PagesProfile.ProfileParts(db, user);
         string S(string key, string def = "") => db.Get(key, def);
         string Sel(string key, string def, string value, string attr) => S(key, def) == value ? attr : "";
         var hotkey = S("fume_overlay_hotkey", "F9");
@@ -59,9 +66,15 @@ public static class PagesSettings
     <h2>Settings</h2>
 </div>
 
-{{identity}}<form id="settings-form">
+{{identity}}<div class="fume-settings" id="fume-settings" data-active="{{active}}">
+<nav class="fume-settings-nav">
+    {{nav}}
+</nav>
+<div class="fume-settings-body">
+{{profilePanes}}
+<form id="settings-form">
 
-<div class="fume-card mb-2">
+<div class="fume-card mb-2" data-pane="general">
     <div class="fume-card-title">General</div>
     <div class="fume-form-row">
         <label class="fume-label">Server URL</label>
@@ -108,10 +121,21 @@ public static class PagesSettings
         <!-- fume-discover:end -->
     </div>
     <div class="fume-form-row">
-        <label class="fume-label">Language</label>
-        <select name="language" class="fume-select">
-            {{langOpts}}
+        <label class="fume-label">Start page</label>
+        <select name="start_page" class="fume-select" style="max-width:260px;">
+            <option value="library"   {{Sel("start_page","library","library","selected")}}>Library</option>
+            <option value="store"     {{Sel("start_page","library","store","selected")}}>Black Market</option>
+            <option value="community" {{Sel("start_page","library","community","selected")}}>Community</option>
+            <option value="friends"   {{Sel("start_page","library","friends","selected")}}>Friends</option>
+            <option value="chat"      {{Sel("start_page","library","chat","selected")}}>Chat</option>
+            <option value="downloads" {{Sel("start_page","library","downloads","selected")}}>Downloads</option>
         </select>
+        <small class="text-muted-2">The page shown when FUME opens and after signing in.</small>
+    </div>
+    <div class="fume-form-row">
+        <label class="fume-label">Log files to keep</label>
+        <input type="number" name="log_max_files" class="fume-input" min="1" max="100" style="max-width:100px" value="{{S("log_max_files","10")}}">
+        <small class="text-muted-2">The oldest log files are deleted at start.</small>
     </div>
     <div class="fume-form-row">
         <label class="fume-label">
@@ -152,7 +176,7 @@ public static class PagesSettings
     <!-- fume-maint:end -->
 </div>
 
-<div class="fume-card mb-2" style="margin-top:14px;">
+<div class="fume-card mb-2" style="margin-top:14px;" data-pane="general">
     <div class="fume-card-title">Downloads</div>
     <!-- fume-locations:start -->
     <div class="fume-form-row">
@@ -211,7 +235,7 @@ public static class PagesSettings
     <!-- fume-locations:end -->
 </div>
 
-<div class="fume-card mb-2" style="margin-top:14px;">
+<div class="fume-card mb-2" style="margin-top:14px;" data-pane="network">
     <div class="fume-card-title">LAN Discovery</div>
     <div class="fume-form-row">
         <label class="fume-label">Beacon Port</label>
@@ -223,9 +247,15 @@ public static class PagesSettings
     </div>
 </div>
 
-<div class="fume-card mb-2" style="margin-top:14px;">
+<div class="fume-card mb-2" style="margin-top:14px;" data-pane="emulator">
     <div class="fume-card-title">Goldberg Emulator — Global Defaults</div>
     <small class="text-muted-2" style="display:block;margin-bottom:10px;">These apply to all games. Per-game overrides can be set via Library → right-click → Properties.</small>
+    <div class="fume-form-row">
+        <label class="fume-label">Language</label>
+        <select name="language" class="fume-select">
+            {{langOpts}}
+        </select>
+    </div>
 
     <div class="fume-card-subtitle" style="margin-top:8px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--text-secondary);">Network</div>
     <div class="fume-form-row">
@@ -341,7 +371,7 @@ public static class PagesSettings
 </div>
 
 <!-- fume-save-sync:start -->
-<div class="fume-card mb-2" style="margin-top:14px;">
+<div class="fume-card mb-2" style="margin-top:14px;" data-pane="general">
     <div class="fume-card-title">Game Saves</div>
     <div class="fume-form-row">
         <label class="fume-label">Back up saves after playing</label>
@@ -357,20 +387,8 @@ public static class PagesSettings
 <!-- fume-save-sync:end -->
 
 <!-- fume-cover3d:start -->
-<div class="fume-card mb-2" style="margin-top:14px;">
+<div class="fume-card mb-2" style="margin-top:14px;" data-pane="profile">
     <div class="fume-card-title">Appearance</div>
-    <div class="fume-form-row">
-        <label class="fume-label">Start page</label>
-        <select name="start_page" class="fume-select" style="max-width:260px;">
-            <option value="library"   {{Sel("start_page","library","library","selected")}}>Library</option>
-            <option value="store"     {{Sel("start_page","library","store","selected")}}>Black Market</option>
-            <option value="community" {{Sel("start_page","library","community","selected")}}>Community</option>
-            <option value="friends"   {{Sel("start_page","library","friends","selected")}}>Friends</option>
-            <option value="chat"      {{Sel("start_page","library","chat","selected")}}>Chat</option>
-            <option value="downloads" {{Sel("start_page","library","downloads","selected")}}>Downloads</option>
-        </select>
-        <small class="text-muted-2">The page shown when FUME opens and after signing in.</small>
-    </div>
     <div class="fume-form-row">
         <label class="fume-label">
             <input type="hidden" name="cover_3d" value="0">
@@ -387,16 +405,11 @@ public static class PagesSettings
             Keep 3D and fade effects when Windows animations are off
         </label>
     </div>
-    <div class="fume-form-row">
-        <label class="fume-label">Log files to keep</label>
-        <input type="number" name="log_max_files" class="fume-input" min="1" max="100" style="max-width:100px" value="{{S("log_max_files","10")}}">
-        <small class="text-muted-2">The oldest log files are deleted at start.</small>
-    </div>
 </div>
 <!-- fume-cover3d:end -->
 
 <!-- fume-notif-sound:start -->
-<div class="fume-card mb-2" style="margin-top:14px;">
+<div class="fume-card mb-2" style="margin-top:14px;" data-pane="profile">
     <div class="fume-card-title">Notifications</div>
     <div class="fume-form-row">
         <label class="fume-label">
@@ -409,7 +422,7 @@ public static class PagesSettings
 <!-- fume-notif-sound:end -->
 
 <!-- fume-updates:start -->
-<div class="fume-card mb-2" style="margin-top:14px;" id="fume-updates">
+<div class="fume-card mb-2" style="margin-top:14px;" id="fume-updates" data-pane="updates">
     <div class="fume-card-title">Updates</div>
     <div class="fume-form-row">
         <label class="fume-label">Installed version</label>
@@ -440,7 +453,7 @@ public static class PagesSettings
 </div>
 <!-- fume-updates:end -->
 
-<div class="fume-card mb-2" style="margin-top:14px;">
+<div class="fume-card mb-2" style="margin-top:14px;" data-pane="general">
     <div class="fume-card-title">Window Behavior</div>
     <div class="fume-form-row">
         <label class="fume-label">When pressing Close (✕)</label>
@@ -479,7 +492,7 @@ document.getElementById('btn-reset-client').addEventListener('click', () => wind
     <!-- fume-maint:end -->
 </div>
 
-<div class="fume-card mb-2" style="margin-top:14px;">
+<div class="fume-card mb-2" style="margin-top:14px;" data-pane="general">
     <div class="fume-card-title">FUME Overlay</div>
     <small class="text-muted-2" style="display:block;margin-bottom:10px;">Global hotkey to show/hide FUME on top of any running game. Works in borderless windowed and most fullscreen games.</small>
     <div class="fume-form-row">
@@ -505,7 +518,7 @@ document.getElementById('btn-reset-client').addEventListener('click', () => wind
     </script>
 </div>
 
-<div class="fume-card mb-2" style="margin-top:14px;">
+<div class="fume-card mb-2" style="margin-top:14px;" data-pane="emulator">
     <div class="fume-card-title">Account / Personas</div>
     <table class="fume-table">
         <thead>
@@ -522,7 +535,10 @@ document.getElementById('btn-reset-client').addEventListener('click', () => wind
     <button type="submit" class="fume-btn primary"><i class="bi bi-save"></i> Save Settings</button>
 </div>
 </form>
+</div>
+</div>
 
+{{profileScript}}
 <script nonce="{{N}}">
 document.getElementById('settings-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -537,6 +553,8 @@ document.getElementById('settings-form').addEventListener('submit', async (e) =>
         });
         const j = await r.json();
         window.fumeToast(j.success ? 'Settings saved' : (j.error || 'Failed'), j.success ? 'success' : 'error');
+        if (j.success) window.fumeSettingsSaved?.('settings-form');
+        if (j.success) window.fumeCheckName?.();
         if (j.success && data.server_url && window.fumeNotifyServerUrlChanged) {
             window.fumeNotifyServerUrlChanged(data.server_url);
         }

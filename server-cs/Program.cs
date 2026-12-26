@@ -498,9 +498,10 @@ public sealed class FumeApp
     UdpClient? udp;
     readonly CancellationTokenSource cts = new();
 
-    readonly Dictionary<string, RateLimiter> authLimits = new() { ["login"] = new(30, 60_000), ["register"] = new(30, 60_000) };
+    readonly Dictionary<string, RateLimiter> authLimits = new() { ["login"] = new(30, 60_000), ["register"] = new(30, 60_000), ["name"] = new(30, 60_000) };
     readonly LoginGuard loginGuard = new();
     // Each registration from outside waits for an admin, so an outsider gets few.
+    readonly RateLimiter outsideNameChecks = new(20, 60 * 60_000);
     readonly RateLimiter outsideRegistrations = new(5, 60 * 60_000), imageLimit = new(600, 60_000);
     readonly RateLimiter chatLimit = new(120, 60_000), attachLimit = new(20, 60_000), savesLimit = new(120, 60_000);
 
@@ -1044,7 +1045,7 @@ public sealed class FumeApp
         if (action.Length == 0) action = J.AsString(J.Get(body, "action")) ?? "";
         var ip = Ip(c);
 
-        if (action is not ("ping" or "login" or "register" or "session" or "logout") && !Trusted(c) && SessionOf(c) == null)
+        if (action is not ("ping" or "login" or "register" or "username_check" or "session" or "logout") && !Trusted(c) && SessionOf(c) == null)
         {
             await Fail(c, 401, "Sign in required");
             return;
@@ -1193,6 +1194,17 @@ public sealed class FumeApp
                 var result = action == "login" ? await Users.Login(body, ip) : await Users.Register(body, local);
                 if (action == "login" && result.TryGetValue("error", out var err) && (string?)err == "Invalid credentials") loginGuard.Fail(ip, user, local);
                 await Reply(c, 200, result);
+                return;
+            }
+
+            case "username_check":
+            {
+                if (c.Request.Method != "POST") { await Fail(c, 405, "POST required"); return; }
+                var local = Trusted(c);
+                var wait = authLimits["name"].Take(ip);
+                if (wait == 0 && !local) wait = outsideNameChecks.Take(ip);
+                if (wait != 0) { await TooMany(c, wait); return; }
+                await Reply(c, 200, Users.NameTaken(body, local));
                 return;
             }
 
@@ -1758,6 +1770,16 @@ public sealed class FumeApp
         });
 
         MapUsers(Route);
+
+        Route("GET", "/uploadrules", Json10, async (c, b) => await Reply(c, 200, UploadRules.Reply(DataDir)));
+        Route("PUT", "/uploadrules", Json10, async (c, b) =>
+        {
+            var reset = J.Get(b, "reset") is { ValueKind: JsonValueKind.True };
+            var rules = reset ? null : UploadRules.Clean(b);
+            if (!reset && rules == null) { await Fail(c, 400, UploadRules.Refusal); return; }
+            Config.SaveSettings(DataDir, new() { [UploadRules.Key] = rules });
+            await Reply(c, 200, UploadRules.Reply(DataDir));
+        });
 
         Route("GET", "/settings", Json10, async (c, b) => await Reply(c, 200, SettingsReply()));
         Route("PUT", "/settings", Json10, async (c, b) =>

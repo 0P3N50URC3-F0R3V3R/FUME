@@ -118,6 +118,7 @@ public sealed class ServerAccount
         if (r == null || !GameUtil.Truthy(r.Data["success"])) return Failure(r);
         if (url != remote.Url || localUser != LocalUserId()) return (false, "The server address changed. Try again.");
         var user = r.Data["user"] as JsonObject;
+        MarkMine(url, username);
         Save(new(localUser, url, PinnedId(url), GameUtil.Str(r.Data["token"]), GameUtil.Str(user?["username"]), GameUtil.Str(user?["role"]), remember ? password : ""));
         return (true, null);
     }
@@ -126,7 +127,7 @@ public sealed class ServerAccount
     {
         var r = await Call("/api.php?action=register", HttpMethod.Post, new { username, password }, fresh: true);
         if (r == null || !GameUtil.Truthy(r.Data["success"])) { var f = Failure(r); return (false, f.error, false); }
-        if (GameUtil.Truthy(r.Data["pending"])) return (true, null, true);
+        if (GameUtil.Truthy(r.Data["pending"])) { MarkMine(remote.Url, username); return (true, null, true); }
         var s = await SignIn(username, password, remember);
         return (s.ok, s.error, false);
     }
@@ -146,6 +147,32 @@ public sealed class ServerAccount
         var role = GameUtil.Str((r?.Data["user"] as JsonObject)?["role"]);
         if (r is { Status: 200 } && s != null && s.Role != role) Save(s with { Role = role });
     }
+
+    // Only a clear yes counts: an unreachable or older server says nothing about the name.
+    // Answers are kept a while: a caller from outside the LAN may only ask a few times an hour.
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string, (bool taken, DateTime at)> answers = new();
+    public async Task<bool> NameTaken(string username, bool cached = false)
+    {
+        var key = $"{remote.Url}|{username}";
+        if (cached && answers.TryGetValue(key, out var known) && DateTime.UtcNow - known.at < TimeSpan.FromMinutes(10)) return known.taken;
+        var r = await Call("/api.php?action=username_check", HttpMethod.Post, new { username }, timeout: 4000, fresh: true);
+        if (r == null || !GameUtil.Truthy(r.Data["success"])) return false;
+        var taken = GameUtil.Truthy(r.Data["taken"]);
+        answers[key] = (taken, DateTime.UtcNow);
+        return taken;
+    }
+
+    // Names this player has made or used on a server: their own account is never reported as taken,
+    // also while it waits for approval or after signing out.
+    HashSet<string> OwnNames() => System.Text.Json.JsonSerializer.Deserialize<HashSet<string>>(db.Get("server_names", "") is { Length: > 0 } json ? json : "[]") ?? new();
+    void MarkMine(string url, string username)
+    {
+        var names = OwnNames();
+        var local = db.One("SELECT username FROM users WHERE id = ?", LocalUserId())?.S("username");
+        foreach (var n in new[] { username, local }) if (!string.IsNullOrEmpty(n)) names.Add($"{url}|{n}");
+        db.Set("server_names", System.Text.Json.JsonSerializer.Serialize(names));
+    }
+    public bool IsMine(string username) => OwnNames().Contains($"{remote.Url}|{username}");
 
     public Status GetStatus() { var s = Current(); return new(remote.Url, s != null, s?.Username, s?.Role); }
 

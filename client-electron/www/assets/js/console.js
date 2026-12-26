@@ -20,7 +20,7 @@
         out.scrollTop = out.scrollHeight;
     }
     // A password typed for a server account is not left on screen.
-    const masked = cmd => cmd.replace(/^(\s*remote\s+(?:passwd|admin)\s+(?:"[^"]*"|\S+))\s+.+$/i, '$1 ***');
+    const masked = cmd => cmd.replace(/^(\s*(?:remote\s+)?(?:passwd|admin)\s+(?:"[^"]*"|\S+))\s+.+$/i, '$1 ***');
 
     // A call to the local API; a refusal is printed and comes back as null.
     async function api(url, body) {
@@ -53,6 +53,16 @@
         '  version             - show client version',
         '  clear               - clear console',
     ];
+
+    // Signed in to the server as an admin: unknown commands are the server's. The server checks again.
+    async function isAdmin() {
+        const a = await (await fetch('/api/server_account.php')).json();
+        return !!a.signedIn && a.role === 'admin';
+    }
+    async function remote(line) {
+        const j = await api('/api/admin.php', { method: 'POST', path: 'console', body: { line } });
+        if (j?.output) write(j.output);
+    }
 
     const playerLine = pl => write('  ' + pl.persona_name + ' @ ' + pl.ip_address + ' [' + pl.status + ']');
     async function listGames(url) {
@@ -147,6 +157,10 @@
             case 'help':
                 write('Commands:');
                 HELP.forEach(line => write(line));
+                if (await isAdmin()) {
+                    write('Server commands (admin): type them as they are; put remote before a name listed above.');
+                    await remote('help');
+                }
                 return;
             case 'version':
                 write('FUME ' + version);
@@ -201,11 +215,14 @@
             case 'remote': {
                 const line = cmd.trim().replace(/^\S+\s*/, '');
                 if (!line) { write('Usage: remote <command>  (try: remote help)', 'warn'); return; }
-                const j = await api('/api/admin.php', { method: 'POST', path: 'console', body: { line } });
-                if (j?.output) write(j.output);
-                return;
+                return remote(line);
             }
             default:
+                if (await isAdmin()) {
+                    // Nothing starts the server again from here, so it takes the longer form.
+                    if (head === 'stop' || head === 'exit') { write('This stops the server. Type: remote stop', 'warn'); return; }
+                    return remote(cmd.trim());
+                }
                 write('Unknown command: ' + head + ' (type "help")', 'warn');
         }
     }

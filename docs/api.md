@@ -69,6 +69,8 @@ Base `/admin/api`. Every request needs `Authorization: Bearer <token>` of an acc
 
 `POST /admin/api/console` with `{line}` runs one console command and returns `{success, output}`. Commands take turns with those typed at the server. `line` must be a single line (400 otherwise). Remote `stop` and `update install` need a trailing `yes`. The log records the admin's name, the command and its first argument. `help` lists the commands.
 
+`GET /admin/api/uploadrules` returns `{success, folders, only, files}`: what an admin's client refuses to upload. `folders` are blocked with everything inside, `only` as the picked folder itself, `files` are name patterns. `PUT` takes the three lists, or `{reset: true}` for the defaults.
+
 While the server is in maintenance (`maintenance on`), the `manifest`, `filelist`, `chunk` and `download` actions answer 503 `{success:false, maintenance:true, error}`.
 
 ### Games
@@ -165,8 +167,8 @@ The client serves its pages and `/api/*.php` in-process (`fume://app/` in the El
 | `game_add.php` | POST | `appid` | `{success, added}`: add to the library without downloading |
 | `game_hide.php` | POST | `appid`, `hidden` | `{success}` |
 | `game_meta.php` | POST | `appid`, `favorite` or `category` | `{success}` |
-| `game_settings.php` | GET | `appid` | `{success, local, server, launch_options?}` |
-| `game_settings.php` | POST | `appid`, `launch_preset`, `extra_args`, `dlc_enabled`, `gbe_listen_port`, `gbe_offline`, `disable_overlay` | `{success}` |
+| `game_settings.php` | GET | `appid` | `{success, local, server, overrides, globals, launch_options?}` |
+| `game_settings.php` | POST | `appid`, `launch_preset`, `extra_args`, `dlc_enabled`, `gbe_listen_port`, `gbe_offline`, `disable_overlay`, `overrides` (object of setting names and string values; omitted keeps the saved ones) | `{success}` |
 | `game_identity.php` | GET / POST | `appid`; POST `action=reset` or identity values | identity pair |
 | `game_shortcut.php` | POST | `appid`, `index?` | `{success, ...}` creates a desktop shortcut |
 | `game_folder.php` | POST | `appid` | opens the install folder |
@@ -235,3 +237,5 @@ The client pushes these to its pages: `chat`, `chat_delete {id}`, `notification 
 ### Updater endpoints
 
 `GET update_status.php`, `POST update_check.php` and `POST update_install.php` are specified in [updates.md](updates.md).
+
+`POST /api.php?action=username_check` with `{username}` answers `{success, taken}` without a sign-in. A caller from outside the LAN gets `Registration closed` when the server takes no registrations.
