@@ -110,7 +110,8 @@ function handleDevShortcut(wc, input, { packaged, devMode }) {
 // Tray right-click menu: the newest installs first, then the places Steam's tray offers.
 function trayTemplate({ games, show, open, launch, quit, t = (s) => s, readOnly = false }) {
   const pages = [['store', 'Black Market'], ['library', 'Library'], ['community', 'Community'], ['friends', 'Friends'],
-    ['chat', 'Chat'], ['downloads', 'Downloads'], ['settings', 'Settings']]
+    ['chat', 'Chat'], ['downloads', 'Downloads'],
+    ['profile', 'Profile'], ['settings', 'Settings']]
     .filter(([page]) => !readOnly || !SOCIAL_PAGES.has(page));
   // '&' marks a keyboard shortcut in a menu label.
   const recent = games.map((g) => ({ label: g.name.replace(/&/g, '&&'), click: () => launch(g.appid) }));

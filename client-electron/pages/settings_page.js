@@ -9,10 +9,10 @@ const { profileParts } = require('./profile');
 const VERSION = require('../package.json').version;
 
 const SETTINGS_TABS = [
+  ['general', 'General', 'bi-gear'],
   ['profile', 'Profile', 'bi-person'],
   ['emulator', 'Emulator', 'bi-controller'],
   ['network', 'Network', 'bi-wifi'],
-  ['general', 'General', 'bi-gear'],
   ['updates', 'Updates', 'bi-arrow-repeat'],
 ];
 
@@ -23,7 +23,7 @@ const LANGUAGES = [
 ];
 
 function render(ctx, tab = ctx.query?.tab) {
-  const active = SETTINGS_TABS.some(([id]) => id === tab) ? tab : 'profile';
+  const active = SETTINGS_TABS.some(([id]) => id === tab) ? tab : 'general';
   const profile = profileParts(ctx);
   const s = (key, def = '') => settingGet(ctx.db, key, def);
   const hotkey = s('fume_overlay_hotkey', 'F9');

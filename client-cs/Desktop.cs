@@ -102,7 +102,7 @@ public sealed class Desktop : IDisposable
         }
         if (games.Count > 0) menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Native.T(db, "Open FUME"), null, (_, _) => ShowWindow());
-        foreach (var (page, label) in new[] { ("store", "Black Market"), ("library", "Library"), ("community", "Community"), ("friends", "Friends"), ("chat", "Chat"), ("downloads", "Downloads"), ("settings", "Settings") })
+        foreach (var (page, label) in new[] { ("store", "Black Market"), ("library", "Library"), ("community", "Community"), ("friends", "Friends"), ("chat", "Chat"), ("downloads", "Downloads"), ("profile", "Profile"), ("settings", "Settings") })
         {
             if (ReadOnly.On(db) && ReadOnly.Pages.Contains(page)) continue;
             menu.Items.Add(Native.T(db, label), null, (_, _) =>

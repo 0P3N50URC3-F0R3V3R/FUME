@@ -2,6 +2,14 @@
 
 All four programs (Electron client, C# client, Node server, C# server) share one version number.
 
+## 0.14.1 - 2026-12-26
+
+### Changed
+
+- Settings tabs are now ordered General, Profile, Emulator, Network, Updates.
+- Settings opens on the General tab; Profile opens on the Profile tab.
+- The tray menu has a Profile entry.
+
 ## 0.14.0 - 2026-12-26
 
 ### Changed

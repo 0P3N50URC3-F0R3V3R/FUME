@@ -15,12 +15,12 @@ public static class PagesSettings
     ];
 
     static readonly (string id, string label, string icon)[] Tabs =
-    [("profile", "Profile", "bi-person"), ("emulator", "Emulator", "bi-controller"), ("network", "Network", "bi-wifi"),
-     ("general", "General", "bi-gear"), ("updates", "Updates", "bi-arrow-repeat")];
+    [("general", "General", "bi-gear"), ("profile", "Profile", "bi-person"), ("emulator", "Emulator", "bi-controller"),
+     ("network", "Network", "bi-wifi"), ("updates", "Updates", "bi-arrow-repeat")];
 
     public static string Body(Services svc, Db db, Row? user, string? tab = null)
     {
-        var active = Tabs.Any(t => t.id == tab) ? tab : "profile";
+        var active = Tabs.Any(t => t.id == tab) ? tab : "general";
         var nav = string.Concat(Tabs.Select(t => $"<button type=\"button\" data-tab=\"{t.id}\"><i class=\"bi {t.icon}\"></i> {t.label}</button>"));
         var (profilePanes, profileScript) = PagesProfile.ProfileParts(db, user);
         string S(string key, string def = "") => db.Get(key, def);

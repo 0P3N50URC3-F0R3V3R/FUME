@@ -358,6 +358,12 @@ test('tray menu lists the given games first and each entry does its own thing', 
   assert.deepEqual(calls, [['launch', '7'], ['open', 'store']]);
   assert.equal(menu.at(-1).label, 'Exit FUME');
   assert.equal(trayTemplate({ games: [] })[0].label, 'Open FUME');
+  calls.length = 0;
+  const labels = menu.map((i) => i.label);
+  assert.equal(labels.indexOf('Profile') + 1, labels.indexOf('Settings'));
+  menu.find((i) => i.label === 'Profile').click();
+  menu.find((i) => i.label === 'Settings').click();
+  assert.deepEqual(calls, [['open', 'profile'], ['open', 'settings']]);
 });
 
 test('the friends window cannot be maximised and a second chat is offset from the first', () => {

@@ -35,8 +35,13 @@ test('settings: profile fields outside their form still belong to it', async () 
     assert.match(html, new RegExp(`<(?:input|textarea) form="profile-form"[^>]*name="${name}"`), name);
 });
 
-test('settings: opens on the tab asked for, Profile otherwise', async () => {
-  for (const [q, tab] of [['page=settings', 'profile'], ['page=profile', 'profile'], ['page=settings&tab=updates', 'updates'], ['page=settings&tab=nope', 'profile']])
+test('settings: tabs in order', async () => {
+  const nav = (await page('page=settings')).match(/<nav class="fume-settings-nav">([\s\S]*?)<\/nav>/)[1];
+  assert.deepEqual([...nav.matchAll(/data-tab="(\w+)"/g)].map((m) => m[1]), ['general', 'profile', 'emulator', 'network', 'updates']);
+});
+
+test('settings: opens on the tab asked for, General otherwise', async () => {
+  for (const [q, tab] of [['page=settings', 'general'], ['page=profile', 'profile'], ['page=settings&tab=updates', 'updates'], ['page=settings&tab=nope', 'general']])
     assert.match(await page(q), new RegExp(`id="fume-settings" data-active="${tab}"`), q);
 });
 

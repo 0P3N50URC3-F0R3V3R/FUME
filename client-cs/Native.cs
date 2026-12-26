@@ -6,7 +6,7 @@ public static class Native
     static readonly Dictionary<string, string> Hu = new()
     {
         ["Black Market"] = "Feketepiac", ["Library"] = "Könyvtár", ["Community"] = "Közösség", ["Friends"] = "Barátok", ["Chat"] = "Csevegés",
-        ["Downloads"] = "Letöltések", ["Settings"] = "Beállítások", ["Open FUME"] = "FUME megnyitása", ["Exit FUME"] = "Kilépés a FUME-ból",
+        ["Downloads"] = "Letöltések", ["Settings"] = "Beállítások", ["Profile"] = "Profil", ["Open FUME"] = "FUME megnyitása", ["Exit FUME"] = "Kilépés a FUME-ból",
         ["Reset the whole client?"] = "Alaphelyzetbe állítod a teljes klienst?",
         ["Sign-in, settings, library and cached data are erased and FUME restarts. Installed game files stay on disk."] =
             "A bejelentkezés, a beállítások, a könyvtár és a gyorsítótár törlődik, majd a FUME újraindul. A telepített játékok fájljai a lemezen maradnak.",
