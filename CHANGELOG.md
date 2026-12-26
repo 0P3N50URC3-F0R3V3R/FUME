@@ -2,6 +2,16 @@
 
 All four programs (Electron client, C# client, Node server, C# server) share one version number.
 
+## 0.15.2 - 2026-12-26
+
+### Added
+
+- Ignore list for folder uploads: leave files and folders out with `*` and `?` rules or by ticking them, when adding a game and when uploading a new build. Lists are saved per game on the server (several named lists per game). Needs client and server updated to save lists.
+
+### Changed
+
+- Add game wizard: after picking a folder, press **Scan** (the ignore list comes first).
+
 ## 0.15.1 - 2026-12-26
 
 ### Fixed

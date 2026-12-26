@@ -1623,6 +1623,32 @@ public sealed class FumeApp
             await Ok(c, warning == null ? null : new() { ["warning"] = warning });
         });
 
+        // upload ignore lists
+        Route("GET", "/depots/{appid}/ignorelists", Json10, async (c, b) =>
+        {
+            var appid = RV(c, "appid");
+            if (!Db.Any("SELECT 1 FROM depots WHERE appid=?", appid)) { await Fail(c, 404, "Depot not found"); return; }
+            await Ok(c, new() { ["lists"] = IgnoreLists.Read(depots.Path(appid, "ignorelist")) });
+        });
+        Route("PUT", "/depots/{appid}/ignorelists", Json10, async (c, b) =>
+        {
+            var appid = RV(c, "appid");
+            if (!Db.Any("SELECT 1 FROM depots WHERE appid=?", appid)) { await Fail(c, 404, "Depot not found"); return; }
+            var name = J.AsString(J.Get(b, "name")); var rules = IgnoreLists.Rules(J.Get(b, "rules"));
+            var error = !IgnoreLists.NameOk(name) ? "Bad list name" : rules == null ? IgnoreLists.RulesRefusal : IgnoreLists.Save(depots.Path(appid, "ignorelist"), name!, rules);
+            if (error != null) { await Fail(c, 400, error); return; }
+            await Ok(c);
+        });
+        Route("DELETE", "/depots/{appid}/ignorelists", Json10, async (c, b) =>
+        {
+            var appid = RV(c, "appid");
+            if (!Db.Any("SELECT 1 FROM depots WHERE appid=?", appid)) { await Fail(c, 404, "Depot not found"); return; }
+            var name = J.AsString(J.Get(b, "name"));
+            if (!IgnoreLists.NameOk(name)) { await Fail(c, 400, "Bad list name"); return; }
+            IgnoreLists.Delete(depots.Path(appid, "ignorelist"), name!);
+            await Ok(c);
+        });
+
         // depot settings files
         Route("GET", "/depots/{appid}/files", Json10, async (c, b) =>
         {

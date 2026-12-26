@@ -60,7 +60,7 @@ function adminDom() {
 }
 
 const script = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'www', 'assets', 'js', name), 'utf8');
-const ADMIN_SCRIPTS = ['admin-scan.js', 'admin-art.js', 'admin-wizard.js', 'admin.js'];
+const ADMIN_SCRIPTS = ['admin-scan.js', 'admin-art.js', 'admin-ignore.js', 'admin-wizard.js', 'admin.js'];
 
 // Runs the admin page scripts together, in page order, against the minimal DOM.
 function adminScript(responses, fume = {}, localStorage = undefined) {
@@ -111,6 +111,7 @@ function adminScript(responses, fume = {}, localStorage = undefined) {
       if (req.method === 'GET' && failGet.has(req.path)) return { status: 400, json: async () => ({ success: false, error: 'Refused read' }) };
       if (req.method !== 'GET' && refuse.has(++writes)) return { status: 400, json: async () => ({ success: false, error: 'Refused write ' + writes }) };
       const answer = responses[req.method === 'GET' ? req.path : `${req.method} ${req.path}`];
+      if (answer?.httpStatus) return { status: answer.httpStatus, json: async () => ({}) };
       return { status: 200, json: async () => ({ success: true, ...(answer ?? {}) }) };
     },
   };

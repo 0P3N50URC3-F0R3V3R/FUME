@@ -85,6 +85,9 @@ While the server is in maintenance (`maintenance on`), the `manifest`, `filelist
 | `GET /depots/:appid/files` | | `{success, files:[{path, content}]}` edited files |
 | `PUT /depots/:appid/files` | `path`, `content` | `{success}`; path ends in `.ini`, `.json`, `.txt`, `.cfg`, `.bat` or `.cmd` |
 | `DELETE /depots/:appid/files` | `path` | `{success}` |
+| `GET /depots/:appid/ignorelists` | | `{success, lists:[{name, rules}]}` saved upload ignore lists |
+| `PUT /depots/:appid/ignorelists` | `name`, `rules` | `{success}`; creates or overwrites (names compare case-insensitively) |
+| `DELETE /depots/:appid/ignorelists` | `name` | `{success}` |
 | `POST /depots/:appid/chunks/missing` | `hashes` (at most 5000) | `{success, missing:[...], have:{hash:[size, zstd]}}` |
 | `PUT /depots/:appid/chunks/:hash?zstd=0\|1` | raw chunk body (at most 8 MiB) | `{success, stored:[size, zstd]}`; 422 when it does not match its hash |
 | `POST /depots/:appid/build` | raw build list (octet-stream, at most 64 MiB) | `{success, build}`; 409 `{missing:[...]}` when chunks are absent |

@@ -13,6 +13,7 @@ const { pipeline } = require('stream');
 const { createProfiles } = require('./profiles');
 const { loadConfig, validSettings, saveSettings } = require('./config');
 const { mountUploadRules } = require('./uploadrules');
+const { mountIgnoreLists } = require('./ignorelists');
 const { createCommands } = require('./commands');
 const { createVerifyJob } = require('./verifyjob');
 const { createDepthJob } = require('./depthjob');
@@ -850,6 +851,7 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
 
     users.mountAdmin(adminRouter);
     mountUploadRules(adminRouter, dataDir);
+    mountIgnoreLists(adminRouter, { db, depotPath });
 
     const settingsReply = () => ({ success: true, registration: settings.registration, lanChat: settings.lanChat });
     adminRouter.get('/settings', (req, res) => res.json(settingsReply()));

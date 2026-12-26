@@ -442,3 +442,16 @@ test('publish: true makes the game visible once its upload is done', async () =>
   const depot = (await account.call('/admin/api/depots', { method: 'GET' })).data.depots.find((g) => g.appid === appid);
   assert.ok(depot.is_active);
 });
+
+test('ignored files stay off the server, also the ones the global rules refuse', async () => {
+  const source = folder({ 'game.exe': 'x', 'saves/slot1': 'mine', 'pagefile.sys': 'x', 'config.dll': 'own' });
+  const appid = await newGame();
+  const { u, done } = uploader();
+  assert.deepEqual(await u.start(appid, source, { ignore: ['saves/', 'pagefile.sys', '/config.dll'] }), { ok: true });
+  assert.equal((await done(appid)).status, 'done');
+  const [build] = builds(appid);
+  const list = JSON.parse(fs.readFileSync(path.join(depotDir(appid), `build.${build}.json`)));
+  assert.deepEqual([list.files.map((f) => f.path), list.dirs], [['game.exe'], []]);
+  assert.deepEqual(await u.start(await newGame(), source, { ignore: ['*'] }), { ok: false, error: 'Everything in this folder is ignored' });
+  assert.deepEqual(await u.start(await newGame(), source, { ignore: 'saves' }), { ok: false, error: 'Bad ignore list' });
+});

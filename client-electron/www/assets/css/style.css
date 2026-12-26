@@ -1205,6 +1205,16 @@ body:has(> #fume-backdrop) {
 .fume-admin-savepath { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
 .fume-admin-savepath .fume-select { width: 220px; flex: none; }
 .fume-admin-savepath .fume-input { flex: 1; }
+.fume-ignore-tree { max-height: 260px; overflow: auto; }
+.fume-ignore-tree:empty { display: none; }
+.fume-ignore-entry { display: flex; gap: 6px; align-items: center; }
+.fume-ignore-gap { width: 28px; flex: none; padding: 0; }
+.fume-ignore-children { margin-left: 24px; }
+.fume-ignore textarea { width: 100%; }
+.fume-ignore .fume-admin-bar .fume-select { width: 260px; flex: none; }
+.fume-ignore-examples { margin-bottom: 8px; }
+.fume-ignore-examples ul { margin: 4px 0; padding-left: 18px; }
+.fume-ignore-examples code { margin-right: 10px; }
 .fume-admin-message { max-width: 360px; }
 .fume-progress-track[hidden] { display: none; }
 .fume-admin-card textarea.fume-input, .fume-admin-card .fume-form-row > .fume-input { width: 100%; }

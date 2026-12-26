@@ -45,7 +45,7 @@
         const scanUi = window.fumeScanUi;
         const { el, button, note, field, input, check } = h;
         const toast = (m) => window.fumeToast(m, 'error');
-        const s = { step: 0, source: null, scanning: false, scan: null, views: null, details: null, images: null, appid: null, written: [], uploaded: false, starting: false, upload: null, busy: false, autoPublish: null };
+        const s = { step: 0, source: null, scanning: false, scan: null, views: null, details: null, images: null, appid: null, written: [], uploaded: false, starting: false, upload: null, busy: false, autoPublish: null, needsScan: false };
         let scanTurn = 0;
         let publish = null;
         let publishButton = null;
@@ -63,25 +63,51 @@
         // ── 1. Game files ────────────────────────────────────────────────────────
         const picker = el('input', { type: 'file', accept: '.rar,.zip,.7z', className: 'fume-input', onchange: () => { if (picker.files[0]) scan(picker.files[0]); } });
         const scanBox = el('div');
+        let scanButton = null;
+        let pickButton = null;
+        let nextButton = null;
+        const ignoreList = window.fumeIgnoreUi.editor(h, { source: () => (s.source?.token ? s.source : null), onChange: rulesChanged });
+        const ignored = () => (s.source.token ? ignoreList.rules() : []);
+
+        // Scan results from before a change of the rules would list what is now left out. No redraw: it would take the focus.
+        function rulesChanged() {
+            if (!s.source?.token || s.uploaded || s.needsScan) return;
+            if (s.scanning) window.fume.send('scan_cancel');
+            scanTurn++;
+            Object.assign(s, { scan: null, views: null, scanning: false, needsScan: true });
+            onScanStage = null;
+            scanBox.replaceChildren();
+            if (scanButton) scanButton.disabled = false;
+            if (pickButton) pickButton.disabled = picker.disabled = false;
+            if (nextButton) nextButton.disabled = true;
+        }
 
         async function pickFolder() {
             const r = await window.fume.pickFolder();
             if (!r.ok) return;
             picker.value = '';
-            await scan({ token: r.token, name: r.name });
+            if (s.uploaded) return;
+            if (s.scanning) window.fume.send('scan_cancel');
+            scanTurn++;
+            Object.assign(s, { source: { token: r.token, name: r.name }, scan: null, views: null, scanning: false, needsScan: true });
+            onScanStage = null;
+            scanBox.replaceChildren();
+            ignoreList.sourceChanged();
+            draw();
         }
 
         async function scan(source) {
             if (s.uploaded) return;
             const turn = ++scanTurn;
-            Object.assign(s, { source, scan: null, views: null, scanning: true });
+            if (source !== s.source) ignoreList.sourceChanged();
+            Object.assign(s, { source, scan: null, views: null, scanning: true, needsScan: false });
             const status = note('Scanning ' + source.name);
             scanBox.replaceChildren(status, button('Cancel scan', () => window.fume.send('scan_cancel'), 'danger'));
             onScanStage = (p) => { status.textContent = scanUi.stageText(p); };
             draw();
             let r;
             try {
-                r = await window.fume.scanArchive(source).catch((e) => ({ ok: false, error: e.message }));
+                r = await window.fume.scanArchive(source, ignored()).catch((e) => ({ ok: false, error: e.message }));
             } finally {
                 if (turn === scanTurn) { s.scanning = false; onScanStage = null; }
             }
@@ -96,11 +122,18 @@
         function sourceStep() {
             const pick = button('Pick folder', pickFolder);
             picker.disabled = pick.disabled = s.scanning || s.uploaded;
+            const folder = !!s.source?.token;
+            pickButton = pick;
+            scanButton = folder && !s.uploaded ? button('Scan', () => scan(s.source), 'primary') : null;
+            if (scanButton) scanButton.disabled = s.scanning;
+            ignoreList.lock(s.uploaded);
             return [
                 note('Pick the game\'s folder or its .rar, .zip or .7z. FUME lists its programs and config files before anything is sent to the server.'),
                 el('div', { className: 'fume-admin-bar' }, pick, picker),
                 s.source ? note('Picked: ' + s.source.name) : null,
                 s.uploaded ? note('The game is created and uploading; upload a new build later from Edit game.') : null,
+                folder ? ignoreList.node : null,
+                scanButton ? el('div', { className: 'fume-admin-bar' }, scanButton) : null,
                 scanBox,
             ];
         }
@@ -219,7 +252,10 @@
                 if (!(await env.api('PUT', path, f))) return;
                 if (!s.written.includes(f.path)) s.written.push(f.path);
             }
-            if (!s.uploaded && !(await startUpload())) return;
+            if (!s.uploaded) {
+                if (!(await startUpload())) return;
+                if (s.source.token) await ignoreList.saveAs(s.appid);
+            }
             go(3);
         }
 
@@ -235,7 +271,7 @@
             publish?.paint();
             let r;
             try {
-                r = await window.fume.uploadGame(s.appid, s.source, mode, !!s.autoPublish?.querySelector('input').checked);
+                r = await window.fume.uploadGame(s.appid, s.source, mode, !!s.autoPublish?.querySelector('input').checked, ignored());
             } finally {
                 s.starting = false;
             }
@@ -322,6 +358,8 @@
         async function next() {
             if (s.busy) return;
             if (s.step === 0 && !s.source) return toast('Pick a folder or an archive first');
+            if (s.step === 0 && s.needsScan) return toast('Scan the folder first');
+            if (s.step === 0 && s.source.token && !s.uploaded && !ignoreList.nameOk()) return toast('Bad list name');
             if (s.step === 1) {
                 const tooMany = scanUi.limitError(views().actions.read());
                 if (tooMany) return toast(tooMany);
@@ -342,7 +380,8 @@
                 return el('div', { className: 'fume-admin-bar fume-admin-footer' }, back, publishButton, later);
             }
             const forward = button('Next', next, 'primary');
-            forward.disabled = s.busy || s.scanning || (s.step === 0 && !s.source);
+            forward.disabled = s.busy || s.scanning || (s.step === 0 && (!s.source || s.needsScan));
+            nextButton = forward;
             return el('div', { className: 'fume-admin-bar fume-admin-footer' }, back, forward);
         }
 

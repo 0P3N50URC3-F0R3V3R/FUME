@@ -419,6 +419,9 @@ test('Pick folder scans, prefills the name from the folder and Next uploads with
   await p.start();
   assert.equal(p.buttons('Next')[0].disabled, true);
   await p.click('Pick folder');
+  assert.equal(p.scanned.length, 0, 'the ignore list comes first');
+  assert.equal(p.buttons('Next')[0].disabled, true);
+  await p.click('Scan');
   assert.deepEqual(JSON.parse(JSON.stringify(p.scanned)), [{ token: 'tok', name: 'My_Folder.v2' }]);
   assert.match(p.shown(), /Picked: My_Folder\.v2/);
   await p.click('Scan again');
@@ -475,4 +478,101 @@ test('the wizard locks the type for a server that does not know tools', async ()
     assert.equal(!!type.disabled, locked);
     assert.equal(p.shown().includes('Update the server to use this'), locked);
   }
+});
+
+test('ignore rules go to the scan and the upload, are saved with the new game, and a change asks for a new scan', async () => {
+  const sent = [];
+  const p = adminScript(DATA(), {
+    pickFolder: async () => ({ ok: true, token: 'tok', name: 'Dir' }),
+    scanArchive: async (source, ignore) => { sent.push(['scan', [...ignore]]); return { ok: true, scan: SCAN() }; },
+    uploadGame: async (appid, source, mode, publish, ignore) => { sent.push(['upload', [...ignore]]); return { ok: true }; },
+  });
+  const click = async (label) => { const b = p.buttons(label)[0]; if (!b.disabled) await b.onclick(); await p.settle(); };
+  const named = (name) => p.find((n) => n.name === name)[0];
+  await p.open('games');
+  await click('Add game');
+  await click('Pick folder');
+  const type = (text) => { named('ignore_rules').value = text; named('ignore_rules').oninput(); };
+  type('saves/\n\n *.log ');
+  await click('Scan');
+  type('saves/');
+  assert.equal(p.buttons('Next')[0].disabled, true);
+  await click('Scan');
+  named('ignore_name').value = 'Mine';
+  await click('Next');
+  await click('Next');
+  await click('Next');
+  assert.deepEqual(sent, [['scan', ['saves/', '*.log']], ['scan', ['saves/']], ['upload', ['saves/']]]);
+  assert.deepEqual(p.changes().filter(([, path]) => path.endsWith('ignorelists')), [['PUT', 'depots/480/ignorelists', { name: 'Mine', rules: ['saves/'] }]]);
+});
+
+test('edit game: a saved list is loaded into the rules; ticking adds and removes a rooted rule', async () => {
+  const uploaded = [];
+  const p = adminScript({ depots: DATA().depots, 'depots/5/files': { files: [] }, 'depots/5/ignorelists': { lists: [{ name: 'Mine', rules: ['*.log'] }] } }, {
+    pickFolder: async () => ({ ok: true, token: 'tok', name: 'Dir' }),
+    listFolder: async () => ({ ok: true, entries: [{ name: 'saves', dir: true }, { name: 'a.dll', dir: false }] }),
+    uploadGame: async (appid, source, mode, publish, ignore) => { uploaded.push([...ignore]); return { ok: true }; },
+  });
+  const click = async (label) => { await p.buttons(label)[0].onclick(); await p.settle(); };
+  const named = (name) => p.find((n) => n.name === name)[0];
+  await p.open('games');
+  await click('Edit');
+  await p.settle();
+  assert.equal(named('ignore_rules').value, '');
+  named('ignore_list').value = 'Mine';
+  named('ignore_list').onchange();
+  assert.equal(named('ignore_rules').value, '*.log');
+  await click('Pick folder');
+  await click('Tick files and folders');
+  const boxes = p.find((n) => n.tag === 'input' && n.type === 'checkbox' && n.onchange && !n.name);
+  for (const box of boxes) { box.checked = true; box.onchange(); }
+  assert.equal(named('ignore_rules').value, '*.log\n/saves/\n/a.dll');
+  boxes[1].checked = false;
+  boxes[1].onchange();
+  await click('Upload new build');
+  assert.deepEqual(uploaded, [['*.log', '/saves/']]);
+});
+
+test('a server without ignore lists: saving is off and says why, typed rules still apply', async () => {
+  const uploaded = [];
+  const p = adminScript({ depots: DATA().depots, 'depots/5/files': { files: [] }, 'depots/5/ignorelists': { httpStatus: 404 } }, {
+    pickFolder: async () => ({ ok: true, token: 'tok', name: 'Dir' }),
+    uploadGame: async (appid, source, mode, publish, ignore) => { uploaded.push([...ignore]); return { ok: true }; },
+  });
+  await p.open('games');
+  await p.buttons('Edit')[0].onclick();
+  await p.settle();
+  assert.match(p.shown(), /Update the server to save ignore lists/);
+  assert.equal(p.buttons('Save as new')[0].disabled, true);
+  await p.buttons('Pick folder')[0].onclick();
+  const rules = p.find((n) => n.name === 'ignore_rules')[0];
+  rules.value = '*.log';
+  await p.buttons('Upload new build')[0].onclick();
+  assert.deepEqual(uploaded, [['*.log']]);
+});
+
+test('a list name the server would refuse is told before the game is created', async () => {
+  const p = wizard();
+  await p.start();
+  await p.click('Pick folder');
+  p.named('ignore_rules').value = '*.log';
+  await p.click('Scan');
+  p.named('ignore_name').value = 'Game: my mods';
+  await p.click('Next');
+  assert.match(p.step(), /Game files/);
+  assert.equal(p.toasts.at(-1), 'Bad list name');
+  p.named('ignore_name').value = 'My mods';
+  await p.click('Next');
+  assert.match(p.step(), /Actions and files/);
+});
+
+test('changing the rules during a scan gives the pickers back', async () => {
+  const p = wizard({ scan: () => new Promise(() => {}) });
+  await p.start();
+  await p.click('Pick folder');
+  p.buttons('Scan')[0].onclick();
+  await p.settle();
+  assert.equal(p.buttons('Pick folder')[0].disabled, true);
+  p.named('ignore_rules').oninput();
+  assert.deepEqual([p.buttons('Pick folder')[0].disabled, p.picker().disabled, p.buttons('Scan')[0].disabled], [false, false, false]);
 });

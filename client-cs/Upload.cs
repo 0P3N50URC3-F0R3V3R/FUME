@@ -10,16 +10,18 @@ namespace Fume;
 
 public static class Chunks
 {
-    public sealed record Folder(List<Found> Files, List<string> Dirs);
+    public sealed record Folder(List<Found> Files, List<string> Dirs, int Ignored = 0);
     public sealed class Found { public string Path = ""; public long Size; public long MtimeMs; public List<string> Hashes = []; }
 
-    public static Folder ListFolder(string root, CancellationToken ct = default, Action<int>? onProgress = null)
+    public static Folder ListFolder(string root, CancellationToken ct = default, Action<int>? onProgress = null, Func<string, bool, bool>? ignore = null)
     {
-        var files = new List<Found>(); var dirs = new List<string>();
+        var files = new List<Found>(); var dirs = new List<string>(); var ignored = 0;
         void Walk(string dir, string prefix)
         {
             ct.ThrowIfCancellationRequested();
             var names = Directory.GetFileSystemEntries(dir).Select(Path.GetFileName).ToList();
+            // Left out before any check, so an ignored link or bad name cannot fail the folder.
+            if (ignore != null) ignored += names.RemoveAll(n => ignore(prefix + n, Directory.Exists(System.IO.Path.Combine(dir, n!))));
             if (names.Count == 0 && prefix != "") dirs.Add(prefix[..^1]);
             foreach (var name in names)
             {
@@ -36,7 +38,7 @@ public static class Chunks
         Walk(root, "");
         files.Sort((a, b) => string.CompareOrdinal(a.Path, b.Path));
         dirs.Sort(string.CompareOrdinal);
-        return new(files, dirs);
+        return new(files, dirs, ignored);
     }
 
     public sealed record Packed(string Hash, byte[] Data, int Zstd);
@@ -115,10 +117,10 @@ public sealed class Uploader : IDisposable
         }).ToArray()),
     };
 
-    static Chunks.Folder Inventory(string root, string emptyError, UploadRules.Rules rules)
+    static Chunks.Folder Inventory(string root, string emptyError, UploadRules.Rules rules, Func<string, bool, bool>? ignore = null)
     {
-        var found = Chunks.ListFolder(root);
-        if (found.Files.Count == 0) throw new IOException(emptyError);
+        var found = Chunks.ListFolder(root, ignore: ignore);
+        if (found.Files.Count == 0) throw new IOException(found.Ignored > 0 ? "Everything in this folder is ignored" : emptyError);
         var problem = ListProblem(found.Files, found.Dirs) ?? UploadRules.FileProblem(found.Files.Select(f => f.Path), rules);
         if (problem != null) throw new IOException(problem);
         return found;
@@ -371,7 +373,7 @@ public sealed class Uploader : IDisposable
     }
 
     // mode: 'resume' sends what the server lacks; 'fresh' sends every chunk again; 'check' only counts what the server lacks.
-    public async Task<(bool ok, string? error)> Start(string appid, string source, string mode = "resume", bool publish = false)
+    public async Task<(bool ok, string? error)> Start(string appid, string source, string mode = "resume", bool publish = false, IReadOnlyList<string>? ignore = null)
     {
         var who = account.GetStatus();
         if (!who.SignedIn || who.Role != "admin") return (false, "Admin rights required");
@@ -385,7 +387,7 @@ public sealed class Uploader : IDisposable
         if (UploadRules.SourceProblem(source, rules) is { } barred) return (false, barred);
         if (Directory.Exists(source))
         {
-            try { found = await Task.Run(() => Inventory(source, "The folder is empty", rules)); total = Total(found.Files); } catch (Exception e) { return (false, e.Message); }
+            try { found = await Task.Run(() => Inventory(source, "The folder is empty", rules, IgnoreRules.Compile(ignore ?? []))); total = Total(found.Files); } catch (Exception e) { return (false, e.Message); }
         }
         else if (!File.Exists(source)) return (false, "The folder or file cannot be read");
         else if (!ArchiveExt.IsMatch(Path.GetExtension(source))) return (false, "Pick a folder or a .rar, .zip or .7z file");
@@ -591,7 +593,7 @@ public sealed class Scanner : IDisposable
 
     static Dictionary<string, object?> Refuse(string e) => new() { ["ok"] = false, ["error"] = e };
 
-    async Task<Dictionary<string, object?>> Run(string source, bool isFolder, CancellationToken ct)
+    async Task<Dictionary<string, object?>> Run(string source, bool isFolder, IReadOnlyList<string> ignore, CancellationToken ct)
     {
         void Progress(string stage) { if (!ct.IsCancellationRequested) push("scan", new Dictionary<string, object?> { ["stage"] = stage }); }
         try
@@ -607,7 +609,7 @@ public sealed class Scanner : IDisposable
                 void Counted(int count) => context?.Post(_ => { if (!ct.IsCancellationRequested) push("scan", new Dictionary<string, object?> { ["stage"] = "listing", ["count"] = count }); }, null);
                 var (_, report) = await Task.Run(() =>
                 {
-                    var inv = Chunks.ListFolder(source, ct, Counted);
+                    var inv = Chunks.ListFolder(source, ct, Counted, IgnoreRules.Compile(ignore));
                     return Plan([.. inv.Files.Select(f => new E(f.Path, f.Size, false)), .. inv.Dirs.Select(d => new E(d, 0, true))]);
                 }, ct);
                 Progress("reading");
@@ -646,7 +648,7 @@ public sealed class Scanner : IDisposable
         }
     }
 
-    public Task<Dictionary<string, object?>> Start(string source)
+    public Task<Dictionary<string, object?>> Start(string source, IReadOnlyList<string>? ignore = null)
     {
         var who = account.GetStatus();
         if (!who.SignedIn || who.Role != "admin") return Task.FromResult(Refuse("Admin rights required"));
@@ -656,7 +658,7 @@ public sealed class Scanner : IDisposable
         if (!isFolder && !Uploader.IsArchive(source)) return Task.FromResult(Refuse(wrongKind));
         current?.Cancel();
         var cts = new CancellationTokenSource(); current = cts;
-        return currentTask = Run(source, isFolder, cts.Token);
+        return currentTask = Run(source, isFolder, ignore ?? [], cts.Token);
     }
 
     public void Cancel() => current?.Cancel();

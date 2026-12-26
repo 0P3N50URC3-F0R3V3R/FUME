@@ -288,6 +288,7 @@ public sealed class MainForm : Form
                 if ((J.AsString(J.Get(m, "to_steam_id")) ?? "") is { Length: > 0 } ito && (J.AsString(J.Get(m, "lobby_id")) ?? "") is { Length: > 0 } ilob && (J.AsString(J.Get(m, "to_ip")) ?? "") is { Length: > 0 } iip) svc.Gbe?.SendInvite(ito, ilob, iip);
                 break;
             case "upload": case "scan": _ = SourceAction(sender, m, type, e); break;
+            case "list_folder": ListFolder(sender, m); break;
             case "clear_cache": _ = ClearCache(sender, m); break;
             case "reset_client": _ = ResetClient(sender, m); break;
             case "pick_folder": _ = PickFolder(sender, m); break;
@@ -309,18 +310,43 @@ public sealed class MainForm : Form
             var token = J.AsString(J.Get(m, "token")) ?? "";
             if (token != "") folders.TryGetValue(token, out source);
             else if (e.AdditionalObjects is { Count: > 0 } && e.AdditionalObjects[0] is CoreWebView2File f) source = f.Path;
+            var ignore = IgnoreRules.Clean(J.Get(m, "ignore"));
             if (string.IsNullOrEmpty(source)) r = new { ok = false, error = token != "" ? "Pick the folder again" : "Pick a folder or a file first" };
+            else if (ignore == null) r = new { ok = false, error = "Bad ignore list" };
             else if (type == "upload")
             {
                 var appid = J.AsString(J.Get(m, "appid")) ?? "";
                 var mode = J.AsString(J.Get(m, "mode")) ?? "";
                 var publish = J.Get(m, "publish") is { ValueKind: JsonValueKind.True };
-                var (ok, error) = svc.Uploader != null ? await svc.Uploader.Start(appid, source, mode == "" ? "resume" : mode, publish) : (false, "Not available");
+                var (ok, error) = svc.Uploader != null ? await svc.Uploader.Start(appid, source, mode == "" ? "resume" : mode, publish, ignore) : (false, "Not available");
                 r = ok ? new { ok = true } : new { ok = false, error };
             }
-            else r = svc.Scanner != null ? await svc.Scanner.Start(source) : new Dictionary<string, object?> { ["ok"] = false, ["error"] = "Not available" };
+            else r = svc.Scanner != null ? await svc.Scanner.Start(source, ignore) : new Dictionary<string, object?> { ["ok"] = false, ["error"] = "Not available" };
         }
         catch (Exception ex) { Log.Error(type + ": " + ex); r = new { ok = false, error = ex.Message }; }
+        Reply(sender, m, r);
+    }
+
+    // One level of a picked folder, for ticking what to leave out of an upload.
+    void ListFolder(object? sender, JsonElement m)
+    {
+        folders.TryGetValue(J.AsString(J.Get(m, "token")) ?? "", out var root);
+        var dir = J.AsString(J.Get(m, "dir")) ?? "";
+        object r;
+        if (root == null) r = new { ok = false, error = "Pick the folder again" };
+        else if (dir != "" && Fs.UnsafeRelative(dir) != null) r = new { ok = false, error = "Not allowed" };
+        else
+        {
+            try
+            {
+                var entries = new DirectoryInfo(Path.Combine(root, dir)).GetFileSystemInfos()
+                    // A link is listed but not opened.
+                    .Select(x => new { name = x.Name, dir = x is DirectoryInfo && (x.Attributes & FileAttributes.ReparsePoint) == 0 })
+                    .OrderByDescending(x => x.dir).ThenBy(x => x.name, StringComparer.OrdinalIgnoreCase).Take(2000).ToList();
+                r = new { ok = true, entries };
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { r = new { ok = false, error = "The folder or file cannot be read" }; }
+        }
         Reply(sender, m, r);
     }
 

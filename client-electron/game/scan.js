@@ -171,9 +171,9 @@ async function scanArchive({ archive, unrarPath, tmpDir, signal, onProgress = ()
   }
 }
 
-async function scanFolder({ folder, signal, onProgress = () => {} }) {
+async function scanFolder({ folder, signal, onProgress = () => {}, ignore }) {
   onProgress({ stage: 'listing' });
-  const { files, dirs } = await listFolder(folder, { signal, onProgress: (count) => onProgress({ stage: 'listing', count }) });
+  const { files, dirs } = await listFolder(folder, { signal, ignore, onProgress: (count) => onProgress({ stage: 'listing', count }) });
   const { report } = plan([
     ...files.map((f) => ({ path: f.path, size: f.size, dir: false })),
     ...dirs.map((d) => ({ path: d, size: 0, dir: true })),

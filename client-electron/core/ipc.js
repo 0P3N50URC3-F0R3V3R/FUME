@@ -2,8 +2,11 @@
 
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
+// Electron's fs shows an .asar file as a folder, and games ship them.
+const fs = require('original-fs');
 const { addLocation } = require('./locations');
 const { settingGet } = require('./db');
+const { unsafeRelative } = require('../game/overrides');
 
 // Message types the renderer may send to main (handled by core/messages.js).
 const SEND_TYPES = [
@@ -55,6 +58,24 @@ function createSourceHandlers({ services, db, showFolderDialog, showSaveDialog, 
     return source === undefined ? refuse('Pick the folder again') : start(source);
   }
 
+  // One level of a picked folder, for ticking what to leave out of an upload.
+  async function listFolder(msg, senderUrl) {
+    if (!fromApp(senderUrl)) return refuse('Not allowed');
+    const root = folders.get(msg?.token);
+    if (root === undefined) return refuse('Pick the folder again');
+    const dir = typeof msg.dir === 'string' ? msg.dir : '';
+    if (dir && unsafeRelative(dir)) return refuse('Not allowed');
+    try {
+      const found = await fs.promises.readdir(path.join(root, dir), { withFileTypes: true });
+      // A link is listed but not opened.
+      const entries = found.map((e) => ({ name: e.name, dir: e.isDirectory() }))
+        .sort((a, b) => b.dir - a.dir || a.name.localeCompare(b.name)).slice(0, 2000);
+      return { ok: true, entries };
+    } catch {
+      return refuse('The folder or file cannot be read');
+    }
+  }
+
   const ZIP = [{ name: 'Zip', extensions: ['zip'] }];
 
   // The zip is always one the user picked here. dialog() -> its path, or undefined when cancelled.
@@ -77,6 +98,7 @@ function createSourceHandlers({ services, db, showFolderDialog, showSaveDialog, 
   }
 
   return {
+    listFolder,
     exportSaves: (msg, senderUrl) => withSaveZip(msg, senderUrl, { writes: false }, async () => {
       const { exportName } = require('../game/saves');
       const r = await showSaveDialog({ title: 'Export saves', defaultPath: exportName(db, msg.appid), filters: ZIP });
@@ -104,8 +126,8 @@ function createSourceHandlers({ services, db, showFolderDialog, showSaveDialog, 
         return refuse(e.message);
       }
     },
-    upload: (msg, senderUrl) => withSource(isUploadRequest(msg, senderUrl), msg, (source) => services.uploader.start(msg.appid, source, { mode: msg.mode, publish: msg.publish === true })),
-    scan: (msg, senderUrl) => withSource(isScanRequest(msg, senderUrl), msg, (source) => services.scanner.start(source)),
+    upload: (msg, senderUrl) => withSource(isUploadRequest(msg, senderUrl), msg, (source) => services.uploader.start(msg.appid, source, { mode: msg.mode, publish: msg.publish === true, ignore: msg.ignore })),
+    scan: (msg, senderUrl) => withSource(isScanRequest(msg, senderUrl), msg, (source) => services.scanner.start(source, { ignore: msg.ignore })),
   };
 }
 

@@ -4,6 +4,37 @@
     'use strict';
 
     const HU = {
+        // Upload ignore list
+        'every file ending in .log, in any folder': 'minden .log végű fájl, bármelyik mappában',
+        'steam_api.dll, steam_api64.dll and the like (* is any number of characters)': 'steam_api.dll, steam_api64.dll és hasonlók (* = akárhány karakter)',
+        'save1.dat and saveA.dat, not save10.dat (? is exactly one character)': 'save1.dat és saveA.dat, de a save10.dat nem (? = pontosan egy karakter)',
+        'every folder called Saves, with everything inside': 'minden Saves nevű mappa a teljes tartalmával',
+        'what is inside the Saves folder at the top; the empty folder is still uploaded': 'a legfelső Saves mappa tartalma; az üres mappa feltöltődik',
+        'only config.ini in the picked folder itself, not the ones in subfolders': 'csak a kiválasztott mappában lévő config.ini, az almappákban lévők nem',
+        'only that file at that place': 'csak az a fájl azon a helyen',
+        'files and folders in Mods whose name starts with my_': 'a Mods mappa my_ kezdetű fájljai és mappái',
+        'the .pak files directly in Mods, not those in its subfolders (* does not cross a folder)': 'a közvetlenül a Mods mappában lévő .pak fájlok, az almappákban lévők nem (* nem lép át mappát)',
+        'Upper and lower case do not matter; \\ and / are the same.': 'A kis- és nagybetű nem számít; a \\ és a / ugyanaz.',
+        'No variables such as %APPDATA%: every rule is a path inside the picked game folder.': 'Változók (pl. %APPDATA%) nem használhatók: minden szabály a kiválasztott játékmappán belüli útvonal.',
+        'Examples': 'Példák',
+        'Ignore list': 'Kihagyási lista',
+        'What stays out of a folder upload. The server\'s upload rules still apply.': 'Ami kimarad a mappa feltöltéséből. A szerver feltöltési szabályai ettől függetlenül érvényesek.',
+        'List name': 'Lista neve',
+        'The rules are saved under this name when the game is created.': 'A szabályok ezen a néven mentődnek el, amikor a játék létrejön.',
+        'Rules': 'Szabályok',
+        'One rule per line. * and ? are wildcards. name = anywhere, /name = only in the picked folder, name/ = folders only.': 'Soronként egy szabály. A * és a ? helyettesítő karakter. név = bárhol, /név = csak a kiválasztott mappában, név/ = csak mappa.',
+        '(none)': '(nincs)',
+        'Save as new': 'Mentés újként',
+        'Tick files and folders': 'Fájlok és mappák bejelölése',
+        'Scan': 'Vizsgálat',
+        'Update the server to save ignore lists. The rules still apply to this upload.': 'A kihagyási listák mentéséhez frissítsd a szervert. A szabályok erre a feltöltésre így is érvényesek.',
+        'Ignore list saved': 'Kihagyási lista mentve',
+        'Pick a list first, or use Save as new': 'Előbb válassz listát, vagy használd a Mentés újként gombot',
+        'Type a name for the list': 'Adj nevet a listának',
+        'Scan the folder first': 'Előbb vizsgáld meg a mappát',
+        'Everything in this folder is ignored': 'A mappa teljes tartalma ki van hagyva',
+        'Bad ignore list': 'Hibás kihagyási lista',
+        'Bad list name': 'Hibás listanév',
         // Menu and top bar
         'Black Market': 'Feketepiac', 'Library': 'Könyvtár', 'Community': 'Közösség', 'Server': 'Szerver', 
         'Console': 'Konzol', 'Profile': 'Profil', 'Settings': 'Beállítások', 'Downloads': 'Letöltések', 'Chat': 'Csevegés',
@@ -956,6 +987,9 @@
 
     // {} stands for a value; {1} {2} in the translation reorder them.
     const PATTERNS = [
+        ['Overwrite the ignore list {}?', 'Felülírod ezt a kihagyási listát: {}?'],
+        ['Delete the ignore list {}?', 'Törlöd ezt a kihagyási listát: {}?'],
+        ['Ignore list not saved: {}', 'A kihagyási lista nem lett elmentve: {t}'],
         ['Picked: {}', 'Kiválasztva: {}'],
         ['Scanning {}', 'Vizsgálat: {}'],
         ['Scan failed: {} You can continue without scan results.', 'A vizsgálat nem sikerült: {t} Folytathatod vizsgálati eredmények nélkül is.'],

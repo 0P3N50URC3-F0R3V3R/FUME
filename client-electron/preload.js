@@ -56,12 +56,16 @@ contextBridge.exposeInMainWorld('fume', {
   addLocation: () => ipcRenderer.invoke('fume:add_location'),
   exportSaves: (appid) => ipcRenderer.invoke('fume:export_saves', { appid: String(appid) }),
   importSaves: (appid) => ipcRenderer.invoke('fume:import_saves', { appid: String(appid) }),
-  uploadGame: (appid, source, mode = 'resume', publish = false) => withPickedSource(source, 'fume:upload', {
+  uploadGame: (appid, source, mode = 'resume', publish = false, ignore = []) => withPickedSource(source, 'fume:upload', {
     appid: String(appid),
+    ...(ignore.length ? { ignore: ignore.map(String) } : {}),
     ...(mode === 'resume' ? {} : { mode: String(mode) }),
     ...(publish ? { publish: true } : {}),
   }),
-  scanArchive: (source) => withPickedSource(source, 'fume:scan'),
+  scanArchive: (source, ignore = []) => withPickedSource(source, 'fume:scan', ignore.length ? { ignore: ignore.map(String) } : {}),
+  listFolder: (source, dir = '') => (folderTokens.has(source?.token)
+    ? ipcRenderer.invoke('fume:list_folder', { token: source.token, dir: String(dir) })
+    : Promise.resolve({ ok: false, error: 'Pick the folder again' })),
   send(type, payload) {
     if (typeof type !== 'string' || !SEND_TYPES.has(type)) return false;
     const fields = payload && typeof payload === 'object' ? payload : {};

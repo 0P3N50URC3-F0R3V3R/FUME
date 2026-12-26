@@ -10,6 +10,7 @@ const { removeTree } = require('../core/saferemove');
 const { extract, listEntries } = require('./archive');
 const { CHUNK_SIZE, MAX_FILES, MAX_LIST_BYTES, listFolder, packChunk, chunkLength, checkList } = require('./chunks');
 const { fetchRules, sourceProblem, fileProblem } = require('./uploadrules');
+const { compile, cleanRules } = require('./ignorerules');
 
 const ARCHIVE = /^\.(rar|zip|7z)$/i;
 const REQUEST_TIMEOUT_MS = 10 * 60_000;
@@ -44,9 +45,9 @@ function listProblem(files, dirs) {
   return bytes > MAX_LIST_BYTES ? `The file list of this game is larger than ${MAX_LIST_BYTES / 1024 ** 2} MiB` : null;
 }
 
-async function inventory(root, emptyError, rules, signal) {
-  const found = await listFolder(root, { signal });
-  if (!found.files.length) throw new Error(emptyError);
+async function inventory(root, emptyError, rules, signal, ignore) {
+  const found = await listFolder(root, { signal, ignore });
+  if (!found.files.length) throw new Error(found.ignored ? 'Everything in this folder is ignored' : emptyError);
   const problem = listProblem(found.files, found.dirs) ?? fileProblem(found.files, rules);
   if (problem) throw new Error(problem);
   return found;
@@ -316,7 +317,7 @@ function createUploader({ account, push = null, unrarPath, tmpDir, parallel = 3,
   }
 
   // mode: 'resume' sends what the server lacks; 'fresh' sends every chunk again; 'check' only counts what the server lacks.
-  async function start(appid, source, { mode = 'resume', publish = false } = {}) {
+  async function start(appid, source, { mode = 'resume', publish = false, ignore } = {}) {
     const refuse = (error) => ({ ok: false, error });
     const who = account.status();
     if (!who.signedIn || who.role !== 'admin') return refuse('Admin rights required');
@@ -329,6 +330,8 @@ function createUploader({ account, push = null, unrarPath, tmpDir, parallel = 3,
     };
     const taken = busy();
     if (taken) return taken;
+    const ignored = cleanRules(ignore);
+    if (!ignored) return refuse('Bad ignore list');
     let stat;
     try {
       stat = fs.statSync(source);
@@ -346,7 +349,7 @@ function createUploader({ account, push = null, unrarPath, tmpDir, parallel = 3,
     let found = null;
     if (stat.isDirectory()) {
       try {
-        found = await inventory(source, 'The folder is empty', rules);
+        found = await inventory(source, 'The folder is empty', rules, undefined, compile(ignored));
       } catch (e) {
         return refuse(e.message);
       }

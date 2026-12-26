@@ -19,13 +19,17 @@ const decompress = promisify(zlib.zstdDecompress);
 const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
 // Asynchronous so a folder with very many files never blocks the window; onProgress gets the files seen so far.
-async function listFolder(root, { signal, onProgress = () => {} } = {}) {
+async function listFolder(root, { signal, onProgress = () => {}, ignore } = {}) {
   const files = [];
   const dirs = [];
   let told = 0;
+  let ignored = 0;
   const walk = async (dir, prefix) => {
     signal?.throwIfAborted();
-    const names = await fs.promises.readdir(dir);
+    const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    // Left out before any check, so an ignored link or bad name cannot fail the folder. A link may be to a folder.
+    const names = entries.filter((e) => !ignore?.(prefix + e.name, e.isDirectory() || e.isSymbolicLink())).map((e) => e.name);
+    ignored += entries.length - names.length;
     if (!names.length && prefix) dirs.push(prefix.slice(0, -1));
     for (let at = 0; at < names.length; at += 64) {
       signal?.throwIfAborted();
@@ -47,7 +51,7 @@ async function listFolder(root, { signal, onProgress = () => {} } = {}) {
   await walk(root, '');
   files.sort((a, b) => (a.path < b.path ? -1 : 1));
   dirs.sort();
-  return { files, dirs };
+  return { files, dirs, ignored };
 }
 
 async function packChunk(buf) {

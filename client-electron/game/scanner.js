@@ -8,6 +8,7 @@ const { removeTree } = require('../core/saferemove');
 const { scanArchive, scanFolder } = require('./scan');
 const { ARCHIVE } = require('./uploader');
 const { fetchRules, sourceProblem } = require('./uploadrules');
+const { compile, cleanRules } = require('./ignorerules');
 
 // Quitting during a scan leaves its work folder behind.
 function sweep(tmpDir) {
@@ -29,14 +30,14 @@ function createScanner({ account, push = null, unrarPath, tmpDir, scanFn = scanA
 
   const refuse = (error) => ({ ok: false, error });
 
-  async function run(source, isFolder, signal) {
+  async function run(source, isFolder, rules, signal) {
     const onProgress = (p) => { if (!signal.aborted) emitPush(push, 'scan', p); };
     try {
       const barred = sourceProblem(source, await fetchRules(account));
       if (barred) return refuse(barred);
       if (signal.aborted) return refuse('Cancelled');
       const scan = isFolder
-        ? await folderFn({ folder: source, signal, onProgress })
+        ? await folderFn({ folder: source, signal, onProgress, ignore: compile(rules) })
         : await scanFn({ archive: source, unrarPath, tmpDir, signal, onProgress });
       return signal.aborted ? refuse('Cancelled') : { ok: true, scan };
     } catch (e) {
@@ -46,7 +47,7 @@ function createScanner({ account, push = null, unrarPath, tmpDir, scanFn = scanA
     }
   }
 
-  async function start(source) {
+  async function start(source, { ignore } = {}) {
     const who = account.status();
     if (!who.signedIn || who.role !== 'admin') return refuse('Admin rights required');
     const wrongKind = 'Pick a folder or a .rar, .zip or .7z file';
@@ -55,10 +56,12 @@ function createScanner({ account, push = null, unrarPath, tmpDir, scanFn = scanA
     if (!stat) return refuse('The folder or file cannot be read');
     const isFolder = stat.isDirectory();
     if (!isFolder && !ARCHIVE.test(path.extname(source))) return refuse(wrongKind);
+    const rules = cleanRules(ignore);
+    if (!rules) return refuse('Bad ignore list');
     current?.ctrl.abort();
     const job = { ctrl: new AbortController() };
     current = job;
-    job.finished = run(source, isFolder, job.ctrl.signal);
+    job.finished = run(source, isFolder, rules, job.ctrl.signal);
     return job.finished;
   }
 

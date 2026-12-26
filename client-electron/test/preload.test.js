@@ -40,7 +40,7 @@ function loadPreload(answers = {}) {
 test('preload exposes window.fume with whitelisted send only', () => {
   const { api, sent } = loadPreload();
   assert.equal(api.name, 'fume');
-  assert.deepEqual(Object.keys(api.a).sort(), ['addLocation', 'clearCache', 'exportSaves', 'importSaves', 'on', 'pickFolder', 'resetClient', 'scanArchive', 'send', 'uploadGame']);
+  assert.deepEqual(Object.keys(api.a).sort(), ['addLocation', 'clearCache', 'exportSaves', 'importSaves', 'listFolder', 'on', 'pickFolder', 'resetClient', 'scanArchive', 'send', 'uploadGame']);
   assert.equal(api.a.send('set_server_url', { url: 'http://x' }), true);
   assert.equal(api.a.send('rm_rf', {}), false);
   assert.equal(api.a.send('__proto__', {}), false);

@@ -148,7 +148,8 @@
         el('ul', { className: 'text-muted-2 fume-save-variables' }, ...SAVE_VARIABLES.map((v) => el('li', { textContent: v }))));
     // Not a <label> either, for the same reason.
     const descriptionField = (editor) => el('div', { className: 'fume-form-row' }, el('span', { className: 'fume-label', textContent: 'Description' }), editor.node);
-    const h = { el, button, card, note, field, input, area, check, select, table, savePaths, savePathsField, descriptionField };
+    const request = (method, path, body) => postJson('/api/admin.php', { method, path, body });
+    const h = { el, button, card, note, field, input, area, check, select, table, savePaths, savePathsField, descriptionField, request };
     const scanUi = window.fumeScanUi;
 
     // ── Views ─────────────────────────────────────────────────────────────────
@@ -582,7 +583,7 @@
 
     const NOTHING_PICKED = 'Pick a folder or an archive first';
 
-    async function rescan(g, source, box, trigger, reloadFiles) {
+    async function rescan(g, source, ignore, box, trigger, reloadFiles) {
         if (!source) return window.fumeToast(NOTHING_PICKED, 'error');
         const status = note('Scanning ' + source.name);
         box.replaceChildren(status, button('Cancel scan', () => window.fume.send('scan_cancel'), 'danger'));
@@ -593,7 +594,7 @@
         let files;
         try {
             [r, files] = await Promise.all([
-                window.fume.scanArchive(source).catch((e) => ({ ok: false, error: e.message })),
+                window.fume.scanArchive(source, ignore).catch((e) => ({ ok: false, error: e.message })),
                 api('GET', filesPath(g.appid)),
             ]);
         } finally {
@@ -842,14 +843,18 @@
         const current = note(onServer(g));
         let folder = null;
         const pickedFolder = note('');
+        const ignoreList = window.fumeIgnoreUi.editor(h, { appid: g.appid, source: () => folder });
+        // Archives are uploaded as they are.
+        const ignored = () => (folder ? ignoreList.rules() : []);
         const picker = el('input', { type: 'file', accept: '.rar,.zip,.7z', id: 'rar-input', className: 'fume-input',
-            onchange: () => { folder = null; pickedFolder.textContent = ''; } });
+            onchange: () => { folder = null; pickedFolder.textContent = ''; ignoreList.sourceChanged(); } });
         const pickFolder = button('Pick folder', async () => {
             const r = await window.fume.pickFolder();
             if (!r.ok) return;
             folder = { token: r.token, name: r.name };
             picker.value = '';
             pickedFolder.textContent = 'Picked folder: ' + r.name;
+            ignoreList.sourceChanged();
         });
         const source = () => folder || picker.files[0];
         const { track, status, cancel, paint } = uploadProgress(g.appid);
@@ -867,7 +872,7 @@
         const upload = button('Upload new build', async () => {
             const picked = source();
             if (!picked) return window.fumeToast(NOTHING_PICKED, 'error');
-            const r = await window.fume.uploadGame(g.appid, picked);
+            const r = await window.fume.uploadGame(g.appid, picked, 'resume', false, ignored());
             if (!r.ok) window.fumeToast(r.error, 'error');
         }, 'primary');
 
@@ -875,14 +880,14 @@
             const picked = source();
             if (!picked) return window.fumeToast(NOTHING_PICKED, 'error');
             if (confirmText && !confirm(confirmText)) return;
-            const r = await window.fume.uploadGame(g.appid, picked, mode);
+            const r = await window.fume.uploadGame(g.appid, picked, mode, false, ignored());
             if (!r.ok) window.fumeToast(r.error, 'error');
         });
         const checkUpload = rerun('Check server files', 'check');
         const freshUpload = rerun('Start over', 'fresh', 'Send every part of the game again, also those the server already has?');
 
         const rescanBox = el('div');
-        const rescanButton = button('Rescan', () => rescan(g, source(), rescanBox, rescanButton, reloadFiles));
+        const rescanButton = button('Rescan', () => rescan(g, source(), ignored(), rescanBox, rescanButton, reloadFiles));
 
         const section = (title) => el('h5', { className: 'fume-admin-section', textContent: title });
         const images = imagesArea(g);
@@ -892,6 +897,7 @@
             note('Uploads continue while you use other pages. After an interruption, upload the same folder or archive again to resume.'),
             note('Rescan lists the programs and config files of the picked folder or archive next to what is saved, before or after uploading it.'),
             el('div', { className: 'fume-admin-bar' }, pickFolder, picker), pickedFolder,
+            ignoreList.node,
             el('div', { className: 'fume-admin-bar' }, upload, checkUpload, freshUpload, rescanButton, cancel), track, status, rescanBox,
             section('Images'),
             ...images.nodes);

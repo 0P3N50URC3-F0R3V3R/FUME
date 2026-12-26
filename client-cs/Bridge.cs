@@ -52,8 +52,9 @@ public static class Bridge
     addLocation: () => call('add_location'),
     exportSaves: (appid) => call('export_saves', { appid: String(appid) }),
     importSaves: (appid) => call('import_saves', { appid: String(appid) }),
-    uploadGame: (appid, source, mode = 'resume', publish = false) => withSource(source, 'upload', { appid: String(appid), ...(mode === 'resume' ? {} : { mode: String(mode) }), ...(publish ? { publish: true } : {}) }),
-    scanArchive: (source) => withSource(source, 'scan', {}),
+    uploadGame: (appid, source, mode = 'resume', publish = false, ignore = []) => withSource(source, 'upload', { appid: String(appid), ...(mode === 'resume' ? {} : { mode: String(mode) }), ...(publish ? { publish: true } : {}), ...(ignore.length ? { ignore: ignore.map(String) } : {}) }),
+    scanArchive: (source, ignore = []) => withSource(source, 'scan', ignore.length ? { ignore: ignore.map(String) } : {}),
+    listFolder: (source, dir = '') => (source && folderTokens.has(source.token) ? call('list_folder', { token: source.token, dir: String(dir) }) : Promise.resolve({ ok: false, error: 'Pick the folder again' })),
     send(type, payload) {
       if (typeof type !== 'string' || !SEND.has(type)) return false;
       wv.postMessage({ ...(payload && typeof payload === 'object' ? payload : {}), type });

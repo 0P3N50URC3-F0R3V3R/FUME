@@ -266,6 +266,7 @@ async function start() {
         showFolderDialog: (title = 'Pick the game\'s folder') => dialog.showOpenDialog(mainWindow, { title: tr(db, title), properties: ['openDirectory'] }),
     });
     ipcMain.handle('fume:pick_folder', e => sources.pickFolder(e.senderFrame && e.senderFrame.url));
+    ipcMain.handle('fume:list_folder', (e, msg) => sources.listFolder(msg, e.senderFrame && e.senderFrame.url));
     ipcMain.handle('fume:add_location', e => sources.addLocation(e.senderFrame && e.senderFrame.url));
     ipcMain.handle('fume:upload', (e, msg) => sources.upload(msg, e.senderFrame && e.senderFrame.url));
     ipcMain.handle('fume:scan', (e, msg) => sources.scan(msg, e.senderFrame && e.senderFrame.url));

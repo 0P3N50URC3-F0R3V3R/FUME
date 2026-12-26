@@ -1,0 +1,11 @@
+[
+  { "rules": ["*.log"], "match": [["a.log", false], ["x/y/B.LOG", false], ["dir.log", true]], "keep": [["a.logs", false], ["log", false]] },
+  { "rules": ["saves/"], "match": [["saves", true], ["a/Saves", true]], "keep": [["saves", false]] },
+  { "rules": ["saves"], "match": [["saves", true], ["a/saves", false]], "keep": [["mysaves", true]] },
+  { "rules": ["mods/my_*"], "match": [["mods/my_one", false], ["Mods/MY_x", true]], "keep": [["a/mods/my_one", false], ["mods/sub/my_one", false], ["mods/x", false]] },
+  { "rules": ["/config.dll"], "match": [["config.dll", false]], "keep": [["bin/config.dll", false]] },
+  { "rules": ["bin\\x64\\?.dll"], "match": [["bin/x64/a.dll", false]], "keep": [["bin/x64/ab.dll", false], ["bin/x64/.dll", false]] },
+  { "rules": ["a*b"], "match": [["axxb", false]], "keep": [["a/b", false]] },
+  { "rules": ["[1] (x)+.txt", "  ", "/", "Őrült*"], "match": [["d/[1] (x)+.txt", false], ["őrült mentés", true]], "keep": [["1 x.txt", false], ["anything", false]] },
+  { "rules": ["saves/*"], "match": [["saves/a", false], ["saves/sub", true]], "keep": [["saves", true]] }
+]

@@ -68,6 +68,19 @@ The admin client (not the server) builds the chunks and talks to these admin end
 
 An interrupted upload continues from what the server already has; only missing chunks are sent. Sending the same game again produces the same build id. The game is shown to players only when `is_active` is 1.
 
+## Upload ignore lists
+
+A folder upload (not an archive) can leave files and folders out. The admin client applies the rules before the scan and the upload; the server only stores the lists, in `data\depots\<appid>\ignorelist\<name>_ignore_filelist.json` as `{"v":1,"rules":[...]}`: at most 50 lists per game, 2000 rules per list, 500 characters per rule.
+
+| Rule | Leaves out |
+| --- | --- |
+| `*.log` | a file or folder with such a name at any depth |
+| `mods/my_*` | only at that place under the picked folder |
+| `/config.dll` | only in the picked folder itself |
+| `saves/` | folders only |
+
+Matching ignores case, `\` counts as `/`, and `*` and `?` do not cross a `/`. An ignored folder takes everything inside with it. The global upload rules still apply to what remains. A file that was in the previous build and is now ignored leaves players' installs on update, like any removed file.
+
 ## Download and update
 
 Players use `GET /api.php?action=filelist&appid=<appid>` (the build list) and `action=chunk&appid=<appid>&hash=<hash>` (one stored chunk), plus `action=manifest` for launch data. A client:

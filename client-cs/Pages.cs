@@ -21,7 +21,7 @@ public static class Pages
         ["downloads"] = ["downloads.js"],
         ["chat"] = ["chat.js"],
         ["game"] = ["gamelist.js", "gamelist-resize.js", "description.js", "game.js"],
-        ["admin"] = ["description.js", "admin-scan.js", "admin-art.js", "admin-wizard.js", "admin.js"],
+        ["admin"] = ["description.js", "admin-scan.js", "admin-art.js", "admin-ignore.js", "admin-wizard.js", "admin.js"],
     };
 
     public static readonly Dictionary<string, string> Titles = new()
