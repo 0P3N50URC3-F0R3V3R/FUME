@@ -132,9 +132,9 @@
                 el('div', { className: 'fume-admin-bar' }, pick, picker),
                 s.source ? note('Picked: ' + s.source.name) : null,
                 s.uploaded ? note('The game is created and uploading; upload a new build later from Edit game.') : null,
-                folder ? ignoreList.node : null,
                 scanButton ? el('div', { className: 'fume-admin-bar' }, scanButton) : null,
                 scanBox,
+                folder ? ignoreList.node : null,
             ];
         }
 

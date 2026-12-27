@@ -59,9 +59,25 @@
         const a = await (await fetch('/api/server_account.php')).json();
         return !!a.signedIn && a.role === 'admin';
     }
+    const serverLine = line => api('/api/admin.php', { method: 'POST', path: 'console', body: { line } });
+    // What `<job> status` says while the server's background job still runs.
+    const RUNNING = { depth: /^Depth (\d+\/\d+:|is starting)/, verify: /^(Checking \d+\/|Verify is starting)/ };
     async function remote(line) {
-        const j = await api('/api/admin.php', { method: 'POST', path: 'console', body: { line } });
-        if (j?.output) write(j.output);
+        const j = await serverLine(line);
+        if (!j?.output) return;
+        write(j.output);
+        const job = /^(depth|verify)\s/i.exec(line)?.[1].toLowerCase();
+        if (job && /^(Depth|Verify) started/.test(j.output)) await follow(job);
+    }
+    // The server only answers that the job started, so its end has to be asked for.
+    async function follow(job) {
+        let last = '';
+        do {
+            await new Promise(r => setTimeout(r, 3000));
+            const j = await serverLine(job + ' status');
+            if (!j?.output) return;
+            if (j.output !== last) write(last = j.output);
+        } while (RUNNING[job].test(last));
     }
 
     const playerLine = pl => write('  ' + pl.persona_name + ' @ ' + pl.ip_address + ' [' + pl.status + ']');

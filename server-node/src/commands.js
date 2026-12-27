@@ -252,7 +252,8 @@ function createCommands(srv, { stop }) {
         const [, name, rest = ''] = /^\s*(\S*)(?:\s+(.*?))?\s*$/.exec(line);
         if (!name) return '';
         const key = name.toLowerCase();
-        if (source) log.info(`Console: ${source.admin} ran ${[key, rest.split(/\s+/)[0]].filter(Boolean).join(' ')}`);
+        // A client asks for a job's status every few seconds until it ends.
+        if (source && !/^(depth|verify) status$/.test(`${key} ${rest}`)) log.info(`Console: ${source.admin} ran ${[key, rest.split(/\s+/)[0]].filter(Boolean).join(' ')}`);
         if (!Object.hasOwn(commands, key)) return `Unknown command "${name}". Type help.`;
         return commands[key](rest, source, key);
     }

@@ -281,6 +281,25 @@
                 else fail(r.data);
             });
             clear.hidden = true;
+            const autoRemove = check('auto_remove', 'Auto remove finished from list', window.localStorage?.getItem('fume.autoRemoveUploads') === '1');
+            autoRemove.title = 'Only uploads that were published automatically, with no error.';
+            const box = autoRemove.children[0];
+            const tidy = () => {
+                empty.hidden = rows.size > 0;
+                clear.hidden = ![...rows.values()].some((r) => ['done', 'checked', 'error', 'cancelled'].includes(r.last?.status));
+            };
+            const removePublished = () => {
+                const gone = box.checked ? [...rows].filter(([, r]) => r.last.status === 'done' && r.last.published) : [];
+                if (!gone.length) return;
+                for (const [appid] of gone) rows.delete(appid);
+                order();
+                tidy();
+                postJson('/api/admin_upload.php', { clear: 'published' });
+            };
+            box.onchange = () => {
+                window.localStorage?.setItem('fume.autoRemoveUploads', box.checked ? '1' : '0');
+                removePublished();
+            };
             function paintRow(s) {
                 let row = rows.get(s.appid);
                 if (!row) {
@@ -294,13 +313,13 @@
                 row.last = s;
                 row.progress.paint(s);
                 row.publish.hidden = !(s.status === 'done' && !s.published && !inStore.has(s.appid));
-                empty.hidden = true;
-                clear.hidden = ![...rows.values()].some((r) => ['done', 'checked', 'error', 'cancelled'].includes(r.last?.status));
+                tidy();
+                removePublished();
             }
             onUpload = paintRow;
             list.forEach(paintRow);
-            empty.hidden = list.length > 0;
-            return [el('div', { className: 'fume-admin-bar' }, clear), empty, holder];
+            tidy();
+            return [el('div', { className: 'fume-admin-bar' }, clear, autoRemove), empty, holder];
         });
     }
 
@@ -897,8 +916,8 @@
             note('Uploads continue while you use other pages. After an interruption, upload the same folder or archive again to resume.'),
             note('Rescan lists the programs and config files of the picked folder or archive next to what is saved, before or after uploading it.'),
             el('div', { className: 'fume-admin-bar' }, pickFolder, picker), pickedFolder,
-            ignoreList.node,
             el('div', { className: 'fume-admin-bar' }, upload, checkUpload, freshUpload, rescanButton, cancel), track, status, rescanBox,
+            ignoreList.node,
             section('Images'),
             ...images.nodes);
         return { node, open: images.trailer.open, close: images.trailer.close };

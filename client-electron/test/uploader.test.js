@@ -441,6 +441,12 @@ test('publish: true makes the game visible once its upload is done', async () =>
   await waitFor(() => events.find((e) => e.appid === appid && e.published), 120000);
   const depot = (await account.call('/admin/api/depots', { method: 'GET' })).data.depots.find((g) => g.appid === appid);
   assert.ok(depot.is_active);
+
+  const other = await newGame();
+  await u.start(other, folder(small(1)));
+  await waitFor(() => u.list().find((j) => j.appid === other && j.status === 'done'), 120000);
+  u.clearDone(true);
+  assert.deepEqual(u.list().map((j) => j.appid), [other]);
 });
 
 test('ignored files stay off the server, also the ones the global rules refuse', async () => {

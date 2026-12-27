@@ -35,6 +35,7 @@ function runScript(code, fetch) {
     document: { getElementById: get, createElement: element, querySelectorAll: () => [] },
     window: { addEventListener() {} },
     fetch,
+    setTimeout: (fn) => setImmediate(fn),
     setInterval: () => 1,
     clearInterval() {},
     FormData: class {},
@@ -80,6 +81,24 @@ test('console: remote sends the rest of the line and prints the output', async (
   const { calls, printed } = await consoleLine('remote news add Party | at  8', () => ({ success: true, output: 'Added news 2.' }));
   assert.deepEqual(calls, [{ url: '/api/admin.php', body: { method: 'POST', path: 'console', body: { line: 'news add Party | at  8' } } }]);
   assert.deepEqual(printed, ['> remote news add Party | at  8', 'Added news 2.']);
+});
+
+test('console: a background job is followed until its final summary', async () => {
+  for (const [line, started, running, done] of [
+    ['remote depth all', 'Depth started: 2 games.', ['Depth is starting.', 'Depth 1/2: A', 'Depth 1/2: A'], 'Done: 2 depth pictures.'],
+    ['remote verify all quick', 'Verify started.', ['Verify is starting.', 'Checking 1/2: A (50%)'], 'Done: 2 of 2 clean, 0 problems. Report: r.txt'],
+  ]) {
+    const statuses = [...running, done];
+    const { calls, printed } = await consoleLine(line, ({ url, body }) => (url === '/api/server_account.php' ? { signedIn: true, role: 'admin' }
+      : { success: true, output: body.body.line.endsWith(' status') ? statuses.shift() : started }));
+    assert.deepEqual(printed.slice(1), [started, ...new Set(running), done]);
+    assert.equal(calls.filter((c) => c.body?.body.line.endsWith(' status')).length, running.length + 1);
+  }
+});
+
+test('console: a job that did not start is not followed', async () => {
+  const { calls } = await consoleLine('remote depth all', () => ({ success: true, output: 'A depth run is already running.' }));
+  assert.equal(calls.length, 1);
 });
 
 test('console: remote passwd and admin are echoed with ***', async () => {

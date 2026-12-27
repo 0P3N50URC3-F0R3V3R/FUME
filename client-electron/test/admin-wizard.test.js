@@ -493,6 +493,8 @@ test('ignore rules go to the scan and the upload, are saved with the new game, a
   await click('Add game');
   await click('Pick folder');
   const type = (text) => { named('ignore_rules').value = text; named('ignore_rules').oninput(); };
+  const order = () => p.find(() => true).filter((n) => n.textContent === 'Scan' || n.name === 'ignore_rules').map((n) => n.name ?? n.textContent);
+  assert.deepEqual(order(), ['Scan', 'ignore_rules'], 'Scan is above the ignore list');
   type('saves/\n\n *.log ');
   await click('Scan');
   type('saves/');

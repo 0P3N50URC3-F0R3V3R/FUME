@@ -317,7 +317,8 @@ public sealed class Commands(FumeApp srv, Action stop)
         if (name.Length == 0) return "";
         var db = srv.Db;
         var key = name.ToLowerInvariant();
-        if (source != null)
+        // A client asks for a job's status every few seconds until it ends.
+        if (source != null && !(key is "depth" or "verify" && rest == "status"))
             Log.Info($"Console: {source.Admin} ran {string.Join(" ", new[] { key, Regex.Split(rest, @"\s+")[0] }.Where(p => p.Length > 0))}");
         switch (key)
         {

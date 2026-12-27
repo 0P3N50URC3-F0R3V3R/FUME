@@ -2,6 +2,20 @@
 
 All four programs (Electron client, C# client, Node server, C# server) share one version number.
 
+## 0.15.3 - 2026-12-27
+
+### Added
+
+- Uploads page: **Auto remove finished from list**. Takes off uploads that were published automatically and without errors; everything else stays.
+
+### Changed
+
+- Folder uploads: **Scan** (and in Edit game the upload and rescan buttons) are above the ignore list, so a long list does not have to be scrolled past.
+
+### Fixed
+
+- Console: `remote depth` and `remote verify` only showed that the job started. The console now follows the job and prints its progress and final summary.
+
 ## 0.15.2 - 2026-12-26
 
 ### Added

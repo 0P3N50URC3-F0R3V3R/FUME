@@ -368,6 +368,7 @@ test('edit game: Upload new build and Rescan take a picked folder or a file, whi
 
   await click('Pick folder');
   assert.ok(p.shown().includes('Picked folder: ' + XSS('dir')));
+  assert.deepEqual(p.find((n) => n.textContent === 'Rescan' || n.name === 'ignore_rules').map((n) => n.name ?? n.textContent), ['Rescan', 'ignore_rules']);
   await click('Upload new build');
   await click('Rescan');
   assert.deepEqual([uploaded[0].token, scanned[0].token], ['tok', 'tok']);
@@ -591,6 +592,34 @@ test('the finished uploads can be cleared from the queue', async () => {
   p.buttons('Clear finished')[0].onclick();
   await p.settle();
   assert.deepEqual(JSON.parse(JSON.stringify(p.uploadPosts)), [{ clear: true }]);
+});
+
+test('auto remove takes only uploads that were published automatically off the queue', async () => {
+  const store = new Map();
+  const data = {
+    depots: { depots: [] },
+    '/api/admin_upload.php': [upload('5', 'done', { publish: true, published: true }), upload('6', 'done'),
+      upload('7', 'done', { publish: true, publishError: 'x' }), upload('8', 'error', { publish: true })],
+  };
+  const p = adminScript(data, {}, { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) });
+  const rows = () => [...p.shown().matchAll(/\((\d)\)/g)].map((m) => m[1]);
+  await p.open('uploads');
+  assert.deepEqual(rows(), ['5', '6', '7', '8']);
+  assert.equal(p.uploadPosts.length, 0);
+  const box = () => p.find((n) => n.name === 'auto_remove')[0];
+  box().checked = true;
+  box().onchange();
+  await p.settle();
+  assert.deepEqual(rows(), ['6', '7', '8']);
+  assert.deepEqual(JSON.parse(JSON.stringify(p.uploadPosts)), [{ clear: 'published' }]);
+
+  await p.open('uploads');
+  assert.equal(box().checked, true, 'the choice is remembered');
+  p.pushes.upload(upload('9', 'done', { publish: true }));
+  assert.deepEqual(rows(), ['6', '7', '8', '9'], 'not yet published');
+  p.pushes.upload(upload('9', 'done', { publish: true, published: true }));
+  await p.settle();
+  assert.deepEqual(rows(), ['6', '7', '8']);
 });
 
 const tabPanes = (p) => p.find((n) => n.dataset.pane);

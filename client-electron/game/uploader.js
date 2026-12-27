@@ -395,8 +395,9 @@ function createUploader({ account, push = null, unrarPath, tmpDir, parallel = 3,
       } else job.ctrl.abort();
     },
     list: () => [...jobs.values()].map((j) => ({ ...j.state })),
-    clearDone() {
-      for (const [appid, job] of jobs) if (FINISHED.includes(job.state.status) && !job.running) jobs.delete(appid);
+    // publishedOnly: the job reports `published` as its last step, a moment before it stops counting as running.
+    clearDone(publishedOnly = false) {
+      for (const [appid, job] of jobs) if (publishedOnly ? job.state.published : FINISHED.includes(job.state.status) && !job.running) jobs.delete(appid);
     },
     stop() {
       stopped = true;

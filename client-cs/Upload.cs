@@ -423,11 +423,12 @@ public sealed class Uploader : IDisposable
 
     public List<Dictionary<string, object?>> List() { lock (gate) return jobs.Values.Select(Snapshot).ToList(); }
 
-    public void ClearDone()
+    // publishedOnly: the job reports `published` as its last step, a moment before it stops counting as running.
+    public void ClearDone(bool publishedOnly = false)
     {
         lock (gate)
             foreach (var (appid, job) in jobs.ToList())
-                if (!job.Running && Snapshot(job)["status"] is "done" or "checked" or "error" or "cancelled") jobs.Remove(appid);
+                if (publishedOnly ? job.State.ContainsKey("published") : !job.Running && Snapshot(job)["status"] is "done" or "checked" or "error" or "cancelled") jobs.Remove(appid);
     }
 
     public void Dispose()

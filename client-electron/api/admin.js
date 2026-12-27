@@ -132,7 +132,7 @@ function uploadState(ctx) {
   if (!ctx.user) return NOT_AUTH();
   const uploader = ctx.services?.uploader;
   if (ctx.req.method === 'POST') {
-    if (ctx.body.clear) uploader?.clearDone();
+    if (ctx.body.clear) uploader?.clearDone(ctx.body.clear === 'published');
     else uploader?.cancel(phpString(ctx.body.appid));
   }
   return { json: { success: true, uploads: uploader?.list() ?? [] } };

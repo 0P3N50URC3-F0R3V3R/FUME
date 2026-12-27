@@ -120,6 +120,8 @@
         'Edit game': 'Játék szerkesztése',
         'Publish': 'Közzététel',
         'Clear finished': 'Befejezettek törlése',
+        'Auto remove finished from list': 'Befejezettek automatikus eltávolítása a listából',
+        'Only uploads that were published automatically, with no error.': 'Csak a hiba nélkül, automatikusan közzétett feltöltések.',
         'How do you want to use FUME?': 'Hogyan szeretnéd használni a FUME-ot?',
         'Full: friends, chat and cloud saves': 'Teljes: barátok, csevegés és felhőmentések',
         'Read-only: download games without a server account': 'Csak olvasás: játékok letöltése szerverfiók nélkül',

@@ -162,7 +162,7 @@ public static class PagesAdmin
             var up = c.Svc.Uploader;
             if (c.Method == "POST")
             {
-                if (c.Field("clear") != "") up?.ClearDone();
+                if (c.Field("clear") != "") up?.ClearDone(c.Field("clear") == "published");
                 else up?.Cancel(c.Field("appid"));
             }
             return Result.OfJson(new { success = true, uploads = up?.List() ?? [] });
