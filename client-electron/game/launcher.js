@@ -10,6 +10,7 @@ const path = require('node:path');
 const { settingGet, settingSet, activeUser } = require('../core/db');
 const { dataDir: defaultDataDir, logError, logWarn, phpEmpty, phpString, phpTrim, isObject } = require('../core/functions');
 const { writeGbeSettings, launchGame } = require('../core/gbe_settings');
+const deleting = require('../core/deleting');
 const { gameOverrides, overrideInis, withPersona } = require('../core/gameoverrides');
 const { applyOverrides, mergeIni, writeContained } = require('./overrides');
 const { playerNames, ownIds, ensureGameIdentity, applyGbeIdentity, nemirFile, applyNemirIdentity } = require('./identity');
@@ -192,6 +193,7 @@ function createLauncher({
   }
 
   async function launch(appid, { commandIndex = -1, user = null } = {}) {
+    if (deleting.has(String(appid))) throw new LaunchError(409, 'The game is being uninstalled');
     appid = phpTrim(phpString(appid));
     const u = user || activeUser(db);
     if (!u) throw new LaunchError(401, 'Not authenticated');

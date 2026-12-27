@@ -324,3 +324,37 @@ test('download refuses to update a running game', async () => {
   const t = mk({ services: { downloader: { enqueue: async () => ({ id: 1 }) }, launcher: { isRunning: () => true } } });
   assert.equal((await t.call('POST', '/api/download.php', { appid: '1001' })).status, 423);
 });
+
+test('game_delete runs beside the app: the loop stays free, the game is locked, junctions are not followed', async () => {
+  const { removeTreeAsync } = require('../core/saferemove');
+  const deleting = require('../core/deleting');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fume-rm-'));
+  const outside = path.join(root, 'outside');
+  const game = path.join(root, 'game');
+  fs.mkdirSync(path.join(game, 'sub', 'deep'), { recursive: true });
+  fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(outside, 'keep'), 'x');
+  fs.symlinkSync(outside, path.join(game, 'sub', 'link'), 'junction');
+  for (let i = 0; i < 30; i++) fs.writeFileSync(path.join(game, 'sub', `f${i}`), 'x');
+  fs.writeFileSync(path.join(game, 'sub', 'deep', 'ro'), 'x');
+  fs.chmodSync(path.join(game, 'sub', 'deep', 'ro'), 0o444);
+  let turned = false;
+  setImmediate(() => { turned = true; });
+  await removeTreeAsync(game);
+  assert.equal(turned, true);
+  assert.equal(fs.existsSync(game), false);
+  assert.equal(fs.readFileSync(path.join(outside, 'keep'), 'utf8'), 'x');
+  await removeTreeAsync(game);
+  fs.rmSync(root, { recursive: true, force: true });
+
+  const t = mk({ services: { launcher: { isRunning: () => false }, downloader: { cancelApp: async () => {} } } });
+  deleting.add('1001');
+  try {
+    assert.equal((await t.call('POST', '/api/game_delete.php', { appid: '1001' })).status, 409);
+    assert.equal((await t.call('POST', '/api/download.php', { appid: '1001' })).status, 409);
+  } finally {
+    deleting.delete('1001');
+  }
+  assert.equal((await t.call('POST', '/api/game_delete.php', { appid: '1001' })).status, 200);
+  assert.equal(deleting.size, 0);
+});

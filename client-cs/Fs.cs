@@ -159,6 +159,19 @@ public static class Fs
         DeleteFile(target);
     }
 
+    // RemoveTree off the calling thread: a game folder holds many files. Files of one folder go 8 at a time,
+    // folders one after another.
+    public static Task RemoveTreeAsync(string target) => Task.Run(() => RemoveTreeParallel(target));
+
+    static void RemoveTreeParallel(string target)
+    {
+        if (Lstat(target) is not DirectoryInfo d || IsLink(d)) { RemoveTree(target); return; }
+        var entries = d.GetFileSystemInfos();
+        Parallel.ForEach(entries.Where(e => e is FileInfo || IsLink(e)), new ParallelOptions { MaxDegreeOfParallelism = 8 }, e => RemoveTree(e.FullName));
+        foreach (var e in entries) if (e is DirectoryInfo && !IsLink(e)) RemoveTreeParallel(e.FullName);
+        Directory.Delete(target);
+    }
+
     public static void DeleteFile(string f)
     {
         try { File.Delete(f); }

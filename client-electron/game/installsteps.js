@@ -6,7 +6,7 @@
 const { spawn, execFile } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
-const { parseArgs } = require('../core/gbe_settings');
+const { parseArgs, interpreter } = require('../core/gbe_settings');
 const { canonical, isSameOrInside } = require('../core/pathguard');
 
 // 3010: reboot required. 1638: a newer version is already installed.
@@ -18,7 +18,7 @@ const START_FAILED = 'FUME_STEP_START_FAILED';
 // cmd.exe parses a batch file's argument line, so these would chain or redirect commands (or expand variables).
 const BATCH_UNSAFE_ARGS = /[&|<>^%\r\n]/;
 
-// ShellExecute through ProcessStartInfo: used for batch files, msiexec and elevation. Start-Process is not used
+// ShellExecute through ProcessStartInfo: used for batch files, scripts, msiexec and elevation. Start-Process is not used
 // because it reads [ ] and backticks in -FilePath as a wildcard and can start a different file. The script
 // is a constant; file, argument line and working dir travel only in the environment.
 const INSTALL_STEP_SCRIPT =
@@ -156,11 +156,14 @@ async function runStep(step, installDir, onLog, opts) {
   const ext = path.extname(exe).toLowerCase();
   const batch = ext === '.bat' || ext === '.cmd';
   const msi = ext === '.msi';
-  if (!batch && !msi && ext !== '.exe' && ext !== '.com') throw failed(step.exe, 'unsupported file type; use .exe, .com, .msi, .bat or .cmd');
+  const script = interpreter(exe, args);
+  if (!batch && !msi && !script && ext !== '.exe' && ext !== '.com') {
+    throw failed(step.exe, 'unsupported file type; use .exe, .com, .msi, .bat, .cmd, .ps1, .reg, .crt or .sh');
+  }
   if (batch && BATCH_UNSAFE_ARGS.test(args)) throw failed(step.exe, 'args of a .bat/.cmd step must not contain & | < > ^ % or line breaks');
   const elevate = step.elevate === true;
   // msiexec parses its raw command line (PROP="a b"), so the admin's string must not be re-quoted by spawn.
-  const viaShell = batch || msi || elevate;
+  const viaShell = batch || msi || !!script || elevate;
   onLog(`install step: ${step.exe} ${args}${elevate ? ' (elevated)' : ''}`.trimEnd());
 
   let code;
@@ -168,11 +171,13 @@ async function runStep(step, installDir, onLog, opts) {
     if (viaShell) {
       code = await runShell(
         {
-          file: msi ? system32('msiexec.exe') : exe,
-          args: msi ? `/i "${exe}"${args ? ' ' + args : ''}` : args,
+          ...(script || {
+            file: msi ? system32('msiexec.exe') : exe,
+            args: msi ? `/i "${exe}"${args ? ' ' + args : ''}` : args,
+          }),
           cwd,
           elevate,
-          hidden: batch,
+          hidden: batch || ext === '.ps1' || ext === '.reg',
         },
         opts
       );

@@ -2,6 +2,19 @@
 
 All four programs (Electron client, C# client, Node server, C# server) share one version number.
 
+## 0.16.0 - 2026-12-27
+
+### Added
+
+- Game scan lists `.ps1`, `.reg`, `.crt` and `.sh` files next to `.exe`, `.bat` and `.cmd`. They start as **Ignore** and can be picked as Launch or Install step.
+  - `.ps1` runs with PowerShell (execution policy bypassed), `.reg` is imported with `reg import`, `.crt` is added to the current user's trusted root certificates (Windows asks the player to confirm).
+  - `.sh` is opened with whatever the player's PC associates with it, such as Git Bash. Windows has no interpreter of its own.
+  - Players need this version: older clients fail install steps of the new types.
+
+### Fixed
+
+- Uninstalling a game with many files no longer freezes the client. The files are deleted in the background, several at a time; meanwhile that game cannot be started or downloaded.
+
 ## 0.15.4 - 2026-12-27
 
 ### Changed

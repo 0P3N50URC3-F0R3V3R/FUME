@@ -250,3 +250,9 @@ test('a .json edit that does not parse is not saved; an untouched file is left a
   assert.deepEqual(plain(v.edits()), [{ path: 'g/a.JSON', content: '\uFEFF{"a":2}\r\n' }, { path: 'g/c.ini', content: '{oops' }]);
   assert.equal(toasts.length, 1);
 });
+
+test('script types are labelled, also saved entries the scan no longer has', () => {
+  const saved = { install_steps: ['a.reg', 'b.CRT', 'c.sh', 'd.ps1', 'e.cmd'].map((e) => ({ exe: e })) };
+  const choices = plain(ui.choicesFrom({ exes: [] }, saved));
+  assert.deepEqual(choices.map((c) => c.kind), ['reg', 'crt', 'sh', 'ps1', 'bat']);
+});

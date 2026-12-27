@@ -255,6 +255,7 @@
         if (act === 'delete') {
             const path = g?.install_path || '(unknown path)';
             if (!confirm('Uninstall from disk?\n\nThis will permanently delete:\n' + path + '\n\nThe game stays in your library.')) return;
+            window.fumeToast('Uninstalling…', 'info');
             const j = await postJson('/api/game_delete.php', { appid });
             window.fumeToast(j.success ? 'Uninstalled from disk' : 'Failed: ' + (j.error || ''), j.success ? 'success' : 'error');
             if (j.success) gone(appid);

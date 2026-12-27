@@ -29,6 +29,7 @@ public static class GameApi
             if (appid == "") return Err(400, "Missing appid");
             var dl = c.Svc.Downloader; if (dl == null) return Err(500, "Downloader unavailable");
             if (c.Svc.Launcher?.IsRunning(appid) == true) return Err(423, "Close the game first");
+            if (Launcher.Deleting.Contains(appid)) return Err(409, "The game is being uninstalled");
             var location = c.Field("location");
             try
             {
@@ -76,7 +77,9 @@ public static class GameApi
             var action = c.Field("action");
             if (action is not ("pause" or "resume" or "cancel" or "retry")) return Err(400, "Bad action");
             long.TryParse(c.Field("id"), out var id);
-            if (!c.Db.Any("SELECT 1 FROM downloads WHERE id = ?", id)) return Err(404, "Download not found");
+            var row = c.Db.One("SELECT appid FROM downloads WHERE id = ?", id);
+            if (row == null) return Err(404, "Download not found");
+            if (action is "resume" or "retry" && Launcher.Deleting.Contains(row.S("appid"))) return Err(409, "The game is being uninstalled");
             var dl = c.Svc.Downloader; if (dl == null) return Err(500, "Downloader unavailable");
             try
             {
@@ -384,6 +387,7 @@ public static class GameApi
         if (c.User == null) return NotAuth();
         var appid = AppIdOf(c);
         if (appid == "") return Err(400, "Missing appid");
+        if (!Launcher.Deleting.Add(appid)) return Err(409, "The game is being uninstalled");
         try
         {
             if (c.Svc.Launcher?.IsRunning(appid) == true) return Err(409, "Close the game first");
@@ -395,7 +399,7 @@ public static class GameApi
                 if (Fs.IsProtectedDeleteTarget(installPath, Locs.List(c.Db))) { refused = true; Log.Warn($"game_delete: refusing to delete protected path {installPath}"); }
                 else
                 {
-                    try { Fs.RemoveTree(installPath); } catch { }
+                    try { await Fs.RemoveTreeAsync(installPath); } catch { }
                     deleted = !Directory.Exists(installPath);
                     if (!deleted) { Log.Warn($"game_delete: could not fully remove {installPath}"); return Err(500, "Some files could not be deleted. Close anything using them and retry."); }
                 }
@@ -410,6 +414,7 @@ public static class GameApi
             return Result.OfJson(o);
         }
         catch (Exception e) { Log.Error("api/game_delete: " + e.Message); return Err(500, e.Message); }
+        finally { Launcher.Deleting.Remove(appid); }
     }
 
     static async Task<Result> SavesApi(Ctx c)
@@ -503,7 +508,8 @@ public static class Shortcuts
             var t = Type.GetTypeFromProgID("WScript.Shell")!;
             dynamic sh = Activator.CreateInstance(t)!;
             dynamic lnk = sh.CreateShortcut(file);
-            lnk.TargetPath = exe; lnk.WorkingDirectory = Path.GetDirectoryName(exe); lnk.Arguments = args; lnk.Description = gname; lnk.IconLocation = exe + ",0";
+            var run = InstallSteps.Interpreter(exe, args) ?? (exe, args);
+            lnk.TargetPath = run.File; lnk.WorkingDirectory = Path.GetDirectoryName(exe); lnk.Arguments = run.Args; lnk.Description = gname; lnk.IconLocation = run.File + ",0";
             lnk.Save();
         }
         catch { return new() { ["error"] = "Could not write the shortcut" }; }

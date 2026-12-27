@@ -171,3 +171,26 @@ test('an error message that merely contains 740 does not trigger ShellExecute', 
   await assert.rejects(launchGame({ exe: file('d.exe'), spawnFn, execFileFn }), /ENOENT/);
   assert.equal(execFileFn.calls.length, 0);
 });
+
+test('scripts go straight to ShellExecute with their program, in the script folder', async () => {
+  const exe = file('start.ps1');
+  let spawned = 0;
+  const execFileFn = execStub({ stdout: '77\r\n' });
+  await launchGame({ exe, args: '-a', spawnFn: () => { spawned++; }, execFileFn });
+  const { env } = execFileFn.calls[0].opts;
+  assert.equal(spawned, 0);
+  assert.equal(path.basename(env.FUME_EXE), 'powershell.exe');
+  assert.equal(env.FUME_ARGS, `-NoProfile -ExecutionPolicy Bypass -File "${exe}" -a`);
+  assert.equal(env.FUME_CWD, path.dirname(exe));
+});
+
+test('a shortcut to a script targets its program, in the script folder', () => {
+  const { createShortcut } = require('../core/shortcut');
+  const exe = file('menu.ps1');
+  const game = { name: 'G', install_path: path.dirname(exe), exe_path: exe };
+  let made;
+  createShortcut({ prepare: () => ({ get: () => game }) }, '1', { index: -1, desktopDir: () => path.dirname(exe), writeShortcut: (_f, o) => (made = o) });
+  assert.equal(path.basename(made.target), 'powershell.exe');
+  assert.equal(made.args, `-NoProfile -ExecutionPolicy Bypass -File "${exe}"`);
+  assert.equal(made.cwd, path.dirname(exe));
+});

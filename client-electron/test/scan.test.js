@@ -265,6 +265,17 @@ test('classify: every program is a row; EXAMPLE hides only configs and emulator 
   assert.deepEqual(classify(files('Examples/steam_api64.dll')).gbe.candidates, ['Examples']);
 });
 
+test('classify: registry files, certificates and scripts are listed, never suggested and not editable', () => {
+  const c = classify([
+    { path: 'game.exe', size: 1, dir: false },
+    ...['a.reg', 'b.CRT', 'c.sh', 'd.Ps1', '_CommonRedist/e.reg'].map((path) => ({ path, size: 9, dir: false })),
+  ]);
+  assert.deepEqual(c.exes.map((e) => `${e.path} ${e.kind} ${e.suggest}`), [
+    'a.reg reg ignore', 'b.CRT crt ignore', 'c.sh sh ignore', 'd.Ps1 ps1 ignore', 'game.exe exe launch', '_CommonRedist/e.reg reg ignore',
+  ]);
+  assert.deepEqual(c.configPaths, []);
+});
+
 // Renamed inside the archive: Rar would read these names on disk as devices.
 const RENAMED = {
   'ren1.ini': 'nul.ini',

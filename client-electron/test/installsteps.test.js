@@ -1,7 +1,7 @@
 'use strict';
 
 // Never spawn a fake .exe/.msi for real and never elevate: stand-ins run under Electron-as-node through
-// the injected spawnFn, and the only real PowerShell run is a harmless non-elevated .cmd.
+// the injected spawnFn, and the only real runs are harmless non-elevated .cmd and .ps1 files.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -405,4 +405,27 @@ test('real batch step: a command chained in args does not run', async (t) => {
   await assert.rejects(runInstallSteps([{ exe: 'go.cmd', args: `x & echo injected> "${injected}"` }], install, () => {}, { spawnFn: never }), /must not contain/);
   assert.equal(fs.existsSync(injected), false);
   assert.equal(fs.existsSync(path.join(install, 'ran.txt')), false);
+});
+
+test('.ps1, .reg, .crt and .sh steps go to their program through ShellExecute', async (t) => {
+  const { install, put } = mkDirs(t);
+  const [ps1, reg, crt, sh] = ['a b.PS1', 'r.reg', 'c.crt', 's.sh'].map((name) => put(name));
+  const calls = [];
+  await runInstallSteps([{ exe: 'a b.PS1', args: '-X "y z"' }, { exe: 'r.reg' }, { exe: 'c.crt', args: 'ignored' }, { exe: 's.sh', args: 'one' }], install, () => {}, {
+    spawnFn: never, execFileFn: stubExecFile(calls),
+  });
+  const system32 = path.join(process.env.SystemRoot, 'System32');
+  assert.deepEqual(calls.map((c) => [c.opts.env.FUME_STEP_FILE, c.opts.env.FUME_STEP_ARGS, c.opts.env.FUME_STEP_HIDDEN]), [
+    [path.join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), `-NoProfile -ExecutionPolicy Bypass -File "${ps1}" -X "y z"`, '1'],
+    [path.join(system32, 'reg.exe'), `import "${reg}"`, '1'],
+    [path.join(system32, 'certutil.exe'), `-user -addstore Root "${crt}"`, ''],
+    [sh, 'one', ''],
+  ]);
+});
+
+test('real .ps1 step: runs in its folder and its exit code counts', async (t) => {
+  const { install, put } = mkDirs(t);
+  put('go [1].ps1', 'Set-Content -LiteralPath (Join-Path $PSScriptRoot "ran.txt") -Value "$args"\r\nexit 4\r\n');
+  await assert.rejects(runInstallSteps([{ exe: 'go [1].ps1', args: 'ok' }], install, () => {}, { spawnFn: never }), { message: 'Install step failed: go [1].ps1 (exit 4)' });
+  assert.equal(fs.readFileSync(path.join(install, 'ran.txt'), 'utf8').trim(), 'ok');
 });

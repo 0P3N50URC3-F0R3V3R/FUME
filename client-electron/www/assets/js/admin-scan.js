@@ -9,6 +9,11 @@
     const NEMIR_JSON = /(^|\/)nemirtingasepicemu\.json$/i;
     const AS = [['ignore', 'Ignore'], ['launch', 'Launch'], ['install', 'Install step']];
     const SUGGESTED = { launch: 'Suggested: launch', install: 'Suggested: install step', ignore: '' };
+    const KINDS = { bat: 'batch file', reg: 'registry file', crt: 'certificate', sh: 'shell script', ps1: 'PowerShell script' };
+    const kindOf = (path) => {
+        const ext = path.slice(path.lastIndexOf('.') + 1).toLowerCase();
+        return ext === 'exe' || Object.hasOwn(KINDS, ext) ? ext : 'bat';
+    };
     const VARIABLES_HINT = 'Variables, replaced per player at launch: {PlayerName} {PlayerSteamID} {UBIID} {EpicUID} {EpicPID}. Work in launch arguments and in edited config files.';
     const STAGES = { listing: 'Listing the files', reading: 'Reading config files' };
     const stageText = (p) => (STAGES[p.stage] || 'Scanning') + (p.count ? ' (' + p.count + ')' : '');
@@ -52,7 +57,7 @@
             const e = found.get(key(path));
             if (e) used.add(key(path));
             return {
-                ...blank, path: e ? e.path : path, kind: e ? e.kind : (/\.exe$/i.test(path) ? 'exe' : 'bat'), size: e ? e.size : null,
+                ...blank, path: e ? e.path : path, kind: e ? e.kind : kindOf(path), size: e ? e.size : null,
                 suggest: e ? e.suggest : null, missing: !e, origin, saved: entry, ...values,
             };
         };
@@ -135,7 +140,7 @@
                 args.hidden = as.value === 'ignore';
             }
             paint();
-            const info = [c.kind === 'bat' ? 'batch file' : '', size(c.size), c.missing ? 'Not in this scan' : '', c.origin ? '' : SUGGESTED[c.suggest] || '']
+            const info = [KINDS[c.kind] || '', size(c.size), c.missing ? 'Not in this scan' : '', c.origin ? '' : SUGGESTED[c.suggest] || '']
                 .filter(Boolean).join(' · ');
             const node = h.el('div', { className: 'fume-scan-row' },
                 h.el('div', { className: 'fume-scan-name' }, h.el('code', { textContent: c.path }), h.el('span', { className: 'text-muted-2', textContent: info })),

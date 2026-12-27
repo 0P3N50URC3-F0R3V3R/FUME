@@ -5,6 +5,7 @@ const path = require('node:path');
 const { phpString } = require('./functions');
 const { resolveCommand } = require('../game/launcher');
 const { safeFilename } = require('./functions');
+const { interpreter } = require('./gbe_settings');
 
 function manifestOf(game) {
   try {
@@ -36,7 +37,8 @@ function createShortcut(db, appid, { index, writeShortcut, desktopDir }) {
   const label = list.length > 1 ? list.find((c) => c.index === idx)?.label : '';
   const name = safeFilename(label ? `${game.name} - ${label}` : game.name) || 'Game';
   const file = path.join(desktopDir(), name + '.lnk');
-  if (!writeShortcut(file, { target: exe, cwd: path.dirname(exe), args, description: game.name, icon: exe, iconIndex: 0 })) return { error: 'Could not write the shortcut' };
+  const run = interpreter(exe, args) || { file: exe, args };
+  if (!writeShortcut(file, { target: run.file, cwd: path.dirname(exe), args: run.args, description: game.name, icon: run.file, iconIndex: 0 })) return { error: 'Could not write the shortcut' };
   return { path: file };
 }
 

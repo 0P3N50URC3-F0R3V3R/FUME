@@ -523,7 +523,7 @@
                 check('gbe_offline', 'Offline mode', g.gbe_offline))),
             pane('install', card('Install steps and saves',
                 field('Install steps (JSON array)', area('install_steps', pretty(g.install_steps), 6),
-                    'Run in order after installing: .exe, .msi, .bat or .cmd inside the game. Keys: exe, args, optional, elevate. A retried install runs every step again.'),
+                    'Run in order after installing: .exe, .msi, .bat, .cmd, .ps1, .reg, .crt or .sh inside the game. Keys: exe, args, optional, elevate. A retried install runs every step again.'),
                 savePathsField(saves))),
             el('div', { className: 'fume-admin-bar fume-admin-footer' },
                 el('button', { type: 'submit', className: 'fume-btn primary', textContent: 'Save changes' })));

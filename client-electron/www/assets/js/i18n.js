@@ -182,7 +182,7 @@
         'Offline mode': 'Offline mód',
         'Install steps and saves': 'Telepítési lépések és mentések',
         'Install steps (JSON array)': 'Telepítési lépések (JSON tömb)',
-        'Run in order after installing: .exe, .msi, .bat or .cmd inside the game. Keys: exe, args, optional, elevate. A retried install runs every step again.': 'Telepítés után sorban lefutnak: a játékon belüli .exe, .msi, .bat vagy .cmd fájlok. Kulcsok: exe, args, optional, elevate. Újrapróbált telepítésnél minden lépés újra lefut.',
+        'Run in order after installing: .exe, .msi, .bat, .cmd, .ps1, .reg, .crt or .sh inside the game. Keys: exe, args, optional, elevate. A retried install runs every step again.': 'Telepítés után sorban lefutnak: a játékon belüli .exe, .msi, .bat, .cmd, .ps1, .reg, .crt vagy .sh fájlok. Kulcsok: exe, args, optional, elevate. Újrapróbált telepítésnél minden lépés újra lefut.',
         'Save changes': 'Módosítások mentése',
         'Back to games': 'Vissza a játékokhoz',
         'A name is required': 'Név megadása kötelező',
@@ -347,6 +347,12 @@
         'Optional': 'Nem kötelező',
         'As admin': 'Rendszergazdaként',
         'batch file': 'kötegfájl',
+        'Uninstalling…': 'Eltávolítás…',
+        'The game is being uninstalled': 'A játék eltávolítása folyamatban',
+        'registry file': 'registry fájl',
+        'certificate': 'tanúsítvány',
+        'shell script': 'shell szkript',
+        'PowerShell script': 'PowerShell szkript',
         'Not in this scan': 'Nincs ebben az átvizsgálásban',
         'No programs found.': 'Nem található program.',
         'UserName, EpicId and ProductUserId are set per player at launch.': 'A UserName, EpicId és ProductUserId indításkor játékosonként kap értéket.',
@@ -1156,7 +1162,7 @@
     const SLOTS = { icon: 'ikon', cover: 'borító', background: 'háttér', logo: 'logó', banner: 'szalagkép', depth: 'mélységtérkép', screenshot: 'képernyőkép', screenshots: 'képernyőképek', trailers: 'előzetesek', messages: 'üzenet', attachments: 'melléklet' };
     const SLOT_RULES = [
         // The line under a program in a scan: parts joined with a dot.
-        [/^(batch file · )?[\d.]+ [KMGT]?B( · Not in this scan)?( · Suggested: (launch|install step))?$/, m => m[0].split(' · ').map(p => HU[p] ?? p).join(' · ')],
+        [/^((batch file|registry file|certificate|shell script|PowerShell script) · )?[\d.]+ [KMGT]?B( · Not in this scan)?( · Suggested: (launch|install step))?$/, m => m[0].split(' · ').map(p => HU[p] ?? p).join(' · ')],
         [/^(.*): (\d+) programs?, (\d+) config files?\.$/, m => `${m[1]}: ${m[2]} program, ${m[3]} konfigurációs fájl.`],
         [/^(icon|cover|background|logo|banner|depth|screenshot|screenshots|trailers)(\d?) \((.*)\)$/, m => `${SLOTS[m[1]]}${m[2] && ' ' + m[2]} (${HU[m[3]] ?? m[3]})`],
         [/^Upload (icon|cover|background|logo|banner|depth|screenshot)(\d?)$/, m => `Feltöltés: ${SLOTS[m[1]]}${m[2] && ' ' + m[2]}`],

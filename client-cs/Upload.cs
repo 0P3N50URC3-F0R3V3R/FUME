@@ -445,7 +445,7 @@ public sealed class Scanner : IDisposable
 {
     const int MaxConfigs = 200;
     static readonly HashSet<string> SettingsDirs = ["steam_settings", "nepice_settings"];
-    static readonly Regex Program = new(@"\.(exe|bat|cmd)$", RegexOptions.IgnoreCase), Config = new(@"\.(ini|bat|cmd)$", RegexOptions.IgnoreCase),
+    static readonly Regex Program = new(@"\.(exe|bat|cmd|reg|crt|sh|ps1)$", RegexOptions.IgnoreCase), Config = new(@"\.(ini|bat|cmd)$", RegexOptions.IgnoreCase),
         SettingsConfig = new(@"\.(json|txt|cfg)$", RegexOptions.IgnoreCase), Example = new("example", RegexOptions.IgnoreCase),
         Forbidden = new(@"[<>:""|?*\x00-\x1f]|[. ]$");
 
@@ -496,8 +496,10 @@ public sealed class Scanner : IDisposable
             var config = Config.IsMatch(e.Path) || (inSettings && SettingsConfig.IsMatch(e.Path));
             if (program)
             {
-                var kind = Regex.IsMatch(e.Path, @"\.exe$", RegexOptions.IgnoreCase) ? "exe" : "bat";
-                var suggest = Suggestion(e.Path);
+                var ext = e.Path[(e.Path.LastIndexOf('.') + 1)..].ToLowerInvariant();
+                var kind = ext == "cmd" ? "bat" : ext;
+                // Registry files, certificates and scripts run only when the admin picks them.
+                var suggest = kind is "exe" or "bat" ? Suggestion(e.Path) : null;
                 var exe = new Exe { Path = e.Path, Size = e.Size, Kind = kind, Suggest = suggest ?? "ignore" };
                 exes.Add(exe);
                 if (kind == "exe" && suggest == null && (launch == null || e.Size > launch.Size)) launch = exe;

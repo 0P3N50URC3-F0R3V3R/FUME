@@ -111,9 +111,9 @@ Everything is in the client's **Admin** page: Overview, Games, News, Players and
 ]
 ```
 
-- `exe`: relative path to an `.exe`, `.com`, `.msi`, `.bat` or `.cmd` inside the game folder; no `..`.
-- `args`: passed as written; no silent switch is added. For `.bat` and `.cmd` they must not contain `& | < > ^ %` or line breaks.
-- `optional`: a failure does not stop the install. `elevate`: ask for administrator rights.
+- `exe`: relative path to an `.exe`, `.com`, `.msi`, `.bat`, `.cmd`, `.ps1`, `.reg`, `.crt` or `.sh` inside the game folder; no `..`. `.ps1` runs with PowerShell (execution policy bypassed), `.reg` is imported with `reg import`, `.crt` goes to the current user's trusted root certificates (Windows asks the player; declining fails the step unless it is `optional`), `.sh` needs a program on the player's PC that opens it, such as Git Bash.
+- `args`: passed as written (ignored for `.crt`); no silent switch is added. For `.bat` and `.cmd` they must not contain `& | < > ^ %` or line breaks.
+- `optional`: a failure does not stop the install. `elevate`: ask for administrator rights; a `.reg` with `HKEY_LOCAL_MACHINE` keys needs it.
 - Exit codes 0, 1638 and 3010 count as success; a step times out after 30 minutes. A retried install runs every step again, so steps must be safe to re-run.
 
 **Save paths** are rows in the game editor. Tokens: `{install}`, `%USERPROFILE%`, `%APPDATA%`, `%LOCALAPPDATA%`, `%DOCUMENTS%` and `%SAVEDGAMES%` (the player's real Documents and Saved Games folders, also when redirected). At most 50 paths per game; `*` and `?` are allowed within a name. The client refuses patterns that cover a whole root or a broad user folder. Stored as a JSON array:

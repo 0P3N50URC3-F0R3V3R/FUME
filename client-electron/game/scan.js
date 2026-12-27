@@ -13,7 +13,7 @@ const { MAX_BYTES, DEVICE, parseIni } = require('./overrides');
 
 const MAX_CONFIGS = 200;
 const SETTINGS = new Set(['steam_settings', 'nepice_settings']);
-const PROGRAM = /\.(exe|bat|cmd)$/i;
+const PROGRAM = /\.(exe|bat|cmd|reg|crt|sh|ps1)$/i;
 const CONFIG = /\.(ini|bat|cmd)$/i;
 const SETTINGS_CONFIG = /\.(json|txt|cfg)$/i;
 const EXAMPLE = /example/i;
@@ -58,8 +58,10 @@ function classify(entries) {
     const program = PROGRAM.test(p);
     const config = CONFIG.test(p) || (inSettings && SETTINGS_CONFIG.test(p));
     if (program) {
-      const kind = /\.exe$/i.test(p) ? 'exe' : 'bat';
-      const suggest = suggestion(p);
+      const ext = p.slice(p.lastIndexOf('.') + 1).toLowerCase();
+      const kind = ext === 'cmd' ? 'bat' : ext;
+      // Registry files, certificates and scripts run only when the admin picks them.
+      const suggest = kind === 'exe' || kind === 'bat' ? suggestion(p) : null;
       const exe = { path: p, size, kind, suggest: suggest || 'ignore' };
       exes.push(exe);
       if (kind === 'exe' && !suggest && (!launch || size > launch.size)) launch = exe;

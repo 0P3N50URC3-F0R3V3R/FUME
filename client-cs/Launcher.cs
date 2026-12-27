@@ -276,8 +276,13 @@ public sealed class Launcher : IDisposable
         return vars;
     }
 
+    // Appids whose folder is being deleted. The delete runs beside everything else, so nothing may write into
+    // the folder or start from it meanwhile. Used from the UI thread only.
+    public static readonly HashSet<string> Deleting = [];
+
     public async Task<(int pid, bool primary, string name)> Launch(string appid, int commandIndex, Row? user)
     {
+        if (Deleting.Contains(appid)) throw new LaunchException(409, "The game is being uninstalled");
         appid = appid.Trim();
         var u = user ?? Auth.CurrentUser(db) ?? throw new LaunchException(401, "Not authenticated");
         var game = db.One("SELECT * FROM games WHERE appid = ? LIMIT 1", appid) ?? throw new LaunchException(404, "Game not installed");
@@ -335,12 +340,13 @@ public sealed class Launcher : IDisposable
     {
         if (!File.Exists(exe)) throw new IOException("exe not found");
         var cwd = Path.GetDirectoryName(exe)!;
-        Process Shell(string why)
+        Process Shell(string why, (string File, string Args)? run = null)
         {
             Log.Info($"launch_game: using ShellExecute for {exe} ({why})");
-            return Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = cwd, Arguments = args }) ?? throw new IOException("ShellExecute returned no process");
+            return Process.Start(new ProcessStartInfo(run?.File ?? exe) { UseShellExecute = true, WorkingDirectory = cwd, Arguments = run?.Args ?? args }) ?? throw new IOException("ShellExecute returned no process");
         }
         if (Regex.IsMatch(exe, @"\.(bat|cmd)$", RegexOptions.IgnoreCase)) { var p = Shell("batch file"); return (p.Id, null); }
+        if (InstallSteps.Interpreter(exe, args) is { } script) { var p = Shell("script", script); return (p.Id, null); }
         try
         {
             var psi = new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = cwd, CreateNoWindow = false };

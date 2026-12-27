@@ -2,6 +2,7 @@
 
 const { logError, phpTrim, phpString, phpEmpty } = require('../core/functions');
 const { settingSet } = require('../core/db');
+const deleting = require('../core/deleting');
 const { NOT_AUTH, err } = require('./_util');
 
 async function download(ctx) {
@@ -12,6 +13,7 @@ async function download(ctx) {
   const downloader = ctx.services && ctx.services.downloader;
   if (!downloader) return err(500, 'Downloader unavailable');
   if (ctx.services.launcher?.isRunning(appid)) return err(423, 'Close the game first');
+  if (deleting.has(appid)) return err(409, 'The game is being uninstalled');
   const location = phpString(ctx.body.location);
   try {
     if (!phpEmpty(ctx.body.shortcut)) settingSet(ctx.db, 'shortcut_' + appid, '1');

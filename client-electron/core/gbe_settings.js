@@ -320,14 +320,14 @@ const SHELL_EXECUTE_SCRIPT =
   'if ($env:FUME_ARGS) { $i.Arguments = $env:FUME_ARGS }; ' +
   '[System.Diagnostics.Process]::Start($i) | ForEach-Object { $_.Id }';
 
-function shellExecute({ exe, args, execFileFn = execFile }) {
+function shellExecute({ exe, args, cwd = path.dirname(exe), execFileFn = execFile }) {
   return new Promise((resolve, reject) => {
     try {
       execFileFn(
         'powershell.exe',
         ['-NoProfile', '-NonInteractive', '-Command', SHELL_EXECUTE_SCRIPT],
         {
-          env: { ...process.env, FUME_EXE: exe, FUME_CWD: path.dirname(exe), FUME_ARGS: args },
+          env: { ...process.env, FUME_EXE: exe, FUME_CWD: cwd, FUME_ARGS: args },
           windowsHide: true,
           timeout: 180000, // the UAC prompt blocks until answered
         },
@@ -345,6 +345,24 @@ function shellExecute({ exe, args, execFileFn = execFile }) {
   });
 }
 
+// Scripts and data files Windows does not run by itself: what ShellExecute gets instead. Null for anything else.
+// .sh has no built-in interpreter, so it goes to whatever the player's PC associates with it.
+function interpreter(file, args = '') {
+  const system32 = (...p) => path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', ...p);
+  switch (path.extname(file).toLowerCase()) {
+    case '.ps1':
+      return { file: system32('WindowsPowerShell', 'v1.0', 'powershell.exe'), args: `-NoProfile -ExecutionPolicy Bypass -File "${file}" ${args}`.trimEnd() };
+    case '.reg':
+      return { file: system32('reg.exe'), args: `import "${file}" ${args}`.trimEnd() };
+    case '.crt':
+      return { file: system32('certutil.exe'), args: `-user -addstore Root "${file}"` };
+    case '.sh':
+      return { file, args };
+    default:
+      return null;
+  }
+}
+
 // CreateProcess refusals that ShellExecute can resolve: elevation required (740, mapped to EACCES by libuv)
 // and .bat/.cmd rejected by Node without a shell (EINVAL).
 const needsShellExecute = (e) =>
@@ -360,16 +378,18 @@ async function launchGame({ exe, args = '', spawnFn = spawn, execFileFn = execFi
     logError('launch_game: exe not found: ' + exe);
     throw new Error('exe not found');
   }
-  const viaShell = async (why) => {
+  const viaShell = async (why, run = { file: exe, args }) => {
     logInfo(`launch_game: using ShellExecute for ${exe} (${why})`);
     try {
-      return await shellExecute({ exe, args, execFileFn });
+      return await shellExecute({ exe: run.file, args: run.args, cwd: path.dirname(exe), execFileFn });
     } catch (e) {
       logError('launch_game: ShellExecute failed for ' + exe + ': ' + e.message);
       throw e;
     }
   };
   if (/\.(bat|cmd)$/i.test(exe)) return viaShell('batch file');
+  const script = interpreter(exe, args);
+  if (script) return viaShell('script', script);
 
   let child;
   try {
@@ -397,4 +417,4 @@ async function launchGame({ exe, args = '', spawnFn = spawn, execFileFn = execFi
   return { child, pid: child.pid };
 }
 
-module.exports = { writeGbeSettings, launchGame, SHELL_EXECUTE_SCRIPT, detectPeMachine, parseArgs, copyDirRecursive };
+module.exports = { writeGbeSettings, launchGame, SHELL_EXECUTE_SCRIPT, interpreter, detectPeMachine, parseArgs, copyDirRecursive };

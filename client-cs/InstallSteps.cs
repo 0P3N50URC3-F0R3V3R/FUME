@@ -47,6 +47,21 @@ public static class InstallSteps
         return res;
     }
 
+    // Scripts and data files Windows does not run by itself: what ShellExecute gets instead. Null for anything else.
+    // .sh has no built-in interpreter, so it goes to whatever the player's PC associates with it.
+    public static (string File, string Args)? Interpreter(string file, string args)
+    {
+        var sys = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        return Path.GetExtension(file).ToLowerInvariant() switch
+        {
+            ".ps1" => (Path.Combine(sys, "WindowsPowerShell", "v1.0", "powershell.exe"), $"-NoProfile -ExecutionPolicy Bypass -File \"{file}\" {args}".TrimEnd()),
+            ".reg" => (Path.Combine(sys, "reg.exe"), $"import \"{file}\" {args}".TrimEnd()),
+            ".crt" => (Path.Combine(sys, "certutil.exe"), $"-user -addstore Root \"{file}\""),
+            ".sh" => (file, args),
+            _ => null,
+        };
+    }
+
     static async Task<int> Run(ProcessStartInfo psi, CancellationToken ct, TimeSpan timeout)
     {
         using var p = Process.Start(psi) ?? throw new IOException("could not start");
@@ -75,10 +90,11 @@ public static class InstallSteps
         var cwd = Path.GetDirectoryName(exe)!;
         var ext = Path.GetExtension(exe).ToLowerInvariant();
         var batch = ext is ".bat" or ".cmd"; var msi = ext == ".msi";
-        if (!batch && !msi && ext != ".exe" && ext != ".com") throw Failed(stepExe, "unsupported file type; use .exe, .com, .msi, .bat or .cmd");
+        var script = Interpreter(exe, args);
+        if (!batch && !msi && script == null && ext != ".exe" && ext != ".com") throw Failed(stepExe, "unsupported file type; use .exe, .com, .msi, .bat, .cmd, .ps1, .reg, .crt or .sh");
         if (batch && BatchUnsafe.IsMatch(args)) throw Failed(stepExe, "args of a .bat/.cmd step must not contain & | < > ^ % or line breaks");
         var elevate = step["elevate"] is JsonValue ev && ev.TryGetValue<bool>(out var eb) && eb;
-        var viaShell = batch || msi || elevate;
+        var viaShell = batch || msi || script != null || elevate;
         log($"install step: {stepExe} {args}{(elevate ? " (elevated)" : "")}".TrimEnd());
         int code;
         try
@@ -87,9 +103,10 @@ public static class InstallSteps
             if (viaShell)
             {
                 var sys = Environment.GetFolderPath(Environment.SpecialFolder.System);
-                psi = new ProcessStartInfo(msi ? Path.Combine(sys, "msiexec.exe") : exe) { UseShellExecute = true, WorkingDirectory = cwd, Arguments = msi ? $"/i \"{exe}\"{(args != "" ? " " + args : "")}" : args };
+                var run = script ?? (msi ? (Path.Combine(sys, "msiexec.exe"), $"/i \"{exe}\"{(args != "" ? " " + args : "")}") : (exe, args));
+                psi = new ProcessStartInfo(run.File) { UseShellExecute = true, WorkingDirectory = cwd, Arguments = run.Args };
                 if (elevate) psi.Verb = "runas";
-                if (batch) psi.WindowStyle = ProcessWindowStyle.Hidden;
+                if (batch || ext is ".ps1" or ".reg") psi.WindowStyle = ProcessWindowStyle.Hidden;
             }
             else
             {
