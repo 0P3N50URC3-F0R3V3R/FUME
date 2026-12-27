@@ -1,23 +1,25 @@
 'use strict';
-// `depth`: tools/fume-depth.py as a background child of the server. It reads covers and writes pictures;
+// `depth`: tools/fume-depth.exe as a background child of the server. It reads covers and writes pictures;
 // the database is the server's, so each picture is stored here.
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
 const { spawn } = require('child_process');
 
-const NOT_SET_UP = 'Depth is not set up on this server. Run tools\\depth-setup.bat.';
+const MISSING = 'Depth files are missing on this server: tools\\fume-depth.exe and tools\\depth-model.onnx.';
 
-// FUME_DEPTH names another tool. The shipped script needs the venv and the model that depth-setup.bat makes.
+// FUME_DEPTH names another tool. The shipped exe needs its model beside it; a checkout builds both into tools\out.
 function findCommand(serverDir) {
-    const tools = path.join(serverDir, 'tools');
-    const tool = process.env.FUME_DEPTH || path.join(tools, 'fume-depth.py');
-    if (!fs.existsSync(tool)) return null;
-    if (tool.endsWith('.js')) return [process.execPath, tool];
-    if (!tool.endsWith('.py')) return [tool];
-    const home = path.join(path.dirname(tool), 'depth');
-    const python = path.join(home, 'venv', 'Scripts', 'python.exe');
-    return fs.existsSync(python) && fs.existsSync(path.join(home, 'model.onnx')) ? [python, tool] : null;
+    const named = process.env.FUME_DEPTH;
+    if (named) {
+        if (!fs.existsSync(named)) return null;
+        return named.endsWith('.js') ? [process.execPath, named] : [named];
+    }
+    for (const dir of [path.join(serverDir, 'tools'), path.join(serverDir, 'tools', 'out')]) {
+        const exe = path.join(dir, 'fume-depth.exe');
+        if (fs.existsSync(exe) && fs.existsSync(path.join(dir, 'depth-model.onnx'))) return [exe];
+    }
+    return null;
 }
 
 // Names come from admins and messages from the tool: they must not steer the terminal.
@@ -93,7 +95,7 @@ function createDepthJob({ serverDir, print, store, finished }) {
 
     return {
         start,
-        missing: () => (findCommand(serverDir) ? null : NOT_SET_UP),
+        missing: () => (findCommand(serverDir) ? null : MISSING),
         running: () => !!child,
         status: () => (child ? at || 'Depth is starting.' : last),
         stop: () => {
@@ -105,4 +107,4 @@ function createDepthJob({ serverDir, print, store, finished }) {
     };
 }
 
-module.exports = { createDepthJob };
+module.exports = { createDepthJob, findCommand };

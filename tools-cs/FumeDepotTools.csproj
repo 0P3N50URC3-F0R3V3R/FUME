@@ -8,8 +8,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>FumeDepotTools</AssemblyName>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
-    <InformationalVersion>0.16.0</InformationalVersion>
-    <Version>0.16.0</Version>
+    <InformationalVersion>0.17.0</InformationalVersion>
+    <Version>0.17.0</Version>
     <RootNamespace>Fume</RootNamespace>
     <InvariantGlobalization>true</InvariantGlobalization>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>

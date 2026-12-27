@@ -5,11 +5,11 @@ using System.Text.RegularExpressions;
 
 public sealed record DepthGame(string AppId, string Name, string Cover, string Out, bool Force);
 
-// `depth`: tools/fume-depth.py as a background child of the server. It reads covers and writes pictures;
+// `depth`: tools/fume-depth.exe as a background child of the server. It reads covers and writes pictures;
 // the database is the server's, so each picture is stored here.
 public sealed class DepthJob(Action<string> print, Func<DepthGame, bool> store, Action finished)
 {
-    const string NotSetUp = "Depth is not set up on this server. Run tools\\depth-setup.bat.";
+    const string FilesMissing = "Depth files are missing on this server: tools\\fume-depth.exe and tools\\depth-model.onnx.";
     readonly object gate = new();
     Process? child;
     Dictionary<string, DepthGame> jobs = new();
@@ -17,17 +17,18 @@ public sealed class DepthJob(Action<string> print, Func<DepthGame, bool> store, 
     int made;
     string last = "No depth run yet.";
 
-    // FUME_DEPTH names another tool. The shipped script needs the venv and the model that depth-setup.bat makes.
+    // FUME_DEPTH names another tool. The shipped exe needs its model beside it.
     static string[]? FindCommand()
     {
         var named = Environment.GetEnvironmentVariable("FUME_DEPTH");
-        var tool = string.IsNullOrEmpty(named) ? Path.Combine(AppContext.BaseDirectory, "tools", "fume-depth.py") : named;
-        if (!File.Exists(tool)) return null;
-        if (tool.EndsWith(".js", StringComparison.OrdinalIgnoreCase)) return ["node", tool];
-        if (!tool.EndsWith(".py", StringComparison.OrdinalIgnoreCase)) return [tool];
-        var home = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(tool))!, "depth");
-        var python = Path.Combine(home, "venv", "Scripts", "python.exe");
-        return File.Exists(python) && File.Exists(Path.Combine(home, "model.onnx")) ? [python, tool] : null;
+        if (!string.IsNullOrEmpty(named))
+        {
+            if (!File.Exists(named)) return null;
+            return named.EndsWith(".js", StringComparison.OrdinalIgnoreCase) ? ["node", named] : [named];
+        }
+        var tools = Path.Combine(AppContext.BaseDirectory, "tools");
+        var exe = Path.Combine(tools, "fume-depth.exe");
+        return File.Exists(exe) && File.Exists(Path.Combine(tools, "depth-model.onnx")) ? [exe] : null;
     }
 
     static string Many(int n, string word) => $"{n} {word}{(n == 1 ? "" : "s")}";
@@ -43,7 +44,7 @@ public sealed class DepthJob(Action<string> print, Func<DepthGame, bool> store, 
 
     public bool Running { get { lock (gate) return child != null; } }
 
-    public static string? Missing() => FindCommand() == null ? NotSetUp : null;
+    public static string? Missing() => FindCommand() == null ? FilesMissing : null;
 
     public string Start(List<DepthGame> list)
     {

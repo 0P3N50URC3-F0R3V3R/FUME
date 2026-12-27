@@ -77,6 +77,8 @@ It builds `dist\server`, `dist\client`, `dist\server-dotnet` and `dist\client-do
 
 `tools\` of both servers holds the depot tools ([depot-tools.md](depot-tools.md)): `fume-verify.exe`, `fume-extract.exe`, `FumeDepotTools.exe`, and for the Node server the `.js` and `.bat` entry points. The two command-line exes are Node single-executable builds: `package.ps1` rebuilds them when missing or older than any file under `server-node\tools`, which needs `npm i --no-save postject` in `server-node`. Build them by hand with `node tools/build-verify-exe.js` and `node tools/build-extract-exe.js` (output in `server-node/tools/out/`).
 
+`tools\` also holds `fume-depth.exe` ([depth-cs](../depth-cs)), its native libraries, the Visual C++ runtime DLLs and `depth-model.onnx`. Fetch the model once before packaging: `node server-node/tools/fetch-depth-model.js`. The runtime DLLs are copied from this PC's `System32` (14.40 or newer). For a Node checkout, build the tool beside the model with `dotnet publish depth-cs\FumeDepth.csproj -c Release -o server-node\tools\out`; `server-node/test/depth-exe.test.js` is skipped until both are there.
+
 `package.ps1` finishes with a check that no `config.json`, database, log or `Rar.exe` ended up in an output folder and that `better-sqlite3` loads in the packaged `node.exe` and `FUME.exe`.
 
 ## Release builds of single programs
@@ -85,6 +87,7 @@ It builds `dist\server`, `dist\client`, `dist\server-dotnet` and `dist\client-do
 dotnet publish server-cs\FumeServer.csproj -c Release -o out
 dotnet publish client-cs\FumeClient.csproj -c Release -o out
 dotnet publish tools-cs\FumeDepotTools.csproj -c Release -o out
+dotnet publish depth-cs\FumeDepth.csproj -c Release -o out
 ```
 
 Release configuration is self-contained, single-file, win-x64.

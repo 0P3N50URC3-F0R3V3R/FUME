@@ -9,7 +9,7 @@ const path = require('node:path');
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
 
 const PACKAGES = ['client-electron', 'server-node'];
-const PROJECTS = ['client-cs/FumeClient.csproj', 'server-cs/FumeServer.csproj', 'tools-cs/FumeDepotTools.csproj'];
+const PROJECTS = ['client-cs/FumeClient.csproj', 'server-cs/FumeServer.csproj', 'tools-cs/FumeDepotTools.csproj', 'depth-cs/FumeDepth.csproj'];
 
 function isSemver(v) {
   return typeof v === 'string' && SEMVER.test(v);

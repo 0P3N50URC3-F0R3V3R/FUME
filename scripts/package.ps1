@@ -19,13 +19,19 @@ $AppOut    = Join-Path $ClientOut 'resources\app'
 $Electron  = Join-Path $ClientSrc 'node_modules\electron\dist'
 $Sqlite    = 'node_modules\better-sqlite3'
 
-$ServerItems = @('server.js', 'package.json', 'src', 'tools\lib', 'tools\extract-depot.js', 'tools\extract-depot.bat', 'tools\verify-depots.js', 'tools\verify-depots.bat', 'tools\fume-depth.py', 'tools\depth-setup.bat')
+$ServerItems = @('server.js', 'package.json', 'src', 'tools\lib', 'tools\extract-depot.js', 'tools\extract-depot.bat', 'tools\verify-depots.js', 'tools\verify-depots.bat', 'tools\depth-LICENSES.txt')
 $ToolExes = @(@('fume-extract.exe', 'build-extract-exe.js'), @('fume-verify.exe', 'build-verify-exe.js'))
 $ClientItems = @('main.js', 'preload.js', 'package.json', 'net.proto',
     'Logo.png', 'Tray.png', 'Tray_OK.png', 'Tray_warning.png',
     'api', 'core', 'game', 'net', 'pages', 'www', 'gbe', 'tools\UnRAR.exe', 'tools\7za.exe', 'tools\7-Zip-License.txt')
 
 # Never allowed in the output (outside a preserved data\ folder).
+# Fetched by server-node\tools\fetch-depth-model.js (gitignored).
+$DepthModel = Join-Path $ServerSrc 'tools\out\depth-model.onnx'
+# ONNX Runtime needs the Visual C++ runtime, which a fresh server may not have; this PC's copies ship beside fume-depth.exe.
+$VcRuntime = @('msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
+$VcMinimum = [Version]'14.40'
+
 $Forbidden = @('config.json', '*.db', '*.db-wal', '*.db-shm', '*.db.bak*', '*.log', 'Rar.exe', 'RarExt*', '.git', '.superpowers', '_old_php')
 
 function Assert-Input([string]$Path) {
@@ -226,6 +232,15 @@ try {
     foreach ($item in @('gbe\win32\steam_api.dll', 'gbe\win64\steam_api64.dll', 'gbe\steam_settings_template\configs.overlay.ini')) {
         Assert-Input (Join-Path $ClientSrc $item)
     }
+    if (-not (Test-Path -LiteralPath $DepthModel)) { throw "Missing input: $DepthModel (run: node server-node/tools/fetch-depth-model.js)" }
+    foreach ($name in $VcRuntime) {
+        $dll = Join-Path $env:SystemRoot "System32\$name"
+        Assert-Input $dll
+        $info = (Get-Item -LiteralPath $dll).VersionInfo
+        if ((New-Object Version $info.FileMajorPart, $info.FileMinorPart) -lt $VcMinimum) {
+            throw "$dll is older than $VcMinimum; install the current Visual C++ redistributable"
+        }
+    }
     Assert-Input (Join-Path $Electron 'electron.exe')
     Assert-Input (Join-Path $PSScriptRoot 'server-start.bat')
     [void](Get-ProdModules $ServerSrc)
@@ -295,7 +310,22 @@ try {
         if (Test-Path -LiteralPath $toolsGui) { Remove-Item -LiteralPath $toolsGui -Recurse -Force }
     }
     foreach ($tool in $ToolExes) { Copy-Item -LiteralPath (Join-Path $ServerSrc "tools\out\$($tool[0])") -Destination (Join-Path $ServerNetOut "tools\$($tool[0])") -Force }
-    foreach ($name in @('fume-depth.py', 'depth-setup.bat')) { Copy-Item -LiteralPath (Join-Path $ServerSrc "tools\$name") -Destination (Join-Path $ServerNetOut "tools\$name") -Force }
+    Copy-Item -LiteralPath (Join-Path $ServerSrc 'tools\depth-LICENSES.txt') -Destination (Join-Path $ServerNetOut 'tools\depth-LICENSES.txt') -Force
+    # The depth tool, its native libraries and its model, for both servers.
+    $depth = Join-Path ([IO.Path]::GetTempPath()) ('fume-depth-' + [Guid]::NewGuid().ToString('N'))
+    try {
+        Write-Host 'Building fume-depth.exe'
+        & dotnet publish (Join-Path $Repo 'depth-cs\FumeDepth.csproj') -c Release -o $depth -nologo -v q | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed for depth-cs' }
+        Assert-Input (Join-Path $depth 'fume-depth.exe')
+        $files = @(Join-Path $depth 'fume-depth.exe') + @(Get-ChildItem -LiteralPath $depth -Filter '*.dll' | ForEach-Object { $_.FullName }) +
+            @($VcRuntime | ForEach-Object { Join-Path $env:SystemRoot "System32\$_" }) + @($DepthModel)
+        foreach ($out in @($ServerOut, $ServerNetOut)) {
+            foreach ($file in $files) { Copy-Item -LiteralPath $file -Destination (Join-Path $out "tools\$(Split-Path -Leaf $file)") -Force }
+        }
+    } finally {
+        if (Test-Path -LiteralPath $depth) { Remove-Item -LiteralPath $depth -Recurse -Force }
+    }
     # The C# server finds ffmpeg beside itself, like the Node one.
     if (Test-Path -LiteralPath $ffmpeg) {
         foreach ($name in @('ffmpeg.exe', 'ffmpeg-LICENSE.txt')) { Copy-Item -LiteralPath (Join-Path $ServerSrc "tools\out\$name") -Destination (Join-Path $ServerNetOut "tools\$name") -Force }

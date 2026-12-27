@@ -277,7 +277,7 @@ forEachServer('passwd takes a quoted name with spaces', async (s) => {
     assert.strictEqual(await s.line('passwd "John Doe"'), 'Usage: passwd <name> <password>');
 });
 
-// Stands in for fume-depth.py: reads the jobs, writes a picture for each, answers like the tool.
+// Stands in for fume-depth.exe: reads the jobs, writes a picture for each, answers like the tool.
 // A cover reading "bad" fails; a file next to the stub named "hold" delays every answer.
 const depthStub = path.join(stubDir, 'depth.js');
 const holdFile = path.join(stubDir, 'hold');
@@ -391,8 +391,8 @@ forEachServer('one depth run at a time; a hand-made picture wins; stop and shutd
     fs.rmSync(holdFile);
 }, { env: { FUME_DEPTH: depthStub } });
 
-forEachServer('depth says when it is not set up', async (s) => {
-    assert.strictEqual(await s.line('depth all'), 'Depth is not set up on this server. Run tools\\depth-setup.bat.');
+forEachServer('depth says when its files are missing', async (s) => {
+    assert.strictEqual(await s.line('depth all'), 'Depth files are missing on this server: tools\\fume-depth.exe and tools\\depth-model.onnx.');
 }, { env: { FUME_DEPTH: path.join(stubDir, 'no-such-tool.exe') } });
 
 const crashStub = path.join(stubDir, 'crash.js');

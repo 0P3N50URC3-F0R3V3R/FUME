@@ -7,7 +7,7 @@ FUME lives in two repositories. The private Gitea repository keeps everything. T
 - The first release is `v0.9.0`. `VERSION` in the repository root holds one line, the version, and is the single source of truth. It must be semver 2.0: `MAJOR.MINOR.PATCH`, optionally followed by a pre-release part such as `-rc.1` or `-beta.2`. Build metadata (`+...`) is not used.
 - `node scripts/set-version.js [<version>]` writes the version (default: the content of `VERSION`) into:
   - `client-electron/package.json` and `server-node/package.json`, and the root `version` fields of their `package-lock.json`;
-  - `<Version>` and `<InformationalVersion>` in `client-cs/FumeClient.csproj`, `server-cs/FumeServer.csproj` and `tools-cs/FumeDepotTools.csproj` (plus `IncludeSourceRevisionInInformationalVersion=false`, so the assembly version is exactly the release version);
+  - `<Version>` and `<InformationalVersion>` in `client-cs/FumeClient.csproj`, `server-cs/FumeServer.csproj`, `tools-cs/FumeDepotTools.csproj` and `depth-cs/FumeDepth.csproj` (plus `IncludeSourceRevisionInInformationalVersion=false`, so the assembly version is exactly the release version);
   - `VERSION` itself.
 - It rejects an invalid version and leaves everything untouched. Running it again changes nothing.
 - Pre-release rules, which the updater relies on: `0.2.0-rc.1` is lower than `0.2.0`; identifiers compare one by one, numbers before words. A release whose version has a pre-release part is published as a GitHub pre-release and is only offered to programs with **Include pre-releases** turned on.

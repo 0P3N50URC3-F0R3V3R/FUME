@@ -10,7 +10,7 @@ const { isSemver, setVersion } = require('../set-version.js');
 
 const repo = path.resolve(__dirname, '..', '..');
 const FILES = ['VERSION', 'client-electron/package.json', 'client-electron/package-lock.json', 'server-node/package.json',
-  'server-node/package-lock.json', 'client-cs/FumeClient.csproj', 'server-cs/FumeServer.csproj', 'tools-cs/FumeDepotTools.csproj'];
+  'server-node/package-lock.json', 'client-cs/FumeClient.csproj', 'server-cs/FumeServer.csproj', 'tools-cs/FumeDepotTools.csproj', 'depth-cs/FumeDepth.csproj'];
 
 function tempCopy() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fume-setver-'));
@@ -38,7 +38,7 @@ test('writes every version field and is idempotent', () => {
       assert.strictEqual(lock.version, '0.2.0-rc.1');
       assert.strictEqual(lock.packages[''].version, '0.2.0-rc.1');
     }
-    for (const rel of ['client-cs/FumeClient.csproj', 'server-cs/FumeServer.csproj', 'tools-cs/FumeDepotTools.csproj']) {
+    for (const rel of ['client-cs/FumeClient.csproj', 'server-cs/FumeServer.csproj', 'tools-cs/FumeDepotTools.csproj', 'depth-cs/FumeDepth.csproj']) {
       const text = read(rel);
       assert.strictEqual(text.match(/<Version>0\.2\.0-rc\.1<\/Version>/g).length, 1);
       assert.strictEqual(text.match(/<InformationalVersion>0\.2\.0-rc\.1<\/InformationalVersion>/g).length, 1);

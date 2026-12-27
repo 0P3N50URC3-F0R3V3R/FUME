@@ -2,6 +2,14 @@
 
 All four programs (Electron client, C# client, Node server, C# server) share one version number.
 
+## 0.17.0 - 2026-12-27
+
+### Changed
+
+- `depth all` works on a new server install with nothing to set up: the model and the program that runs it (`tools\fume-depth.exe`) come with both servers. No Python, no download. The pictures are the same as before.
+- The server download is larger, mostly the 99 MB model.
+- `tools\depth-setup.bat` is gone. A server upgraded from an older version keeps `tools\fume-depth.py`, `tools\depth-setup.bat` and `tools\depth\`; all can be deleted.
+
 ## 0.16.0 - 2026-12-27
 
 ### Added
