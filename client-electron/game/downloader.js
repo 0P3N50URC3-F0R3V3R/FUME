@@ -200,7 +200,7 @@ const LOW_SPACE = 32 * 1024 * 1024;
 
 const DISK_ERRORS = new Set(['ENOSPC', 'EACCES', 'EPERM', 'EBUSY', 'EIO', 'EROFS', 'ENOENT', 'EISDIR', 'ENOTDIR', 'EMFILE', 'ENFILE', 'ENAMETOOLONG', 'EFBIG', 'EDQUOT']);
 
-function createDownloader({ db, remote, push, tmpDir, dataDir = defaultDataDir(), unrarPath, extractFn = extract, installStepsFn = runInstallSteps, statfs = fs.promises.statfs, now = Date.now, sleep = defaultSleep, stallMs = 30000, saves = {}, isRunning = () => false, onInstalled = () => {} }) {
+function createDownloader({ db, remote, push, tmpDir, dataDir = defaultDataDir(), unrarPath, extractFn = extract, installStepsFn = runInstallSteps, statfs = fs.promises.statfs, now = Date.now, sleep = defaultSleep, stallMs = 30000, parallel, saves = {}, isRunning = () => false, onInstalled = () => {} }) {
   const running = new Map();
   const idleWaiters = [];
   let stopped = false;
@@ -1001,7 +1001,7 @@ function createDownloader({ db, remote, push, tmpDir, dataDir = defaultDataDir()
         };
         try {
           await applyBuild({
-            list, plan, root: installRoot, signal,
+            list, plan, root: installRoot, signal, parallel,
             fetchChunk: (chunk, s) => fetchChunk(id, job, appid, chunk, s),
             onBytes: (n) => {
               done += n;

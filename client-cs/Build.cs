@@ -477,7 +477,7 @@ public static class Builds
         }
     }
 
-    public static async Task ApplyBuild(FileList list, Plan plan, string root, Func<PlanChunk, CancellationToken, Task<byte[]>> fetchChunk, CancellationToken ct, Action<long> onBytes, Action<string> onFileDone, int parallel = 4)
+    public static async Task ApplyBuild(FileList list, Plan plan, string root, Func<PlanChunk, CancellationToken, Task<byte[]>> fetchChunk, CancellationToken ct, Action<long> onBytes, Action<string> onFileDone, int parallel = 8)
     {
         root = Path.GetFullPath(root);
         for (int i = 0; i < plan.Remove.Count; i++)

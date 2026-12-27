@@ -536,3 +536,19 @@ test('a file in a save path is updated only while nobody changed it', async (t) 
   const fresh = await planBuild({ list: v1.list, installed: null, root, isSave });
   assert.deepEqual(fresh.touched, []);
 });
+
+test('eight chunks are fetched at a time', async (t) => {
+  const d = await source(Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i + '.bin', 'file ' + i])));
+  const root = tmp(t);
+  const plan = await planBuild({ list: d.list, installed: null, root });
+  let open = 0;
+  let most = 0;
+  const fetchChunk = async (c) => {
+    most = Math.max(most, ++open);
+    await new Promise((r) => setTimeout(r, 20));
+    open--;
+    return d.store.get(c.hash).data;
+  };
+  await applyBuild({ list: d.list, plan, root, fetchChunk });
+  assert.equal(most, 8);
+});

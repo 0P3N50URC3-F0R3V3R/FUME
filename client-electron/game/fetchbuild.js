@@ -394,7 +394,7 @@ async function fetchVerified(chunk, size, fetchChunk, signal) {
 // Deletes the files the plan removes, writes the missing chunks in place, `parallel` at a time (the first failure
 // stops the others), gives each changed file its size once its last chunk is written, then creates the folders.
 // onFileDone(rel): every byte of that file is written and it has its size.
-async function applyBuild({ list, plan, root, fetchChunk, signal, onBytes, onFileDone, parallel = 4 }) {
+async function applyBuild({ list, plan, root, fetchChunk, signal, onBytes, onFileDone, parallel = 8 }) {
   root = path.resolve(root);
   for (const [i, rel] of plan.remove.entries()) {
     await yieldEvery(i);

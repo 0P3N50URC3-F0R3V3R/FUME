@@ -51,7 +51,7 @@ async function mkEnv(t, depots, { settings = {}, extractFn, installStepsFn, stat
   };
   const made = [];
   const make = () => {
-    const d = createDownloader({ db, remote, push, tmpDir, dataDir: path.join(root, 'data'), unrarPath: 'UNRAR', extractFn: extractFn || defaultExtract, installStepsFn, statfs, sleep, stallMs, now });
+    const d = createDownloader({ db, remote, push, tmpDir, dataDir: path.join(root, 'data'), unrarPath: 'UNRAR', extractFn: extractFn || defaultExtract, installStepsFn, statfs, sleep, stallMs, now, parallel: 4 });
     made.push(d);
     return d;
   };

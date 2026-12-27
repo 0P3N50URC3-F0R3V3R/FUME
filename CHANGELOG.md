@@ -2,6 +2,12 @@
 
 All four programs (Electron client, C# client, Node server, C# server) share one version number.
 
+## 0.15.4 - 2026-12-27
+
+### Changed
+
+- Downloads fetch 8 chunks at a time instead of 4. Games with many small files download about twice as fast over a connection with latency.
+
 ## 0.15.3 - 2026-12-27
 
 ### Added
