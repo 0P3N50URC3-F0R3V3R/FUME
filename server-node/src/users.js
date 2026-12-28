@@ -49,7 +49,7 @@ function createUsers({ db, settings, onRemove = () => {} }) {
         return { success: true, taken: !!db.prepare('SELECT id FROM users WHERE username=?').get(username) };
     }
 
-    // trusted: the caller is on the LAN. Anyone else waits for an admin and can never be the first account.
+    // trusted: the caller is on the LAN. Anyone else can never be the first account.
     async function register(body, trusted = true) {
         // The first account owns the server, so no registration setting can keep it out.
         const closed = () => (claimable() ? !trusted : settings.registration !== 'open' && settings.registration !== 'approval');
@@ -58,7 +58,7 @@ function createUsers({ db, settings, onRemove = () => {} }) {
         const password = str(body?.password);
         if (username.length < 3 || username.length > 32 || /[\x00-\x1f\x7f-\x9f]/.test(username) || password.length < MIN_PASSWORD || password.length > 128)
             return { success: false, error: `The username needs 3-32 characters and the password ${MIN_PASSWORD}-128` };
-        const needsApproval = () => (settings.registration === 'approval' || !trusted) && !claimable();
+        const needsApproval = () => settings.registration === 'approval' && !claimable();
         const refusal = () => {
             if (closed()) return { success: false, error: 'Registration closed' };
             if (db.prepare('SELECT id FROM users WHERE username=?').get(username))

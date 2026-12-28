@@ -92,7 +92,7 @@ A VPN (Tailscale, Radmin, Hamachi, WireGuard) is the safe way: the server treats
 - Forward **TCP 7070 only**, never UDP 47586.
 - The server speaks plain HTTP, so passwords and sign-ins can be read on the way. Put an HTTPS reverse proxy in front of it and give players the `https://` address. The proxy must forward WebSocket upgrades on `/ws` and add `X-Forwarded-For`; if it runs on another machine, list it in `trusted_proxy`.
 - Make your admin account first: nobody outside the LAN can claim a new server.
-- Callers from outside must sign in, and their registrations wait for your approval. LAN means loopback, the private ranges, Tailscale (100.64/10), Hamachi (25/8) and Radmin (26/8).
+- Callers from outside must sign in. Registration (`open`, `approval`, `closed`) applies to them as to the LAN, and a new server is `open`: set `approval` or `closed` before forwarding the port unless anyone may join. LAN means loopback, the private ranges, Tailscale (100.64/10), Hamachi (25/8) and Radmin (26/8).
 - Connect once from mobile data and type `players` at the server: it must show a public address. If it shows a LAN address, your router or tunnel hides who is calling; set `"anonymous": "none"`. The same applies to any tunnel or proxy that does not send `X-Forwarded-For`. With `none`, make the first admin with `--make-admin`.
 - Do not run the server as Administrator. A high port number only reduces noise.
 

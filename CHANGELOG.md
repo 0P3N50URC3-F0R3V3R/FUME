@@ -2,6 +2,12 @@
 
 All four programs (Electron client, C# client, Node server, C# server) share one version number.
 
+## 0.17.2 - 2026-12-28
+
+### Changed
+
+- The **Registration** setting applies to callers from outside the LAN too. With **Open** their accounts work at once; before, they always waited for an admin. A server reachable from the internet that is **Open** now lets anyone join: choose **Requires approval** or **Closed** if that is not wanted. Servers must be updated; clients need no update.
+
 ## 0.17.1 - 2026-12-28
 
 ### Fixed

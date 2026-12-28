@@ -957,7 +957,7 @@ public sealed class Users(Db db, LiveSettings settings, Action<long> onRemove)
         return new() { ["success"] = true, ["taken"] = db.Any("SELECT id FROM users WHERE username=?", username) };
     }
 
-    // trusted: the caller is on the LAN. Anyone else waits for an admin and can never be the first account.
+    // trusted: the caller is on the LAN. Anyone else can never be the first account.
     public async Task<Dictionary<string, object?>> Register(JsonElement? body, bool trusted = true)
     {
         Dictionary<string, object?> Fail(string e) => new() { ["success"] = false, ["error"] = e };
@@ -967,7 +967,7 @@ public sealed class Users(Db db, LiveSettings settings, Action<long> onRemove)
         var password = Str(J.Get(body, "password"));
         if (username.Length < 3 || username.Length > 32 || username.Any(char.IsControl) || password.Length < MinPassword || password.Length > 128)
             return Fail($"The username needs 3-32 characters and the password {MinPassword}-128");
-        bool NeedsApproval() => (settings.Registration == "approval" || !trusted) && !Claimable();
+        bool NeedsApproval() => settings.Registration == "approval" && !Claimable();
         Dictionary<string, object?>? Refusal()
         {
             if (Closed()) return Fail("Registration closed");

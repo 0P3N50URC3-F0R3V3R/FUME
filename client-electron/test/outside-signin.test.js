@@ -35,6 +35,9 @@ test.before(async () => {
   // The owner registers on the LAN, as on a real server.
   const r = await fetch(server.url + '/api.php?action=register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'owner', password: 'ownerpass' }) });
   assert.equal((await r.json()).success, true);
+  const login = await fetch(server.url + '/api.php?action=login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'owner', password: 'ownerpass' }) });
+  const put = await fetch(server.url + '/admin/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${(await login.json()).token}` }, body: JSON.stringify({ registration: 'approval' }) });
+  assert.equal((await put.json()).registration, 'approval');
 });
 test.after(() => server.stop());
 

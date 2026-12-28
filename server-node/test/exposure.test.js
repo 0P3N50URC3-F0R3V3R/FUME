@@ -56,13 +56,22 @@ forEachServer('a stranger from the internet gets nothing but the sign-in', async
     assert.strictEqual((await s.raw('GET', '/api.php?action=session', { internet, token: login.body.token })).status, 200);
 });
 
-forEachServer('an internet registration waits for an admin', async (s) => {
-    const made = await s.raw('POST', '/api.php?action=register', { internet, body: { username: 'bot', password: 'password1' } });
-    assert.deepStrictEqual(made.body, { success: true, pending: true });
-    const login = await s.raw('POST', '/api.php?action=login', { internet, body: { username: 'bot', password: 'password1' } });
-    assert.strictEqual(login.body.token, undefined);
-    assert.ok(await s.player('neighbour'));
+const signUp = (s) => s.raw('POST', '/api.php?action=register', { internet, body: { username: 'bot', password: 'password1' } });
+const signIn = (s) => s.raw('POST', '/api.php?action=login', { internet, body: { username: 'bot', password: 'password1' } });
+
+forEachServer('open registration lets the internet in at once', async (s) => {
+    assert.deepStrictEqual((await signUp(s)).body, { success: true });
+    assert.ok((await signIn(s)).body.token);
 });
+
+forEachServer('under approval an internet registration waits for an admin', async (s) => {
+    assert.deepStrictEqual((await signUp(s)).body, { success: true, pending: true });
+    assert.strictEqual((await signIn(s)).body.token, undefined);
+}, { config: { registration: 'approval' } });
+
+forEachServer('closed registration refuses the internet', async (s) => {
+    assert.deepStrictEqual((await signUp(s)).body, { success: false, error: 'Registration closed' });
+}, { config: { registration: 'closed' } });
 
 forEachServer('the first account cannot be claimed or spoiled from the internet', async (s) => {
     const made = await s.raw('POST', '/api.php?action=register', { internet, body: { username: 'bot', password: 'password1' } });
