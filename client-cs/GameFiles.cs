@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Unicode;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -131,17 +132,41 @@ public static class Overrides
         return null;
     }
 
-    static byte[] ContentFor(string root, string rel, string content, string? generatedDir)
+    // What a file on disk is written in (games ship ANSI and UTF-16 ones too); null for a binary file.
+    public static Encoding? EncodingOf(byte[] bytes)
     {
-        var buffer = Encoding.UTF8.GetBytes(content);
-        if (generatedDir == null) return buffer;
+        if (bytes is [0xFF, 0xFE, ..]) return Encoding.Unicode;
+        if (bytes.Contains((byte)0)) return null;
+        return Utf8.IsValid(bytes) ? Encoding.UTF8 : Encoding.Latin1;
+    }
+
+    static string Utf8Bytes(string s) => Encoding.Latin1.GetString(Encoding.UTF8.GetBytes(s));
+
+    // An ANSI file was read as latin1, so its bytes go back unchanged. Anything latin1
+    // cannot hold, and every placeholder value, goes in as UTF-8.
+    static byte[] Encode(string content, Encoding encoding, Dictionary<string, string>? vars)
+    {
+        string Expand(string text, Dictionary<string, string>? values) => values == null ? text : Placeholders.Expand(text, values);
+        if (encoding == Encoding.Latin1)
+            return Encoding.Latin1.GetBytes(Expand(Regex.Replace(content, @"[^\x00-\xff]+", m => Utf8Bytes(m.Value)), vars?.ToDictionary(k => k.Key, k => Utf8Bytes(k.Value))));
+        if (encoding == Encoding.Unicode) return Encoding.Unicode.GetBytes('\uFEFF' + Expand(content, vars).TrimStart('\uFEFF'));
+        return Encoding.UTF8.GetBytes(Expand(content, vars));
+    }
+
+    static byte[] ContentFor(string root, string rel, string content, string? generatedDir, Dictionary<string, string>? vars)
+    {
         var (target, stat) = Fs.ResolveContained(root, rel);
-        var real = Fs.Canonical(target);
-        if (stat is not FileInfo || Path.GetDirectoryName(real) != Fs.Canonical(generatedDir)) return buffer;
-        var name = Path.GetFileName(real).ToLowerInvariant();
-        Func<string, string, string>? merge = MergedIni.Contains(name) ? MergeIni : name == Broadcasts ? UnionLines : null;
-        if (merge == null) return buffer;
-        return Encoding.Latin1.GetBytes(merge(File.ReadAllText(target, Encoding.Latin1), Encoding.Latin1.GetString(buffer)));
+        if (generatedDir != null && stat is FileInfo)
+        {
+            var real = Fs.Canonical(target);
+            var name = Path.GetFileName(real).ToLowerInvariant();
+            Func<string, string, string>? merge = MergedIni.Contains(name) ? MergeIni : name == Broadcasts ? UnionLines : null;
+            // The emulator's own files are UTF-8.
+            if (merge != null && Path.GetDirectoryName(real) == Fs.Canonical(generatedDir))
+                return Encoding.Latin1.GetBytes(merge(File.ReadAllText(target, Encoding.Latin1), Encoding.Latin1.GetString(Encode(content, Encoding.UTF8, vars))));
+        }
+        var encoding = stat is FileInfo file && file.Length <= MaxBytes ? EncodingOf(File.ReadAllBytes(target)) : null;
+        return Encode(content, encoding ?? Encoding.UTF8, vars);
     }
 
     public static (List<string> written, List<(string path, string reason)> skipped) Apply(string root, JsonNode? overrides, string? generatedDir = null, Dictionary<string, string>? vars = null)
@@ -162,8 +187,7 @@ public static class Overrides
                 if (reason != null) { skipped.Add((rel, reason)); continue; }
                 seen.Add(id);
                 var content = (string)((JsonObject)entry!)["content"]!.GetValue<string>();
-                if (vars != null) content = Placeholders.Expand(content, vars);
-                Fs.WriteContained(root, rel, ContentFor(root, rel, content, generatedDir));
+                Fs.WriteContained(root, rel, ContentFor(root, rel, content, generatedDir, vars));
                 written.Add(rel);
             }
             catch (Exception e) { skipped.Add((rel, e.Message)); }

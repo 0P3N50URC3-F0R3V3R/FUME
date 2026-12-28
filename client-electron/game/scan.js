@@ -2,14 +2,13 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { isUtf8 } = require('node:buffer');
 const { setImmediate: nextTurn } = require('node:timers/promises');
 // Electron's fs shows an .asar file as a folder, and games ship them.
 const gameFs = require('original-fs');
 const { listEntries, extractFiles } = require('./archive');
 const { listFolder } = require('./chunks');
 const { removeTree } = require('../core/saferemove');
-const { MAX_BYTES, DEVICE, parseIni } = require('./overrides');
+const { MAX_BYTES, DEVICE, parseIni, encodingOf } = require('./overrides');
 
 const MAX_CONFIGS = 200;
 const SETTINGS = new Set(['steam_settings', 'nepice_settings']);
@@ -86,8 +85,10 @@ function readText(file) {
   if (!stat) return notRead('Could not be read');
   if (stat.size > MAX_BYTES) return notRead('Larger than 256 KB');
   const bytes = gameFs.readFileSync(file);
-  if (bytes.includes(0) || !isUtf8(bytes)) return notRead('Not UTF-8 text');
-  return { content: bytes.toString('utf8'), reason: null };
+  const encoding = encodingOf(bytes);
+  const content = encoding && bytes.toString(encoding);
+  if (content === null || (encoding === 'utf16le' && (bytes.length % 2 || /[\0\p{Surrogate}]/u.test(content)))) return notRead('Not UTF-8 text');
+  return { content, reason: null };
 }
 
 function connectivity(text) {

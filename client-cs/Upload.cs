@@ -525,8 +525,15 @@ public sealed class Scanner : IDisposable
         if (!fi.Exists) return NotRead("Could not be read");
         if (fi.Length > Overrides.MaxBytes) return NotRead("Larger than 256 KB");
         var bytes = File.ReadAllBytes(file);
-        if (bytes.Contains((byte)0)) return NotRead("Not UTF-8 text");
-        try { return new(new UTF8Encoding(false, true).GetString(bytes), null); } catch { return NotRead("Not UTF-8 text"); }
+        var encoding = Overrides.EncodingOf(bytes);
+        if (encoding == null) return NotRead("Not UTF-8 text");
+        if (encoding != Encoding.Unicode) return new(encoding.GetString(bytes), null);
+        try
+        {
+            var text = new UnicodeEncoding(false, false, true).GetString(bytes);
+            return text.Contains('\0') ? NotRead("Not UTF-8 text") : new(text, null);
+        }
+        catch { return NotRead("Not UTF-8 text"); }
     }
 
     static (long? port, bool? offline) Connectivity(string? text)

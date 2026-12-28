@@ -2,6 +2,12 @@
 
 All four programs (Electron client, C# client, Node server, C# server) share one version number.
 
+## 0.17.3 - 2026-12-28
+
+### Fixed
+
+- Config files that are not UTF-8 (ANSI files such as some `codex.ini`, and UTF-16 with a byte order mark) can be edited in the admin scan. On install they are written back in their own encoding. Admins and players need this version; servers need no update.
+
 ## 0.17.2 - 2026-12-28
 
 ### Changed

@@ -3,6 +3,7 @@
 // Electron's fs shows an .asar file as a folder, and games ship them.
 const fs = require('original-fs');
 const path = require('node:path');
+const { isUtf8 } = require('node:buffer');
 const { canonical, isSameOrInside } = require('../core/pathguard');
 const { expandPlaceholders } = require('../core/placeholders');
 
@@ -158,16 +159,40 @@ function invalidEntry(entry) {
   return null;
 }
 
-function contentFor(installRoot, relPath, content, generatedDir) {
-  const buffer = Buffer.from(content, 'utf8');
-  if (!generatedDir) return buffer;
+// What a file on disk is written in (games ship ANSI and UTF-16 ones too); null for a binary file.
+function encodingOf(bytes) {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return 'utf16le';
+  if (bytes.includes(0)) return null;
+  return isUtf8(bytes) ? 'utf8' : 'latin1';
+}
+
+// An ANSI file was read as latin1, so its bytes go back unchanged. Anything latin1
+// cannot hold, and every placeholder value, goes in as UTF-8.
+const utf8Bytes = (s) => Buffer.from(String(s ?? ''), 'utf8').toString('latin1');
+
+function encode(content, encoding, vars) {
+  const expand = (text, values) => (values ? expandPlaceholders(text, values) : text);
+  if (encoding === 'latin1') {
+    const values = vars && Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, utf8Bytes(v)]));
+    return Buffer.from(expand(content.replace(/[^\x00-\xff]+/g, utf8Bytes), values), 'latin1');
+  }
+  if (encoding === 'utf16le') return Buffer.from('\uFEFF' + expand(content, vars).replace(/^\uFEFF/, ''), 'utf16le');
+  return Buffer.from(expand(content, vars), 'utf8');
+}
+
+function contentFor(installRoot, relPath, content, generatedDir, vars) {
   const { target, stat } = resolveContained(installRoot, relPath);
-  const real = canonical(target);
-  if (!stat || path.dirname(real) !== canonical(generatedDir)) return buffer;
-  const name = path.basename(real).toLowerCase();
-  const merge = MERGED_INI.has(name) ? mergeIni : name === BROADCASTS ? unionLines : null;
-  if (!merge) return buffer;
-  return Buffer.from(merge(fs.readFileSync(target, 'latin1'), buffer.toString('latin1')), 'latin1');
+  if (generatedDir && stat) {
+    const real = canonical(target);
+    const name = path.basename(real).toLowerCase();
+    const merge = MERGED_INI.has(name) ? mergeIni : name === BROADCASTS ? unionLines : null;
+    // The emulator's own files are UTF-8.
+    if (merge && path.dirname(real) === canonical(generatedDir)) {
+      return Buffer.from(merge(fs.readFileSync(target, 'latin1'), encode(content, 'utf8', vars).toString('latin1')), 'latin1');
+    }
+  }
+  const encoding = stat?.isFile() && stat.size <= MAX_BYTES ? encodingOf(fs.readFileSync(target)) : null;
+  return encode(content, encoding || 'utf8', vars);
 }
 
 function applyOverrides(installRoot, overrides, { generatedDir = null, vars = null } = {}) {
@@ -184,7 +209,7 @@ function applyOverrides(installRoot, overrides, { generatedDir = null, vars = nu
       if (!reason && seen.has(id)) reason = 'duplicate path';
       if (reason) return skipped.push({ path: rel, reason });
       seen.add(id);
-      writeContained(installRoot, rel, contentFor(installRoot, rel, vars ? expandPlaceholders(entry.content, vars) : entry.content, generatedDir));
+      writeContained(installRoot, rel, contentFor(installRoot, rel, entry.content, generatedDir, vars));
       written.push(rel);
     } catch (e) {
       skipped.push({ path: rel, reason: e.message });
@@ -193,4 +218,4 @@ function applyOverrides(installRoot, overrides, { generatedDir = null, vars = nu
   return { written, skipped };
 }
 
-module.exports = { MAX_BYTES, DEVICE, parseIni, mergeIni, unionLines, applyOverrides, writeContained, resolveContained, unsafeRelative };
+module.exports = { MAX_BYTES, DEVICE, encodingOf, parseIni, mergeIni, unionLines, applyOverrides, writeContained, resolveContained, unsafeRelative };

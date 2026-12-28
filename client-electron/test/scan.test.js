@@ -153,6 +153,7 @@ const LIMITS = {
   'max.ini': Buffer.alloc(262144, 'a'),
   'zero.ini': Buffer.from('a\0b'),
   'latin2.ini': Buffer.from([0x61, 0xf5, 0x62]),
+  'wide.ini': Buffer.from('\uFEFFa=\u0151', 'utf16le'),
   'steam_api.dll': 'dll',
   'steam_settings/steam_appid.txt': '1337',
   'steam_settings/configs.main.ini': '[main::connectivity]\noffline=1\nlisten_port=abc\n',
@@ -164,7 +165,8 @@ test('not editable files carry a reason; root candidate; appid 1337 ignored', { 
   assert.deepEqual(row('big.ini'), [true, 'Larger than 256 KB', 262145]);
   assert.deepEqual(row('max.ini'), [false, null, 262144]);
   assert.deepEqual(row('zero.ini'), [true, 'Not UTF-8 text', 3]);
-  assert.deepEqual(row('latin2.ini'), [true, 'Not UTF-8 text', 3]);
+  assert.equal(configAt(s, 'latin2.ini').content, 'a\u00f5b');
+  assert.equal(configAt(s, 'wide.ini').content, '\uFEFFa=\u0151');
   assert.equal(s.appid, null);
   assert.deepEqual(s.gbe, { candidates: ['.'], listen_port: null, offline: true });
   assert.deepEqual(s.nemir, { candidates: [] });

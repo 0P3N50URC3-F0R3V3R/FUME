@@ -81,6 +81,28 @@ test('generated ini is merged and applying twice changes nothing', (t) => {
   assert.equal(fs.readFileSync(ips, 'utf8'), '10.0.0.1\n10.0.0.2');
 });
 
+test('ANSI and UTF-16 files keep their encoding', (t) => {
+  const { root } = sandbox(t);
+  const ansi = put(root, 'codex.ini', Buffer.from('; \xa9 \xf5\r\nUserName=CODEX\r\n', 'latin1'));
+  const wide = put(root, 'wide.ini', Buffer.from('\uFEFFName=x', 'utf16le'));
+  const utf = put(root, 'utf.ini', 'n=\u00e9');
+  const overrides = [
+    { path: 'codex.ini', content: '; \u00a9 \u00f5\r\nUserName={PlayerName}\r\nx=\u0151\r\n' },
+    { path: 'wide.ini', content: 'Name={PlayerName}' },
+    { path: 'utf.ini', content: 'n={PlayerName}' },
+    { path: 'new.ini', content: 'n=\u00e9' },
+  ];
+  const vars = { PlayerName: '\u0150rsi P\u00e9ter' };
+  const expected = Buffer.concat([Buffer.from('; \xa9 \xf5\r\nUserName=', 'latin1'), Buffer.from(`${vars.PlayerName}\r\nx=\u0151\r\n`)]);
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual(applyOverrides(root, overrides, { vars }).skipped, []);
+    assert.deepEqual(fs.readFileSync(ansi), expected);
+    assert.deepEqual(fs.readFileSync(wide), Buffer.from(`\uFEFFName=${vars.PlayerName}`, 'utf16le'));
+    assert.equal(fs.readFileSync(utf, 'utf8'), `n=${vars.PlayerName}`);
+    assert.equal(fs.readFileSync(path.join(root, 'new.ini'), 'utf8'), 'n=\u00e9');
+  }
+});
+
 test('other files are replaced whole, folders created, BOM and CRLF byte-exact', (t) => {
   const { root } = sandbox(t);
   const ini = put(root, 'configs.main.ini', '[s]\nold=1\n');
