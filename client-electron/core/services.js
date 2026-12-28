@@ -54,6 +54,7 @@ async function startServices(services, { db, push, dataDir, rootDir, convertAvat
 
 function stopServices(services) {
   const stops = [
+    () => services.console?.stop(),
     () => services.autoSync?.stop(),
     () => services.manifestBackfill?.stop(),
     () => services.uploader?.stop(),

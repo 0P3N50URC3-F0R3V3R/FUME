@@ -25,4 +25,5 @@ public sealed class Services
     public Uploader? Uploader;
     public Scanner? Scanner;
     public UpdateManager? Update;
+    public ConsoleSession? Console;
 }

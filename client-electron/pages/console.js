@@ -18,7 +18,7 @@ function render() {
     </div>
     <div class="fume-console-input">
         <span class="prompt">&gt;</span>
-        <input type="text" id="console-in" data-version="${version}" autocomplete="off" autofocus placeholder="Enter command (e.g. help, status, scan, games)">
+        <input type="text" id="console-in" autocomplete="off" autofocus placeholder="Enter command (e.g. help, status, scan, games)">
     </div>
 </div>
 

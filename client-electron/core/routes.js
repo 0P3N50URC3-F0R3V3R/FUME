@@ -22,6 +22,8 @@ const TITLES = {
   chat: 'Chat',
   friends: 'Friends',
   profile: 'Profile',
+  player: 'Player',
+  notifications: 'Notifications',
   settings: 'Settings',
   game: 'Game Details',
   admin: 'Server',

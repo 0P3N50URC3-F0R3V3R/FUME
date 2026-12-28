@@ -6,6 +6,7 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
 const { mk } = require('./helpers/harness');
+const { createConsoleSession } = require('../core/consolesession');
 
 const tick = () => new Promise((r) => setImmediate(r));
 
@@ -52,30 +53,31 @@ test('logs: Clear empties the pane even while paused', async () => {
   assert.equal(get('logs-pane').innerHTML, '');
 });
 
-test("console: `server <url>` shows the server's error message", async () => {
-  const get = runAsset('console.js', async () => ({ json: async () => ({ success: false, error: 'Server URL must start with http:// or https://' }) }));
-  const input = get('console-in');
-  input.value = 'server nonsense';
-  input.listeners.keydown({ key: 'Enter' });
-  await tick();
-  await tick();
-  assert.match(get('console-out').children.at(-1).textContent, /Save failed: Server URL must start with http/);
-});
-
-// Types a line into the console and returns what it printed and what it asked for.
-async function consoleLine(line, replies = () => ({ success: true, output: 'ok' })) {
+// Runs one line in a console session over a fake API and returns what it printed and what it asked for.
+function consoleSession(replies = () => ({ success: true, output: 'ok' }), over = {}) {
   const calls = [];
-  const get = runAsset('console.js', async (url, init) => {
-    const call = { url, body: init?.body ? JSON.parse(init.body) : undefined };
-    calls.push(call);
-    return { json: async () => replies(call) };
+  const state = { user: '1', server: 'http://a' };
+  const session = createConsoleSession({
+    call: async (url, body) => {
+      const call = { url, body };
+      calls.push(call);
+      return replies(call, state);
+    },
+    user: () => state.user, server: () => state.server, version: '1.0.0', delay: tick, ...over,
   });
-  const input = get('console-in');
-  input.value = line;
-  input.listeners.keydown({ key: 'Enter' });
-  for (let i = 0; i < 10; i++) await tick();
-  return { calls, printed: get('console-out').children.map((c) => c.textContent.replace(/^\[[\d:]+\] /, '')) };
+  const printed = () => session.read().lines.map((l) => l.text.replace(/^\[[\d:]+\] /, ''));
+  return { session, calls, state, printed };
 }
+async function consoleLine(line, replies) {
+  const c = consoleSession(replies);
+  await c.session.run(line);
+  return { calls: c.calls, printed: c.printed() };
+}
+
+test("console: `server <url>` shows the server's error message", async () => {
+  const { printed } = await consoleLine('server nonsense', () => ({ success: false, error: 'Server URL must start with http:// or https://' }));
+  assert.match(printed.at(-1), /Save failed: Server URL must start with http/);
+});
 
 test('console: remote sends the rest of the line and prints the output', async () => {
   const { calls, printed } = await consoleLine('remote news add Party | at  8', () => ({ success: true, output: 'Added news 2.' }));
@@ -258,4 +260,64 @@ test('console: a bare passwd or admin line is echoed with ***', async () => {
     const { printed } = await consoleLine(`${word} bob secret`, by(signedAs('admin')));
     assert.equal(printed[0], `> ${word} bob ***`);
   }
+});
+
+const admin = (status) => ({ url, body }) => (url === '/api/server_account.php' ? { signedIn: true, role: 'admin' }
+  : { success: true, output: body.body.line.endsWith(' status') ? status.shift() : 'Depth started: 1 game.' });
+
+test('console: a job is followed with nobody looking, and other commands run meanwhile', async () => {
+  const { session, printed } = consoleSession(admin(['Depth 1/1: A', 'Done: 1 depth picture.']));
+  const job = session.run('remote depth all');
+  await session.run('version');
+  await job;
+  assert.ok(printed().includes('FUME 1.0.0'));
+  assert.equal(printed().at(-1), 'Done: 1 depth picture.');
+});
+
+test('console: another user gets an empty console and the running job is dropped', async () => {
+  const { session, state, calls, printed } = consoleSession(admin(Array(50).fill('Depth 1/1: A')));
+  const job = session.run('remote depth all');
+  await tick();
+  const before = session.read().view;
+  state.user = '2';
+  await job;
+  assert.deepEqual(printed(), []);
+  assert.notEqual(session.read().view, before);
+  assert.ok(calls.length < 5);
+});
+
+test('console: a password is not kept, and clear empties the console', async () => {
+  const { session, printed } = consoleSession();
+  await session.run('remote passwd bob secret');
+  assert.ok(!printed().join('\n').includes('secret'));
+  await session.run('clear');
+  assert.deepEqual(printed(), []);
+});
+
+test('console: the API keeps the output for the next visit of the page', async () => {
+  const { call } = mk();
+  assert.equal((await call('POST', '/api/console.php', { line: 'version' })).status, 200);
+  await tick();
+  const first = await (await call('GET', '/api/console.php')).json();
+  assert.match(first.lines.map((l) => l.text).join('\n'), /> version[\s\S]*FUME \d/);
+  const again = await (await call('GET', '/api/console.php?since=' + first.lines.at(-1).id)).json();
+  assert.deepEqual(again.lines, []);
+});
+
+test('console: the page shows what the client kept and empties on a new view', async () => {
+  let reply = { success: true, view: 1, lines: [{ id: 1, cls: 'info', text: 'kept' }] };
+  const asked = [];
+  const get = runAsset('console.js', async (url) => {
+    asked.push(url);
+    return { json: async () => reply };
+  });
+  for (let i = 0; i < 5; i++) await tick();
+  assert.equal(get('console-out').children[0].textContent, 'kept');
+  reply = { success: true, view: 2, lines: [] };
+  get('console-out').innerHTML = 'old';
+  const input = get('console-in');
+  input.value = 'clear';
+  await input.listeners.keydown({ key: 'Enter' });
+  assert.equal(get('console-out').innerHTML, '');
+  assert.equal(asked.at(-1), '/api/console.php?since=1');
 });

@@ -2,6 +2,13 @@
 
 All four programs (Electron client, C# client, Node server, C# server) share one version number.
 
+## 0.17.1 - 2026-12-28
+
+### Fixed
+
+- A player profile address (`fume://player?sid=…`), and every link that opens a profile in the main window, showed the library in the Electron client.
+- Console commands keep running when you switch to another page, and their output is there when you come back. Before, the output was lost and a followed `depth` or `verify` job was no longer followed.
+
 ## 0.17.0 - 2026-12-27
 
 ### Changed

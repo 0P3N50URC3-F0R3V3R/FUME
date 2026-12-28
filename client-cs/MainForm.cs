@@ -41,6 +41,7 @@ public sealed class MainForm : Form
         svc.WindowAction = WindowAction;
         router = new Router(db, svc);
         Routes.Register(router);
+        ConsoleSession.Register(router, svc);
         svc.Quit = () => BeginInvoke(() => desktop?.Quit());
         desktop = new Desktop(this, db, svc) { OpenPage = page => view.CoreWebView2?.Navigate(Origin + "/?page=" + page), OpenFriends = () => OpenPopup(Origin + "/?page=friends&popup=1") };
         svc.Desktop = desktop;
@@ -80,7 +81,7 @@ public sealed class MainForm : Form
             try { await updateStartup(); }
             catch (Exception e) { Log.Warn("update: " + e.Message); }
         };
-        FormClosed += (_, _) => { foreach (var p in popupForms.Values.ToList()) p.Close(); var wasReset = resetting; taskbar.Dispose(); backfill?.Dispose(); autoSync?.Dispose(); svc.Uploader?.Dispose(); svc.Scanner?.Dispose(); desktop?.Dispose(); svc.Beacon?.Dispose(); svc.Gbe?.Dispose(); svc.Downloader?.Dispose(); svc.Launcher?.Stop(true); svc.Remote?.Dispose(); db.Dispose(); if (wasReset) ResetFiles(); };
+        FormClosed += (_, _) => { foreach (var p in popupForms.Values.ToList()) p.Close(); var wasReset = resetting; taskbar.Dispose(); svc.Console?.Stop(); backfill?.Dispose(); autoSync?.Dispose(); svc.Uploader?.Dispose(); svc.Scanner?.Dispose(); desktop?.Dispose(); svc.Beacon?.Dispose(); svc.Gbe?.Dispose(); svc.Downloader?.Dispose(); svc.Launcher?.Stop(true); svc.Remote?.Dispose(); db.Dispose(); if (wasReset) ResetFiles(); };
     }
 
     Task<bool> ConfirmUpdate(UpdateAvailable available)
