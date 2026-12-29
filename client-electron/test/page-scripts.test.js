@@ -321,3 +321,37 @@ test('console: the page shows what the client kept and empties on a new view', a
   assert.equal(get('console-out').innerHTML, '');
   assert.equal(asked.at(-1), '/api/console.php?since=1');
 });
+
+test('console: history keeps the last 15 commands, without blanks and repeats', async () => {
+  const { session } = consoleSession();
+  for (let i = 1; i <= 17; i++) await session.run('echo' + i);
+  await session.run('echo17');
+  await session.run('   ');
+  const { history } = session.read();
+  assert.equal(history.length, 15);
+  assert.equal(history[0], 'echo3');
+  assert.equal(history.at(-1), 'echo17');
+});
+
+test('console: history has no passwords, stays after clear, goes with the user', async () => {
+  const { session, state } = consoleSession();
+  for (const line of ['passwd bob pw', 'remote passwd bob pw', 'admin bob pw', 'admin bob', 'clear']) await session.run(line);
+  session.clear();
+  assert.deepEqual(session.read().history, ['admin bob', 'clear']);
+  state.user = '2';
+  assert.deepEqual(session.read().history, []);
+});
+
+test('console: the arrow keys walk the history and give the draft back', async () => {
+  const get = runAsset('console.js', async () => ({ json: async () => ({ success: true, view: 1, lines: [], history: ['one', 'two'] }) }));
+  for (let i = 0; i < 5; i++) await tick();
+  const input = get('console-in');
+  const press = async (key) => { await input.listeners.keydown({ key, preventDefault() {} }); return input.value; };
+  input.value = 'dra';
+  assert.equal(await press('ArrowDown'), 'dra');
+  assert.equal(await press('ArrowUp'), 'two');
+  assert.equal(await press('ArrowUp'), 'one');
+  assert.equal(await press('ArrowUp'), 'one');
+  assert.equal(await press('ArrowDown'), 'two');
+  assert.equal(await press('ArrowDown'), 'dra');
+});

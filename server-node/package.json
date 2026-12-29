@@ -1,6 +1,6 @@
 {
   "name": "fume-server",
-  "version": "0.17.3",
+  "version": "0.17.4",
   "description": "FUME LAN server — Node.js replaces WAMP (Express + WebSocket + SQLite)",
   "main": "server.js",
   "engines": {

@@ -10,6 +10,7 @@ namespace Fume;
 public sealed class ConsoleSession(Func<string, object?, Task<JsonNode>> call, Func<string> user, Func<string> server)
 {
     const int MaxLines = 10000;
+    const int MaxHistory = 15;
     public sealed record Line(long id, string cls, string text);
 
     static readonly string[] Help =
@@ -46,6 +47,7 @@ public sealed class ConsoleSession(Func<string, object?, Task<JsonNode>> call, F
     readonly Func<string> server = server;
     readonly object gate = new();
     readonly List<Line> lines = [];
+    readonly List<string> history = [];
     long nextId = 1;
     int view = 1;        // bumped when the page has to empty what it shows
     int generation = 1;  // bumped when running commands have to be dropped
@@ -62,12 +64,21 @@ public sealed class ConsoleSession(Func<string, object?, Task<JsonNode>> call, F
         if (now == owner) return;
         owner = now;
         generation++;
+        history.Clear();
         Empty();
     }
 
-    public (int view, List<Line> lines) Read(long since)
+    public (int view, List<Line> lines, List<string> history) Read(long since)
     {
-        lock (gate) { Sync(); return (view, lines.Where(l => l.id > since).ToList()); }
+        lock (gate) { Sync(); return (view, lines.Where(l => l.id > since).ToList(), history.ToList()); }
+    }
+
+    // A command with a password is left out: recalled in its masked form, it would set the password to ***.
+    void Remember(string cmd)
+    {
+        if (cmd.Trim() == "" || cmd == history.LastOrDefault() || Masked(cmd) != cmd) return;
+        history.Add(cmd);
+        if (history.Count > MaxHistory) history.RemoveAt(0);
     }
 
     public void Clear() { lock (gate) { Sync(); Empty(); } }
@@ -78,7 +89,7 @@ public sealed class ConsoleSession(Func<string, object?, Task<JsonNode>> call, F
     public async Task Run(string cmd)
     {
         int gen;
-        lock (gate) { Sync(); gen = generation; }
+        lock (gate) { Sync(); Remember(cmd); gen = generation; }
         try { await new Command(this, gen).Execute(cmd); }
         catch (Stale) { }
         catch (Exception e)
@@ -373,8 +384,8 @@ public sealed class ConsoleSession(Func<string, object?, Task<JsonNode>> call, F
             var session = svc.Console ??= new ConsoleSession(Call, () => db.Get("session_user_id", ""), () => db.Get("server_url", ""));
             if (c.Method == "GET")
             {
-                var (view, lines) = session.Read(long.TryParse(c.Query.GetValueOrDefault("since"), out var since) ? since : 0);
-                return Result.OfJson(new { success = true, view, lines });
+                var (view, lines, history) = session.Read(long.TryParse(c.Query.GetValueOrDefault("since"), out var since) ? since : 0);
+                return Result.OfJson(new { success = true, view, lines, history });
             }
             if (c.Field("action") == "clear") session.Clear();
             else _ = session.Run(c.Field("line"));

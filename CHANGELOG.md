@@ -2,6 +2,12 @@
 
 All four programs (Electron client, C# client, Node server, C# server) share one version number.
 
+## 0.17.4 - 2026-12-29
+
+### Added
+
+- Console: the up and down arrow keys recall the last 15 commands. Commands with a password are not kept. Both clients.
+
 ## 0.17.3 - 2026-12-28
 
 ### Fixed

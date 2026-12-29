@@ -2,6 +2,7 @@
 
 // The Console page's commands run here, so that leaving the page does not stop them or lose their output.
 const MAX_LINES = 10000;
+const MAX_HISTORY = 15;
 
 // A password typed for a server account is not kept.
 const masked = (cmd) => cmd.replace(/^(\s*(?:remote\s+)?(?:passwd|admin)\s+(?:"[^"]*"|\S+))\s+.+$/i, '$1 ***');
@@ -43,6 +44,7 @@ function timestamp() {
  */
 function createConsoleSession({ call, user, server, version, delay = (ms) => new Promise((r) => setTimeout(r, ms).unref()) }) {
   let lines = [];
+  let history = [];
   let nextId = 1;
   let view = 1; // bumped when the page has to empty what it shows
   let generation = 1; // bumped when running commands have to be dropped
@@ -54,7 +56,15 @@ function createConsoleSession({ call, user, server, version, delay = (ms) => new
     if (now === owner) return;
     owner = now;
     generation++;
+    history = [];
     clear();
+  }
+
+  // A command with a password is left out: recalled in its masked form, it would set the password to ***.
+  function remember(cmd) {
+    if (!cmd.trim() || cmd === history.at(-1) || masked(cmd) !== cmd) return;
+    history.push(cmd);
+    if (history.length > MAX_HISTORY) history.shift();
   }
 
   async function exec(cmd, gen) {
@@ -280,11 +290,12 @@ function createConsoleSession({ call, user, server, version, delay = (ms) => new
     // Commands run side by side; the promise is for tests.
     run(cmd) {
       sync();
+      remember(String(cmd));
       return exec(String(cmd), generation);
     },
     read(since = 0) {
       sync();
-      return { view, lines: lines.filter((l) => l.id > since) };
+      return { view, lines: lines.filter((l) => l.id > since), history: [...history] };
     },
     clear() {
       sync();
