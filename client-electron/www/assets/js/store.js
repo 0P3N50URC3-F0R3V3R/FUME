@@ -4,6 +4,7 @@
 
     let allGames = [];
     let currentGenre = 'all';
+    let currentCollection = '';
     let currentQuery = '';
     let featuredId = '';
     let featurePool = [];
@@ -25,6 +26,9 @@
     const featured = document.getElementById('store-featured');
     const sortEl  = document.getElementById('store-sort');
     const pagerEl = document.getElementById('store-pager');
+    const genreEl = document.getElementById('store-genre');
+    const collectionEl = document.getElementById('store-collection');
+    const collectionKey = g => String(g.collection || '').trim().toLowerCase();
     const pagers = [document.getElementById('store-pager-top'), pagerEl].filter(Boolean);
     const toolsEl = document.getElementById('store-tools');
     let toolsOnly = window.localStorage?.getItem('fume.storeTools') === '1';
@@ -35,7 +39,7 @@
             toolsOnly = toolsEl.checked;
             window.localStorage?.setItem('fume.storeTools', toolsOnly ? '1' : '0');
             currentPage = 0;
-            buildGenreFilter();
+            buildFilters();
             renderStore();
         });
     }
@@ -69,7 +73,7 @@
         } catch {
             allGames = games;
         }
-        buildGenreFilter();
+        buildFilters();
         renderStore();
     }
 
@@ -110,23 +114,27 @@
         });
     }
 
-    function buildGenreFilter() {
-        const genresEl = document.getElementById('store-genres');
-        if (!genresEl) return;
-        const genres = window.fumeGenres(shown().map(g => g.genre || '').join(';')).sort((a, b) => a.localeCompare(b));
-        if (!genres.some(g => g.toLowerCase() === currentGenre)) currentGenre = 'all';
-        const active = g => (g === currentGenre ? ' active' : '');
-        genresEl.innerHTML = `<button class="fume-btn${active('all')}" data-genre="all">All</button>` +
-            genres.map(g => `<button class="fume-btn${active(g.toLowerCase())}" data-genre="${window.fumeEscape(g.toLowerCase())}">${window.fumeEscape(g)}</button>`).join('');
-        genresEl.querySelectorAll('[data-genre]').forEach(btn => {
-            btn.addEventListener('click', () => {
-                genresEl.querySelectorAll('[data-genre]').forEach(b => b.classList.remove('active'));
-                btn.classList.add('active');
-                currentGenre = btn.getAttribute('data-genre');
-                currentPage = 0;
-                renderStore();
-            });
-        });
+    function buildFilters() {
+        const option = (value, label, attr = '') => `<option value="${window.fumeEscape(value)}"${attr}>${window.fumeEscape(label)}</option>`;
+        const games = shown();
+        if (genreEl) {
+            const genres = window.fumeGenres(games.map(g => g.genre || '').join(';')).sort((a, b) => a.localeCompare(b));
+            if (!genres.some(g => g.toLowerCase() === currentGenre)) currentGenre = 'all';
+            genreEl.innerHTML = option('all', 'All') + genres.map(g => option(g.toLowerCase(), g)).join('');
+            genreEl.value = currentGenre;
+        }
+        if (collectionEl) {
+            const names = new Map();
+            for (const g of games) {
+                const key = collectionKey(g);
+                if (key && !names.has(key)) names.set(key, String(g.collection).trim());
+            }
+            if (!names.has(currentCollection)) currentCollection = '';
+            const sorted = [...names].sort((a, b) => a[1].localeCompare(b[1], undefined, { numeric: true, sensitivity: 'base' }));
+            collectionEl.innerHTML = option('', 'Off') + sorted.map(([key, name]) => option(key, name, ' data-no-i18n')).join('');
+            collectionEl.value = currentCollection;
+            collectionEl.disabled = !names.size;
+        }
     }
 
     const KEPT = 'fume.storeState';
@@ -138,7 +146,7 @@
     const scroller = () => grid.closest?.('.fume-content') || document.scrollingElement || null;
 
     function keepState() {
-        window.sessionStorage?.setItem(KEPT, JSON.stringify({ page: currentPage, query: currentQuery, genre: currentGenre, y: scroller()?.scrollTop || 0 }));
+        window.sessionStorage?.setItem(KEPT, JSON.stringify({ page: currentPage, query: currentQuery, genre: currentGenre, collection: currentCollection, y: scroller()?.scrollTop || 0 }));
     }
 
     if (reopened) {
@@ -148,6 +156,7 @@
                 currentPage = Number(kept.page) || 0;
                 currentQuery = String(kept.query || '');
                 currentGenre = String(kept.genre || 'all');
+                currentCollection = String(kept.collection || '');
                 keptScroll = Number(kept.y) || 0;
                 if (search) search.value = currentQuery;
             }
@@ -157,12 +166,19 @@
     function renderStore() {
         if (!allGames.length) return;
         let list = shown();
-        if (currentGenre !== 'all') {
-            list = list.filter(g => window.fumeGenres(g.genre).some(x => x.toLowerCase() === currentGenre));
-        }
-        if (currentQuery) {
-            const q = currentQuery.toLowerCase();
-            list = list.filter(g => (g.name || '').toLowerCase().includes(q));
+        // A picked collection shows whole: search and genre wait, greyed out, until it is off again.
+        if (search) search.disabled = !!currentCollection;
+        if (genreEl) genreEl.disabled = !!currentCollection;
+        if (currentCollection) {
+            list = list.filter(g => collectionKey(g) === currentCollection);
+        } else {
+            if (currentGenre !== 'all') {
+                list = list.filter(g => window.fumeGenres(g.genre).some(x => x.toLowerCase() === currentGenre));
+            }
+            if (currentQuery) {
+                const q = currentQuery.toLowerCase();
+                list = list.filter(g => (g.name || '').toLowerCase().includes(q));
+            }
         }
         featurePool = list.filter(g => g.background_url);
         renderFeatured(featurePool.find(g => g.appid === featuredId) || pickFeatured());
@@ -343,6 +359,17 @@
         views.list.addEventListener('click', () => setView('list'));
         setView(window.localStorage?.getItem('fume.storeView') === 'list' ? 'list' : 'grid');
     }
+
+    genreEl?.addEventListener('change', () => {
+        currentGenre = genreEl.value;
+        currentPage = 0;
+        renderStore();
+    });
+    collectionEl?.addEventListener('change', () => {
+        currentCollection = collectionEl.value;
+        currentPage = 0;
+        renderStore();
+    });
 
     if (featured) featured.addEventListener('click', () => openGame(featuredId));
     window.addEventListener?.('pagehide', keepState);

@@ -1016,11 +1016,10 @@ body:has(> #fume-backdrop) {
 .fume-pager { flex-wrap: wrap; gap: 6px; }
 .fume-pager .fume-btn.active { background: var(--accent); color: #fff; }
 .fume-pager-jump { width: 78px; }
-.fume-sort-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; }
+.fume-sort-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
 .fume-sort-bar .fume-select { width: auto; }
-.fume-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
-.fume-chips .fume-btn { border-radius: 999px; }
-.fume-chips .fume-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+#store-genre, #store-collection { max-width: 220px; }
+.fume-sort-bar :disabled { opacity: .45; }
 .fume-offline-banner {
     background: rgba(192,57,43,0.2);
     border: 1px solid var(--red);

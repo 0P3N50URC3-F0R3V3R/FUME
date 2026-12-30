@@ -10,13 +10,12 @@ const { mk } = require('./helpers/harness');
 const asset = (f) => fs.readFileSync(path.join(__dirname, '..', 'www', 'assets', 'js', f), 'utf8');
 const settle = () => new Promise((r) => setImmediate(r));
 
-test('the store page has the search, the offline banner, the featured banner, the chips and the grid', async () => {
+test('the store page has the search, the offline banner, the featured banner, the filters and the grid', async () => {
   const text = await (await mk().call('GET', '/?page=store')).text();
-  for (const id of ['store-search', 'store-offline', 'store-featured', 'store-genres', 'store-grid']) {
+  for (const id of ['store-search', 'store-offline', 'store-featured', 'store-genre', 'store-collection', 'store-grid']) {
     assert.equal(text.split(`id="${id}"`).length - 1, 1, id);
   }
   assert.match(text, /id="store-featured"[^>]* hidden/);
-  assert.deepEqual(text.match(/data-genre="[^"]*"/g), ['data-genre="all"']);
 });
 
 function element(extra = {}) {
@@ -49,12 +48,13 @@ function cardStubs(grid) {
   return made;
 }
 
-async function store(games, online = true, genresEl = {}, { library = [], add = { success: true }, back = null } = {}) {
+async function store(games, online = true, _unused = {}, { library = [], add = { success: true }, back = null } = {}) {
   const byId = {
     'store-grid': element(),
     'store-offline': element(),
     'store-search': element(),
-    'store-genres': element(genresEl),
+    'store-genre': element({ value: '' }),
+    'store-collection': element({ value: '' }),
     'store-featured': element({ hidden: true }),
     'store-pager': element(),
   };
@@ -131,24 +131,60 @@ test('searching an empty store keeps its offline or empty message', async () => 
   }
 });
 
-test('chips are single genres and a game shows under each of its genres', async () => {
-  const chip = (genre) => element({ getAttribute: () => genre, classList: { add() {}, remove() {} } });
-  const chips = ['all', 'rpg', 'action', 'indie'].map(chip);
+const options = (select) => [...select.innerHTML.matchAll(/value="([^"]*)"/g)].map((m) => m[1]);
+const cardNames = (byId) => [...byId['store-grid'].innerHTML.matchAll(/class="fume-game-name" title="([^"]*)"/g)].map((m) => m[1]);
+const pick = (select, value) => { select.value = value; select.listeners.change(); };
+
+test('the genre list holds single genres and a game shows under each of its genres', async () => {
   const games = [
     { appid: '1', name: 'Both', genre: 'Action; RPG' },
     { appid: '2', name: 'OldStyle', genre: 'rpg, Indie' },
     { appid: '3', name: 'Shooter', genre: 'Action' },
   ];
-  const { byId } = await store(games, true, { querySelectorAll: () => chips });
-  const html = byId['store-genres'].innerHTML;
-  assert.deepEqual([...html.matchAll(/data-genre="([^"]*)"/g)].map((m) => m[1]), ['all', 'action', 'indie', 'rpg']);
-  const names = () => [...byId['store-grid'].innerHTML.matchAll(/class="fume-game-name" title="([^"]*)"/g)].map((m) => m[1]);
-  chips[1].listeners.click();
-  assert.deepEqual(names(), ['Both', 'OldStyle']);
-  chips[2].listeners.click();
-  assert.deepEqual(names(), ['Both', 'Shooter']);
-  chips[3].listeners.click();
-  assert.deepEqual(names(), ['OldStyle']);
+  const { byId } = await store(games);
+  const genre = byId['store-genre'];
+  assert.deepEqual(options(genre), ['all', 'action', 'indie', 'rpg']);
+  pick(genre, 'rpg');
+  assert.deepEqual(cardNames(byId), ['Both', 'OldStyle']);
+  pick(genre, 'action');
+  assert.deepEqual(cardNames(byId), ['Both', 'Shooter']);
+  pick(genre, 'indie');
+  assert.deepEqual(cardNames(byId), ['OldStyle']);
+});
+
+const SETS = [
+  { appid: '1', name: 'Alpha', genre: 'RPG', collection: 'Saga' },
+  { appid: '2', name: 'Beta', genre: 'Action', collection: ' saga ' },
+  { appid: '3', name: 'Gamma', genre: 'RPG', collection: '<i>"' },
+  { appid: '4', name: 'Delta', genre: 'RPG', collection: '' },
+];
+
+test('a picked collection overrides search and genre, and Off brings them back', async () => {
+  const { byId } = await store(SETS);
+  const [search, genre, collection] = ['store-search', 'store-genre', 'store-collection'].map((id) => byId[id]);
+  assert.deepEqual(options(collection), ['', '&lt;i&gt;&quot;', 'saga']);
+  pick(genre, 'rpg');
+  search.listeners.input({ target: { value: 'alp' } });
+  assert.deepEqual(cardNames(byId), ['Alpha']);
+  pick(collection, 'saga');
+  assert.deepEqual(cardNames(byId), ['Alpha', 'Beta']);
+  assert.equal(search.disabled, true);
+  assert.equal(genre.disabled, true);
+  pick(collection, '');
+  assert.deepEqual(cardNames(byId), ['Alpha']);
+  assert.equal(search.disabled, false);
+  assert.equal(genre.disabled, false);
+});
+
+test('with no collections the collection list is greyed out', async () => {
+  const { byId } = await store([{ appid: '1', name: 'A' }]);
+  assert.equal(byId['store-collection'].disabled, true);
+});
+
+test('coming back from a game keeps the picked collection', async () => {
+  const { byId } = await store(SETS, true, {}, { back: { page: 0, query: 'gam', genre: 'all', collection: 'saga', y: 0 } });
+  assert.equal(byId['store-collection'].value, 'saga');
+  assert.deepEqual(cardNames(byId), ['Alpha', 'Beta']);
 });
 
 test('the banner names each genre once', async () => {
@@ -303,7 +339,7 @@ test('coming back from a game returns to the same page, search, genre and scroll
   const games = many(80).map((g, i) => ({ ...g, genre: i % 2 ? 'RPG' : 'Action' }));
   const first = await store(games);
   first.keys.keydown(keyEvent('ArrowRight', { tagName: 'BODY' }));
-  assert.deepEqual(JSON.parse(first.kept['fume.storeState']), { page: 1, query: '', genre: 'all', y: 340 });
+  assert.deepEqual(JSON.parse(first.kept['fume.storeState']), { page: 1, query: '', genre: 'all', collection: '', y: 340 });
 
   const back = await store(games, true, {}, { back: { page: 1, query: 'game', genre: 'rpg', y: 900 } });
   assert.equal(back.byId['store-search'].value, 'game');
@@ -318,7 +354,7 @@ test('coming back from a game returns to the same page, search, genre and scroll
 
 test('a status that asks for a sign-in shows that banner instead of the offline one', async () => {
   const handlers = {};
-  const byId = { 'store-grid': element(), 'store-offline': element(), 'store-signin': element({ style: { display: 'none' } }), 'store-search': element(), 'store-genres': element() };
+  const byId = { 'store-grid': element(), 'store-offline': element(), 'store-signin': element({ style: { display: 'none' } }), 'store-search': element(), 'store-genre': element(), 'store-collection': element() };
   const window = { fumeStoreCache: [], fumeWS: { on: (t, fn) => { handlers[t] = fn; }, send() {} }, sessionStorage: { getItem: () => null, setItem() {} } };
   vm.runInNewContext(asset('store.js'), { window, document: { readyState: 'complete', getElementById: (id) => byId[id] ?? null, addEventListener() {} } });
   await settle();

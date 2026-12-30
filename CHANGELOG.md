@@ -2,6 +2,16 @@
 
 All four programs (Electron client, C# client, Node server, C# server) share one version number.
 
+## Unreleased
+
+### Added
+
+- Black Market: Collection dropdown. A picked collection replaces the search and genre filters until it is set back to Off.
+
+### Changed
+
+- Black Market: the genre buttons are now a Genre dropdown.
+
 ## 0.17.6 - 2026-12-30
 
 ### Added

@@ -438,11 +438,15 @@ document.getElementById('wc-close').addEventListener('click', fumeWinClose);
 
 <div id=""store-featured"" class=""fume-featured"" data-enabled=""{E(db.Get("bm_banner", "1"))}"" hidden></div>
 
-<div id=""store-genres"" class=""fume-chips"">
-    <button class=""fume-btn active"" data-genre=""all"">All</button>
-</div>
-
 <div class=""fume-sort-bar"">
+    <label for=""store-genre"" class=""text-muted-2"">Genre</label>
+    <select id=""store-genre"" class=""fume-select"">
+        <option value=""all"">All</option>
+    </select>
+    <label for=""store-collection"" class=""text-muted-2"">Collection</label>
+    <select id=""store-collection"" class=""fume-select"">
+        <option value="""">Off</option>
+    </select>
     <label for=""store-sort"" class=""text-muted-2"">Sort by</label>
     <select id=""store-sort"" class=""fume-select"">
         <option value=""name-asc"">Name A-Z</option>
