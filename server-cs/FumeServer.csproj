@@ -6,8 +6,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>FumeServer</AssemblyName>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
-    <InformationalVersion>0.17.7</InformationalVersion>
-    <Version>0.17.7</Version>
+    <InformationalVersion>0.17.8</InformationalVersion>
+    <Version>0.17.8</Version>
     <RootNamespace>Fume</RootNamespace>
     <InvariantGlobalization>true</InvariantGlobalization>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>

@@ -2,7 +2,7 @@
 
 All four programs (Electron client, C# client, Node server, C# server) share one version number.
 
-## Unreleased
+## 0.17.8 - 2026-12-30
 
 ### Added
 
