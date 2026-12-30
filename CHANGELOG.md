@@ -2,6 +2,12 @@
 
 All four programs (Electron client, C# client, Node server, C# server) share one version number.
 
+## Unreleased
+
+### Changed
+
+- Game page: with no screenshots or trailers, the description fills the column left of the cover instead of starting below it. Both clients.
+
 ## 0.17.4 - 2026-12-29
 
 ### Added

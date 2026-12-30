@@ -50,7 +50,13 @@ test('the game page without an appid says so', async () => {
 function element(extra = {}) {
   return {
     innerHTML: '', textContent: '', value: '', hidden: false, dataset: {}, style: {}, listeners: {},
-    classList: { add() {}, remove() {} },
+    classList: {
+      names: new Set(),
+      add(n) { this.names.add(n); },
+      remove(n) { this.names.delete(n); },
+      toggle(n, on) { if (on) this.names.add(n); else this.names.delete(n); },
+      contains(n) { return this.names.has(n); },
+    },
     addEventListener(t, fn) { this.listeners[t] = fn; },
     querySelector: () => null,
     querySelectorAll: () => [],
@@ -393,6 +399,16 @@ test('the game page shows cached screenshots, else the server\'s, and hides the 
   assert.deepEqual([...remote.innerHTML.matchAll(/src="([^"]*)"/g)].map((m) => m[1]), ['http://s/1.png', 'http://s/&quot;4.png']);
 
   assert.equal((await box(LOCAL)).hidden, true);
+});
+
+test('without screenshots or trailers the description takes the column beside the cover', async () => {
+  const beside = async (server) => {
+    const { byId } = await gamePage(LOCAL, undefined, server);
+    return byId['game-description'].classList.contains('beside');
+  };
+  assert.equal(await beside(), true);
+  assert.equal(await beside({ screenshot1_url: 'http://s/1.png' }), false);
+  assert.equal(await beside({ trailer_url: 'http://s/trailer.mp4' }), false);
 });
 
 test('the game page shows the server\'s trailer and hides the section without one', async () => {

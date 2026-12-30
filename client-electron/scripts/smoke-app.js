@@ -190,6 +190,10 @@ app.whenReady().then(async () => {
   };
 
   const body = (p) => `body[data-page="${p}"]`;
+  const layout = () => js(`(() => { const q = (s) => document.querySelector(s); const box = (s) => q(s).getBoundingClientRect();
+    const d = box('#game-description'); const side = box('.fume-game-side'); const columns = box('.fume-game-columns');
+    return { beside: q('#game-description').parentElement === q('.fume-game-main'), after: q('.fume-game-columns').nextElementSibling === q('#game-description'),
+      left: d.right <= side.left, level: Math.abs(d.top - side.top) < 1, below: d.top >= columns.bottom, cover: Math.round(box('#game-cover').width), width: Math.round(d.width) }; })()`);
   await visit('page=library', body('library') + ' #library-grid');
   await visit('page=game&appid=' + encodeURIComponent(appid), body('game') + ' #game-page', 2000);
   await js("document.querySelector('.fume-shot:not(.fume-shot-video)')?.click(); document.getElementById('game-stage-shot')?.click(); 0");
@@ -204,6 +208,8 @@ app.whenReady().then(async () => {
   check('the 3D cover effect attaches or falls back without errors',
     (cover3d.state === 'active' && cover3d.canvases === 1) || (cover3d.state === 'fallback' && cover3d.canvases === 0) || cover3d.state === 'off', { ...cover3d, errors: errors.slice(errorsBefore) });
   check('and logs nothing', errors.length === errorsBefore, errors.slice(errorsBefore));
+  const withMedia = await layout();
+  check('with media the description stays below the columns', withMedia.after && withMedia.below && !withMedia.beside, withMedia);
   await visit('page=game&appid=smoke-hostile', body('game') + ' #game-description b', 2000);
   const hostile = await js(`(() => { const d = document.getElementById('game-description'); const all = [...d.querySelectorAll('*')];
     return { tags: all.map((e) => e.localName), attributes: all.flatMap((e) => [...e.attributes].map((a) => a.name + '=' + a.value)), text: d.textContent, ran: window.PWNED === 1 }; })()`);
@@ -236,6 +242,8 @@ app.whenReady().then(async () => {
   await visit('page=game&appid=smoke-plain', body('game') + ' #game-description br', 2000);
   const plain = await js("[document.getElementById('game-description').innerText, document.querySelectorAll('#game-description *').length]");
   check('a plain description keeps its line breaks and is not markup', plain[0] === 'First line\nSecond <name> line' && plain[1] === 1, plain);
+  const noMedia = await layout();
+  check('without media the description is a column left of the cover', noMedia.beside && noMedia.left && noMedia.level && noMedia.cover >= 160, noMedia);
   await visit('page=game&appid=smoke-gone', body('game') + ' #btn-play:disabled', 2000);
   await visit('page=library', body('library') + ' .fume-game-card[data-appid="smoke-gone"] [data-action="launch"]:disabled', 1500);
   await visit('page=store', body('store') + ' #store-grid');

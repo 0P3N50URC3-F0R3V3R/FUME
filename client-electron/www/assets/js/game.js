@@ -375,8 +375,18 @@
         document.getElementById('game-strip-next').onclick = () => pick(current + 1);
         document.getElementById('game-media').hidden = items.length === 0;
         document.getElementById('game-strip').hidden = items.length < 2;
+        placeDescription(items.length === 0);
         openShot = bindViewer(shots);
         show(Math.max(0, items.findIndex(m => m.src === picked)));
+    }
+
+    // With nothing to show in the media column, the description fills it, left of the cover.
+    function placeDescription(beside) {
+        const description = document.getElementById('game-description');
+        const main = document.getElementById('game-media').parentElement;
+        description.classList?.toggle('beside', beside);
+        if (beside) main?.appendChild(description);
+        else main?.parentElement.after(description);
     }
 
     function pick(i) {
