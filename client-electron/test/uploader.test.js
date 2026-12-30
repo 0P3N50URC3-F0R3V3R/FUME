@@ -205,6 +205,27 @@ test('cancelling while an archive unpacks removes the temp folder', async (t) =>
   assert.deepEqual(fs.readdirSync(TMP), []);
 });
 
+test('active() counts the running and the waiting uploads, not checks', async () => {
+  const held = [];
+  const s = spy((kind) => (kind === 'put' ? new Promise((resolve) => held.push(resolve)) : undefined));
+  const { u, done } = uploader(s.account);
+  const [a, b] = [await newGame(), await newGame()];
+  const source = folder(small(2));
+  assert.equal(u.active(), 0);
+  await u.start(a, source);
+  await u.start(b, source, { mode: 'check' });
+  assert.equal(u.active(), 1);
+  assert.equal(u.list().find((j) => j.appid === b).check, true);
+  u.cancel(b);
+  await u.start(b, source);
+  assert.equal(u.active(), 2);
+  u.cancel(a);
+  u.cancel(b);
+  assert.equal(u.active(), 0);
+  held.forEach((resolve) => resolve(null));
+  await done(a);
+});
+
 test('leftovers of an interrupted build are removed when the uploader is created', () => {
   const left = path.join(TMP, 'build-abc123');
   fs.mkdirSync(path.join(left, 'resources'), { recursive: true });

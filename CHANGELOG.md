@@ -2,6 +2,13 @@
 
 All four programs (Electron client, C# client, Node server, C# server) share one version number.
 
+## Unreleased
+
+### Added
+
+- Exiting while an upload or a download is running or waiting asks first. Closing to the tray does not ask: both keep running. "Exit FUME" on game start hides to the tray instead while either runs.
+- The bottom bar shows the running upload on every page, for a signed-in admin. It opens Admin, Uploads.
+
 ## 0.17.8 - 2026-12-30
 
 ### Added

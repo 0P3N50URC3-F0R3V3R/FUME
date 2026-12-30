@@ -42,7 +42,7 @@ public sealed class MainForm : Form
         router = new Router(db, svc);
         Routes.Register(router);
         ConsoleSession.Register(router, svc);
-        svc.Quit = () => BeginInvoke(() => desktop?.Quit());
+        svc.Quit = () => BeginInvoke(() => desktop?.Exit());
         desktop = new Desktop(this, db, svc) { OpenPage = page => view.CoreWebView2?.Navigate(Origin + "/?page=" + page), OpenFriends = () => OpenPopup(Origin + "/?page=friends&popup=1") };
         svc.Desktop = desktop;
         svc.UnreadRefresh = desktop.RefreshUnread;

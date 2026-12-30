@@ -224,7 +224,6 @@ document.getElementById('fume-exit-btn').addEventListener('click', async (e) => 
     e.preventDefault();
     if (!confirm('Exit FUME completely?')) return;
     try { await fetch('/api/exit.php'); } catch {}
-    window.close();
 });
 
 // Window control functions (send via Electron WS)

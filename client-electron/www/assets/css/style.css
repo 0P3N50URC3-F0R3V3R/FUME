@@ -271,7 +271,7 @@ body:has(> #fume-backdrop) {
     user-select: none;
     font-size: 12px;
 }
-#bar-downloads {
+#bar-downloads, #bar-uploads {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -280,10 +280,12 @@ body:has(> #fume-backdrop) {
     color: var(--text-secondary);
     white-space: nowrap;
 }
-#bar-downloads:hover { color: var(--text-primary); }
+#bar-downloads:hover, #bar-uploads:hover { color: var(--text-primary); }
+#bar-uploads { margin-right: auto; }
+#bar-uploads[hidden], #bar-downloads[data-idle="1"]:has(+ #bar-uploads:not([hidden])) { display: none; }
 .fume-bar-name { max-width: 260px; overflow: hidden; text-overflow: ellipsis; color: var(--text-primary); }
-#bar-downloads .fume-progress-track { width: 180px; height: 6px; margin: 0; }
-#bar-downloads .fume-progress-bar { display: block; }
+#bar-downloads .fume-progress-track, #bar-uploads .fume-progress-track { width: 180px; height: 6px; margin: 0; }
+#bar-downloads .fume-progress-bar, #bar-uploads .fume-progress-bar { display: block; }
 #friends-toggle {
     flex-shrink: 0;
     background: transparent;

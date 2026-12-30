@@ -83,9 +83,10 @@ test('popups have no frame', async () => {
   for (const s of ['fume-topbar', 'fume-bottombar', 'fume-backdrop', 'fume-main']) assert.ok(!text.includes(s), s);
 });
 
-function app({ ids = ['friends-count', 'friends-toggle', 'bar-downloads'], friends = [], downloads = [] } = {}) {
+function app({ ids = ['friends-count', 'friends-toggle', 'bar-downloads'], friends = [], downloads = [], uploads = [] } = {}) {
   const element = () => ({
-    innerHTML: '', textContent: '', hidden: false, listeners: {},
+    innerHTML: '', textContent: '', hidden: false, listeners: {}, dataset: {},
+    after(node) { byId[node.id] = node; },
     addEventListener(t, fn) { this.listeners[t] = fn; },
     contains(target) { return target === this; },
     querySelectorAll: () => [],
@@ -101,12 +102,13 @@ function app({ ids = ['friends-count', 'friends-toggle', 'bar-downloads'], frien
     document: {
       readyState: 'complete',
       getElementById: (id) => byId[id] ?? null,
+      createElement: () => element(),
       querySelectorAll: () => [],
       addEventListener(t, fn) { listeners[t] = fn; },
     },
     fetch: async (url) => {
       fetched.push(url);
-      return { ok: true, json: async () => (url.includes('download_progress') ? { downloads } : { friends, lan: [] }) };
+      return { ok: true, json: async () => (url.includes('download_progress') ? { downloads } : url.includes('admin_upload') ? { uploads } : { friends, lan: [] }) };
     },
     setInterval: (fn, ms) => intervals.push([fn.name, ms]),
   });
@@ -181,8 +183,48 @@ test('the download bar shows the status of a download that is not running, and n
   assert.ok(unpacking.byId['bar-downloads'].innerHTML.includes('>verifying</span>'));
 });
 
+test('the upload bar shows the running upload and how many wait, beside the downloads', async () => {
+  const bar = app({
+    uploads: [
+      { filename: 'old', status: 'done', sent: 1, total: 1 },
+      { filename: 'chk', status: 'uploading', sent: 1, total: 2, check: true },
+      { filename: 'wait', status: 'queued', sent: 0, total: 0 },
+      { filename: '<i>x</i>', status: 'uploading', sent: 425, total: 1000 },
+    ],
+  });
+  await settle();
+  const up = bar.byId['bar-uploads'];
+  assert.equal(up.hidden, false);
+  assert.equal(up.href, '/?page=admin&tab=uploads');
+  assert.ok(up.innerHTML.includes('&lt;i&gt;x&lt;/i&gt;') && !/old|chk|wait/.test(up.innerHTML));
+  assert.ok(up.innerHTML.includes('42.5%') && up.innerHTML.includes('width:42.5%') && up.innerHTML.includes('+1 queued'));
+  assert.equal(bar.byId['bar-downloads'].dataset.idle, '1');
+  assert.deepEqual(bar.intervals.find(([name]) => name === 'loadUploadBar'), ['loadUploadBar', 2000]);
+});
+
+test('the upload bar is hidden with nothing running, and shows a step that is not sending', async () => {
+  const idle = app({ uploads: [{ filename: 'a', status: 'error', sent: 1, total: 2 }] });
+  const unpacking = app({ uploads: [{ filename: 'a.zip', status: 'unpacking', sent: 0, total: 0 }] });
+  await settle();
+  assert.equal(idle.byId['bar-uploads'].hidden, true);
+  assert.ok(unpacking.byId['bar-uploads'].innerHTML.includes('>unpacking</span>'));
+  assert.ok(unpacking.byId['bar-uploads'].innerHTML.includes('0%'));
+});
+
 test('without the bottom bar nothing is fetched for it', async () => {
   const popup = app({ ids: [] });
   await settle();
   assert.deepEqual(popup.fetched, []);
+});
+
+test('only a signed-in admin is told about uploads', async () => {
+  const jobs = [{ appid: '1', status: 'uploading' }];
+  let who = { signedIn: false };
+  const { call } = mk({ services: { account: { status: () => who }, uploader: { list: () => jobs } } });
+  const listed = async () => (await (await call('GET', '/api/admin_upload.php')).json()).uploads;
+  assert.deepEqual(await listed(), []);
+  who = { signedIn: true, role: 'user' };
+  assert.deepEqual(await listed(), []);
+  who = { signedIn: true, role: 'admin' };
+  assert.deepEqual(await listed(), jobs);
 });

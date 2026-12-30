@@ -165,7 +165,9 @@ public static class PagesAdmin
                 if (c.Field("clear") != "") up?.ClearDone(c.Field("clear") == "published");
                 else up?.Cancel(c.Field("appid"));
             }
-            return Result.OfJson(new { success = true, uploads = up?.List() ?? [] });
+            var who = c.Svc.Account?.GetStatus();
+            var admin = who is { SignedIn: true, Role: "admin" };
+            return Result.OfJson(new { success = true, uploads = admin ? up?.List() ?? [] : [] });
         });
     }
 

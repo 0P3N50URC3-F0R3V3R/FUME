@@ -981,3 +981,9 @@ test('upload rules: one line per entry, saved and reset on the server', async ()
     ['PUT', 'uploadrules', { reset: true }],
   ]);
 });
+
+test('the address can name the tab to open', async () => {
+  const p = adminScript(DATA(), {}, undefined, { search: '?page=admin&tab=players' });
+  await p.settle();
+  assert.ok(p.shown().includes(XSS('boss')));
+});

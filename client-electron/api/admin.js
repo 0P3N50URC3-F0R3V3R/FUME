@@ -135,7 +135,9 @@ function uploadState(ctx) {
     if (ctx.body.clear) uploader?.clearDone(ctx.body.clear === 'published');
     else uploader?.cancel(phpString(ctx.body.appid));
   }
-  return { json: { success: true, uploads: uploader?.list() ?? [] } };
+  const who = ctx.services?.account?.status();
+  const admin = who?.signedIn && who.role === 'admin';
+  return { json: { success: true, uploads: admin ? uploader?.list() ?? [] : [] } };
 }
 
 function register(router) {

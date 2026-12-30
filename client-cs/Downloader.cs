@@ -960,6 +960,8 @@ public sealed class Downloader : IDisposable
         return -1;
     }
 
+    public bool Active() => db.Count("SELECT COUNT(*) AS n FROM downloads WHERE status IN ('queued','downloading','verifying','extracting')") > 0;
+
     public async Task ResumePending()
     {
         await Saves.RecoverAllSaves(saveOptions);

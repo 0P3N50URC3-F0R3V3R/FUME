@@ -113,7 +113,7 @@ public sealed class Desktop : IDisposable
             });
         }
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(Native.T(db, "Exit FUME"), null, (_, _) => Quit());
+        menu.Items.Add(Native.T(db, "Exit FUME"), null, (_, _) => Exit());
         menu.Show(Cursor.Position);
     }
 
@@ -132,7 +132,7 @@ public sealed class Desktop : IDisposable
         form.BeginInvoke(() =>
         {
             if (action == "minimize") form.WindowState = FormWindowState.Minimized;
-            else if (action == "tray") HideWindow();
+            else if (action == "tray" || (action == "exit" && Busy)) HideWindow();
             else if (action == "exit") _ = Task.Delay(1500).ContinueWith(_ => { svc.Launcher?.Stop(false); form.BeginInvoke(Quit); });
         });
     }
@@ -143,17 +143,58 @@ public sealed class Desktop : IDisposable
 
     public void Quit() { quitting = true; form.Close(); }
 
+    bool asking;
+    bool Uploading => svc.Uploader?.Active() > 0;
+    bool Downloading => svc.Downloader?.Active() == true;
+    bool Busy => Uploading || Downloading;
+
+    (string message, string detail) Warning() => (Uploading, Downloading) switch
+    {
+        (true, true) => ("An upload and a download are still running", "Exiting stops both. The download continues when FUME starts again. Upload the same folder or archive again to continue the upload."),
+        (true, false) => ("An upload is still running", "Exiting stops it. Upload the same folder or archive again to continue where it stopped."),
+        _ => ("A download is still running", "Exiting stops it. The download continues when FUME starts again."),
+    };
+
+    // A quit the user asked for. Updates and Windows shutting down use Quit() or close the form themselves.
+    public void Exit()
+    {
+        if (quitting || !Busy) { Quit(); return; }
+        // The dialog pumps messages, so a second request can arrive while it is open.
+        if (asking) return;
+        asking = true;
+        try
+        {
+            var (message, detail) = Warning();
+            ShowWindow();
+            var keep = new TaskDialogButton(Native.T(db, "Keep running"));
+            var leave = new TaskDialogButton(Native.T(db, "Exit anyway"));
+            var page = new TaskDialogPage
+            {
+                Caption = "FUME",
+                Icon = TaskDialogIcon.Warning,
+                Heading = Native.T(db, message),
+                Text = Native.T(db, detail),
+                Buttons = { keep, leave },
+                DefaultButton = keep,
+                AllowCancel = true,
+            };
+            if (TaskDialog.ShowDialog(form, page) == leave) Quit();
+        }
+        finally { asking = false; }
+    }
+
     void OnClosing(object? sender, FormClosingEventArgs e)
     {
         SaveBounds();
         if (quitting || e.CloseReason is CloseReason.WindowsShutDown or CloseReason.ApplicationExitCall or CloseReason.TaskManagerClosing) return;
-        if (behavior == "exit") { quitting = true; return; }
+        if (behavior != "exit") { e.Cancel = true; HideWindow(); return; }
+        if (!Busy) { quitting = true; return; }
         e.Cancel = true;
-        HideWindow();
+        form.BeginInvoke(Exit);
     }
 
     // The in-page close button.
-    public void RequestClose() { if (behavior == "exit") Quit(); else HideWindow(); }
+    public void RequestClose() { if (behavior == "exit") Exit(); else HideWindow(); }
 
     // ── overlay hotkey ──
 

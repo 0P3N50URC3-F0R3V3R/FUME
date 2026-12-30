@@ -229,6 +229,7 @@
             if (!r.ok) return;
             const downloads = (await r.json()).downloads || [];
             const d = downloads.find(x => x.status === 'downloading' || x.status === 'extracting') || downloads[0];
+            bar.dataset.idle = d ? '' : '1';
             if (!d) {
                 bar.textContent = 'No downloads';
                 return;
@@ -242,6 +243,36 @@
                 ${badge}
                 <span>${pct}%</span>
                 <span class="fume-progress-track"><span class="fume-progress-bar" style="width:${pct}%"></span></span>`;
+        } catch {}
+    }
+
+    // Only an admin's client has uploads to list.
+    async function loadUploadBar() {
+        const downloads = document.getElementById('bar-downloads');
+        if (!downloads) return;
+        try {
+            const r = await fetch('/api/admin_upload.php');
+            if (!r.ok) return;
+            const jobs = ((await r.json()).uploads || []).filter(j => !j.check && ['queued', 'unpacking', 'uploading', 'retrying', 'finishing'].includes(j.status));
+            let bar = document.getElementById('bar-uploads');
+            if (!bar) {
+                bar = document.createElement('a');
+                bar.id = 'bar-uploads';
+                bar.href = '/?page=admin&tab=uploads';
+                downloads.after(bar);
+            }
+            bar.hidden = !jobs.length;
+            if (!jobs.length) return;
+            const job = jobs.find(j => j.status !== 'queued') || jobs[0];
+            const pct = job.total ? Math.min(100, Math.floor(job.sent / job.total * 1000) / 10) : 0;
+            const badge = job.status === 'uploading' ? '' : `<span class="fume-status-badge ${escapeHtml(job.status)}">${escapeHtml(job.status)}</span>`;
+            bar.innerHTML = `
+                <i class="bi bi-cloud-upload"></i>
+                <span class="fume-bar-name">${escapeHtml(job.filename)}</span>
+                ${badge}
+                <span>${pct}%</span>
+                <span class="fume-progress-track"><span class="fume-progress-bar" style="width:${pct}%"></span></span>
+                ${jobs.length > 1 ? `<span>+${jobs.length - 1} queued</span>` : ''}`;
         } catch {}
     }
 
@@ -330,9 +361,11 @@
         serverStatusCheck();
         loadFriendsCount();
         loadDownloadBar();
+        loadUploadBar();
         setInterval(serverStatusCheck, 60000);   // was 30s, now 60s
         setInterval(loadFriendsCount, 20000);
         setInterval(loadDownloadBar, 2000);
+        setInterval(loadUploadBar, 2000);
     }
 
     if (document.readyState === 'loading') {

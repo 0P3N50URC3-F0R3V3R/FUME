@@ -402,6 +402,7 @@ public sealed class Uploader : IDisposable
             ["appid"] = appid, ["filename"] = Path.GetFileName(Path.GetFullPath(source)), ["sent"] = 0L, ["total"] = total, ["stored"] = 0L, ["status"] = "queued", ["error"] = null,
         };
         if (job.Publish) job.State["publish"] = true;
+        if (mode == "check") job.State["check"] = true;
         bool queued;
         lock (gate)
         {
@@ -422,6 +423,9 @@ public sealed class Uploader : IDisposable
     }
 
     public List<Dictionary<string, object?>> List() { lock (gate) return jobs.Values.Select(Snapshot).ToList(); }
+
+    // Uploads that quitting would stop. A check sends nothing.
+    public int Active() { lock (gate) return jobs.Values.Count(j => j.Mode != "check" && !j.Ctrl.IsCancellationRequested && (j.Running || waiting.Contains(j))); }
 
     // publishedOnly: the job reports `published` as its last step, a moment before it stops counting as running.
     public void ClearDone(bool publishedOnly = false)

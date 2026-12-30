@@ -67,11 +67,32 @@ function createOverlayHotkey({ globalShortcut, getWindow }) {
   };
 }
 
+// What the exit question says, or null when nothing would be stopped.
+function exitWarning(uploading, downloading) {
+  if (uploading && downloading) return { message: 'An upload and a download are still running', detail: 'Exiting stops both. The download continues when FUME starts again. Upload the same folder or archive again to continue the upload.' };
+  if (uploading) return { message: 'An upload is still running', detail: 'Exiting stops it. Upload the same folder or archive again to continue where it stopped.' };
+  if (downloading) return { message: 'A download is still running', detail: 'Exiting stops it. The download continues when FUME starts again.' };
+  return null;
+}
+
 // close_behavior: 'tray' hides the window, 'exit' quits the app.
-function createCloseBehavior({ quit }) {
+function createCloseBehavior({ quit, busy = () => false, confirm }) {
   let behavior = 'tray';
   let quitting = false;
+  let asking = false;
+  // A quit the user asked for. Updates and Windows shutting down do not come through here.
+  async function exit() {
+    if (quitting || !busy()) return quit();
+    if (asking) return;
+    asking = true;
+    try {
+      if (await confirm()) quit();
+    } finally {
+      asking = false;
+    }
+  }
   return {
+    exit,
     set(v) {
       behavior = v === 'exit' ? 'exit' : 'tray';
     },
@@ -82,7 +103,8 @@ function createCloseBehavior({ quit }) {
     onWindowClose(event, win) {
       if (quitting) return;
       if (behavior === 'exit') {
-        quit();
+        if (busy()) event.preventDefault();
+        exit();
       } else {
         event.preventDefault();
         win.setAlwaysOnTop(false);
@@ -91,7 +113,7 @@ function createCloseBehavior({ quit }) {
     },
     // The in-page close button.
     requestClose(win) {
-      if (behavior === 'exit') quit();
+      if (behavior === 'exit') exit();
       else if (win) {
         win.setAlwaysOnTop(false);
         win.hide();
@@ -124,4 +146,4 @@ function trayTemplate({ games, show, open, launch, quit, t = (s) => s, readOnly 
   ];
 }
 
-module.exports = { trayTemplate, createTrayState, createOverlayHotkey, createCloseBehavior, handleDevShortcut };
+module.exports = { exitWarning, trayTemplate, createTrayState, createOverlayHotkey, createCloseBehavior, handleDevShortcut };

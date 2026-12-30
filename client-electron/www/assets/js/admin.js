@@ -1282,5 +1282,6 @@
         tabs[name]();
     }
     tabButtons.forEach((b) => b.addEventListener('click', () => openTab(b.dataset.tab)));
-    openTab('overview');
+    const asked = /[?&]tab=(\w+)/.exec(globalThis.location?.search)?.[1];
+    openTab(Object.hasOwn(tabs, asked) ? asked : 'overview');
 })();

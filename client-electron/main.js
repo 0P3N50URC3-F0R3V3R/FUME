@@ -11,7 +11,7 @@ const path = require('node:path');
 const { registerFumeScheme, registerFumeHandler, createApp } = require('./core/protocol');
 const { dataDir, logWarn } = require('./core/functions');
 const { makePortable } = require('./core/paths');
-const { createTrayState, createOverlayHotkey, createCloseBehavior, handleDevShortcut, trayTemplate } = require('./core/desktop');
+const { createTrayState, createOverlayHotkey, createCloseBehavior, exitWarning, handleDevShortcut, trayTemplate } = require('./core/desktop');
 const { tr } = require('./core/uilang');
 const { guardContents, APP_PREFIX } = require('./core/navguard');
 const { rotateLog, pruneLogs, guardStartup } = require('./core/startup');
@@ -44,7 +44,21 @@ const trayState = createTrayState({
     setIcon: name => tray?.setImage(nativeImage.createFromPath(TRAY_ICONS[name])),
 });
 const hotkey  = createOverlayHotkey({ globalShortcut, getWindow: () => mainWindow });
-const closing = createCloseBehavior({ quit: quitApp });
+const running = () => exitWarning(!!services.uploader?.active(), !!services.downloader?.active());
+const closing = createCloseBehavior({ quit: quitApp, busy: () => !!running(), confirm: confirmExit });
+
+async function confirmExit() {
+    const warning = running();
+    if (mainWindow?.isMinimized()) mainWindow.restore();
+    showWindow();
+    const options = {
+        type: 'warning', title: 'FUME', buttons: [tr(stateDb, 'Keep running'), tr(stateDb, 'Exit anyway')], defaultId: 0, cancelId: 0,
+        message: tr(stateDb, warning.message),
+        detail: tr(stateDb, warning.detail),
+    };
+    const { response } = await (mainWindow ? dialog.showMessageBox(mainWindow, options) : dialog.showMessageBox(options));
+    return response === 1;
+}
 
 function quitApp() {
     closing.markQuitting();
@@ -121,7 +135,7 @@ function createTray(db) {
         t: (text) => tr(db, text),
         games: db.prepare(`SELECT appid, name FROM games WHERE exe_path IS NOT NULL AND exe_path != '' AND COALESCE(install_path, '') != ''
             AND COALESCE(hidden, 0) = 0 ORDER BY install_date DESC LIMIT 5`).all(),
-        show: showWindow, open: openFromTray, launch, quit: quitApp, readOnly: require('./core/readonly').readOnly(db),
+        show: showWindow, open: openFromTray, launch, quit: closing.exit, readOnly: require('./core/readonly').readOnly(db),
     }))));
     tray.on('click', () => {
         if (mainWindow?.isVisible() && !mainWindow.isMinimized()) mainWindow.hide();
@@ -204,11 +218,11 @@ async function start() {
     // Nothing else may run while an automatic update replaces the files.
     if (settingGet(db, 'update_mode', 'ask') === 'auto' && await services.update.startup()) return;
     services.app = {
-        quit: quitApp,
+        quit: closing.exit,
         gameStarted() {
             const action = settingGet(db, 'game_start_action', 'nothing');
             if (action === 'minimize') mainWindow?.minimize();
-            else if (action === 'tray') mainWindow?.hide();
+            else if (action === 'tray' || (action === 'exit' && running())) mainWindow?.hide();
             else if (action === 'exit') setTimeout(() => {
                 // Without accounting: the session record stays, the next start picks the game up.
                 services.launcher?.stop();

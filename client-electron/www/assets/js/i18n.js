@@ -776,6 +776,7 @@
     Object.assign(HU, {
         // Statuses and badges
         'queued': 'sorban',
+        'unpacking': 'kicsomagolás', 'finishing': 'befejezés',
         'downloading': 'letöltés',
         'verifying': 'ellenőrzés',
         'checking': 'vizsgálat',
@@ -1171,6 +1172,7 @@
         [/^Delete the collection (.*)\? Its games stay\.$/, m => `Törlöd a(z) ${m[1]} gyűjteményt? A játékok megmaradnak.`],
         [/^Save all \((\d+)\)$/, m => `Összes mentése (${m[1]})`],
         [/^Games saved: (\d+)$/, m => `Mentett játékok: ${m[1]}`],
+        [/^\+(\d+) queued$/, m => `+${m[1]} sorban`],
         [/^(.*): (\d+) programs?, (\d+) config files?\.$/, m => `${m[1]}: ${m[2]} program, ${m[3]} konfigurációs fájl.`],
         [/^(icon|cover|background|logo|banner|depth|screenshot|screenshots|trailers)(\d?) \((.*)\)$/, m => `${SLOTS[m[1]]}${m[2] && ' ' + m[2]} (${HU[m[3]] ?? m[3]})`],
         [/^Upload (icon|cover|background|logo|banner|depth|screenshot)(\d?)$/, m => `Feltöltés: ${SLOTS[m[1]]}${m[2] && ' ' + m[2]}`],

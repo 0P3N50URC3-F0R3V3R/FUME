@@ -371,6 +371,7 @@ function createUploader({ account, push = null, unrarPath, tmpDir, parallel = 3,
       status: 'queued',
       error: null,
       ...(publish && mode !== 'check' ? { publish: true } : {}),
+      ...(mode === 'check' ? { check: true } : {}),
     };
     const job = { ctrl: new AbortController(), running: false, work: null, state, mode, source, found, rules, publish: !!state.publish, finished: Promise.resolve() };
     jobs.delete(appid);
@@ -395,6 +396,8 @@ function createUploader({ account, push = null, unrarPath, tmpDir, parallel = 3,
       } else job.ctrl.abort();
     },
     list: () => [...jobs.values()].map((j) => ({ ...j.state })),
+    // Uploads that quitting would stop. A check sends nothing.
+    active: () => [...jobs.values()].filter((j) => j.mode !== 'check' && !j.ctrl.signal.aborted && (j.running || waiting.includes(j))).length,
     // publishedOnly: the job reports `published` as its last step, a moment before it stops counting as running.
     clearDone(publishedOnly = false) {
       for (const [appid, job] of jobs) if (publishedOnly ? job.state.published : FINISHED.includes(job.state.status) && !job.running) jobs.delete(appid);

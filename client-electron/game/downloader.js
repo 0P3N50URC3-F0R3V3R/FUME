@@ -1163,7 +1163,7 @@ function createDownloader({ db, remote, push, tmpDir, dataDir = defaultDataDir()
     return Promise.allSettled(jobs.map((job) => job.done)).then(() => {});
   }
 
-  return { enqueue, verify, locations, installOptions, pause, resume, retry, cancel, cancelApp, clearHistory, retryState, phaseState, progress, resumePending, onIdle, stop };
+  return { enqueue, verify, locations, installOptions, pause, resume, retry, cancel, cancelApp, clearHistory, retryState, phaseState, progress, active: () => !!db.prepare("SELECT 1 FROM downloads WHERE status IN ('queued','downloading','verifying','extracting') LIMIT 1").get(), resumePending, onIdle, stop };
 }
 
 module.exports = { createDownloader, DownloadError, findFirstExe, adoptOldIds, applySavedFiles, refreshExe };

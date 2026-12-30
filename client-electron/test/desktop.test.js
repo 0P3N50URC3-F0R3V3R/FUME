@@ -9,7 +9,7 @@ const path = require('node:path');
 
 process.env.FUME_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'fume-desk-'));
 
-const { createTrayState, createOverlayHotkey, createCloseBehavior } = require('../core/desktop');
+const { createTrayState, createOverlayHotkey, createCloseBehavior, exitWarning } = require('../core/desktop');
 const { createUnreadWatcher } = require('../core/unread');
 const { guardContents, classifyUrl } = require('../core/navguard');
 const { fetchAttachment, saveAttachment } = require('../core/attachment');
@@ -119,6 +119,46 @@ test('close behaviour: tray hides, exit quits, quitting never blocks', () => {
   c.markQuitting();
   c.onWindowClose(ev, win);
   assert.deepEqual([quits, hidden, prevented], [2, 2, 1]);
+});
+
+test('a real exit while uploading asks first, once; hiding to the tray does not', async () => {
+  let quits = 0;
+  let hidden = 0;
+  let prevented = 0;
+  let uploading = true;
+  const asked = [];
+  const win = { hide: () => hidden++, setAlwaysOnTop() {} };
+  const ev = { preventDefault: () => prevented++ };
+  const c = createCloseBehavior({ quit: () => quits++, busy: () => uploading, confirm: () => new Promise((r) => asked.push(r)) });
+  c.onWindowClose(ev, win);
+  assert.deepEqual([quits, hidden, prevented, asked.length], [0, 1, 1, 0]);
+  c.set('exit');
+  c.onWindowClose(ev, win);
+  c.requestClose(win);
+  c.exit();
+  assert.deepEqual([quits, prevented, asked.length], [0, 2, 1]);
+  asked[0](false);
+  await new Promise(setImmediate);
+  assert.equal(quits, 0);
+  c.exit();
+  asked[1](true);
+  await new Promise(setImmediate);
+  assert.equal(quits, 1);
+  uploading = false;
+  c.exit();
+  assert.deepEqual([quits, asked.length], [2, 2]);
+});
+
+test('the exit question names what would be stopped', () => {
+  assert.equal(exitWarning(false, false), null);
+  assert.equal(exitWarning(true, false).message, 'An upload is still running');
+  assert.equal(exitWarning(false, true).message, 'A download is still running');
+  assert.match(exitWarning(false, true).detail, /continues when FUME starts again/);
+  assert.equal(exitWarning(true, true).message, 'An upload and a download are still running');
+  const source = require('node:fs').readFileSync(require.resolve('../core/uilang'), 'utf8');
+  for (const w of [exitWarning(true, false), exitWarning(false, true), exitWarning(true, true)]) {
+    for (const text of [w.message, w.detail]) assert.ok(source.includes(`'${text}': `), text);
+  }
 });
 
 test('navigation guard: only fume://app/ navigates; http(s) goes to the browser; the rest is blocked', () => {

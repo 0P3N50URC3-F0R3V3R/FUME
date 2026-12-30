@@ -63,7 +63,7 @@ const script = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'www',
 const ADMIN_SCRIPTS = ['admin-scan.js', 'admin-art.js', 'admin-ignore.js', 'admin-wizard.js', 'admin.js'];
 
 // Runs the admin page scripts together, in page order, against the minimal DOM.
-function adminScript(responses, fume = {}, localStorage = undefined, { sessionStorage, server = 'http://s' } = {}) {
+function adminScript(responses, fume = {}, localStorage = undefined, { sessionStorage, server = 'http://s', search = '' } = {}) {
   const requests = [];
   const toasts = [];
   const uploadPosts = [];
@@ -91,7 +91,7 @@ function adminScript(responses, fume = {}, localStorage = undefined, { sessionSt
       addEventListener(type, fn) { pushes['window:' + type] = fn; },
     },
     setTimeout: (fn) => setTimeout(fn, 0),
-    location: { reload() {} },
+    location: { reload() {}, search },
     confirm: () => true,
     TextEncoder,
     URL: { createObjectURL: (f) => 'blob:' + (f.name ?? f.type), revokeObjectURL() {} },

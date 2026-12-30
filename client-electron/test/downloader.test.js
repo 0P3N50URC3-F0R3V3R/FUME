@@ -1886,3 +1886,13 @@ test('a server that wants a sign-in: fails at once and says so', async (t) => {
   await assert.rejects(e.dl.enqueue('b1'), /Sign in required/);
   assert.equal(e.srv.requests.filter((r) => r.action === 'manifest').length, 1);
 });
+
+test('active() is true only for downloads that quitting would stop', async (t) => {
+  const e = await mkEnv(t, {});
+  const d = createDownloader({ db: e.db, remote: {}, push: e.push, tmpDir: e.tmpDir, unrarPath: 'U' });
+  e.db.prepare("INSERT INTO downloads (appid, game_name, status) VALUES ('1', 'g', 'paused')").run();
+  for (const [status, expected] of [['paused', false], ['error', false], ['complete', false], ['queued', true], ['downloading', true], ['verifying', true], ['extracting', true]]) {
+    e.db.prepare('UPDATE downloads SET status = ?').run(status);
+    assert.equal(d.active(), expected, status);
+  }
+});

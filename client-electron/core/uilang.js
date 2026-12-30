@@ -21,6 +21,11 @@ function uiLang(db) {
 const HU = {
   'Black Market': 'Feketepiac', Library: 'Könyvtár', Community: 'Közösség', Friends: 'Barátok', Chat: 'Csevegés',
   Downloads: 'Letöltések', Profile: 'Profil', Settings: 'Beállítások', 'Open FUME': 'FUME megnyitása', 'Exit FUME': 'Kilépés a FUME-ból',
+  'Keep running': 'Folytatás', 'Exit anyway': 'Kilépés mégis', 'An upload is still running': 'Egy feltöltés még folyamatban van',
+  'A download is still running': 'Egy letöltés még folyamatban van', 'An upload and a download are still running': 'Egy feltöltés és egy letöltés még folyamatban van',
+  'Exiting stops it. The download continues when FUME starts again.': 'A kilépés leállítja. A letöltés a FUME következő indításakor folytatódik.',
+  'Exiting stops both. The download continues when FUME starts again. Upload the same folder or archive again to continue the upload.': 'A kilépés mindkettőt leállítja. A letöltés a FUME következő indításakor folytatódik. A feltöltés folytatásához töltsd fel újra ugyanazt a mappát vagy archívumot.',
+  'Exiting stops it. Upload the same folder or archive again to continue where it stopped.': 'A kilépés leállítja. Töltsd fel újra ugyanazt a mappát vagy archívumot, hogy onnan folytatódjon, ahol abbamaradt.',
   'Reset FUME': 'A FUME alaphelyzetbe állítása', Cancel: 'Mégse', Reset: 'Alaphelyzet', 'Reset the whole client?': 'Alaphelyzetbe állítod a teljes klienst?',
   'Sign-in, settings, library and cached data are erased and FUME restarts. Installed game files stay on disk.':
     'A bejelentkezés, a beállítások, a könyvtár és a gyorsítótár törlődik, majd a FUME újraindul. A telepített játékok fájljai a lemezen maradnak.',
