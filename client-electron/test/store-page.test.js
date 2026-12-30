@@ -187,6 +187,14 @@ test('coming back from a game keeps the picked collection', async () => {
   assert.deepEqual(cardNames(byId), ['Alpha', 'Beta']);
 });
 
+test('the search finds a game by name or by App ID', async () => {
+  const { byId } = await store([{ appid: '620', name: 'Portal 2' }, { appid: '70', name: 'Half-Life' }]);
+  for (const [query, found] of [['620', ['Portal 2']], [' 70 ', ['Half-Life']], ['half', ['Half-Life']]]) {
+    byId['store-search'].listeners.input({ target: { value: query } });
+    assert.deepEqual(cardNames(byId), found, query);
+  }
+});
+
 test('the banner names each genre once', async () => {
   const { byId } = await store([{ ...GAME, genre: 'RPG; Action,rpg;' }]);
   assert.ok(byId['store-featured'].innerHTML.includes('<p>RPG, Action &middot; 2 GB</p>'));

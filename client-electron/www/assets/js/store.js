@@ -176,8 +176,8 @@
                 list = list.filter(g => window.fumeGenres(g.genre).some(x => x.toLowerCase() === currentGenre));
             }
             if (currentQuery) {
-                const q = currentQuery.toLowerCase();
-                list = list.filter(g => (g.name || '').toLowerCase().includes(q));
+                const q = currentQuery.trim().toLowerCase();
+                list = list.filter(g => `${g.name || ''}\n${g.appid}`.toLowerCase().includes(q));
             }
         }
         featurePool = list.filter(g => g.background_url);

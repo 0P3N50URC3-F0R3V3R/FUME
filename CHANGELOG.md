@@ -2,6 +2,12 @@
 
 All four programs (Electron client, C# client, Node server, C# server) share one version number.
 
+## Unreleased
+
+### Added
+
+- Black Market and library search also find games by App ID.
+
 ## 0.17.7 - 2026-12-30
 
 ### Added

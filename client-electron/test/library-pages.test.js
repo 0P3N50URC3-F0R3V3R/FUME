@@ -123,6 +123,9 @@ test('the game list escapes names, filters, searches and tells later subscribers
   tabs[0].listeners.click();
   byId['library-search'].listeners.input({ target: { value: 'wind' } });
   assert.deepEqual(seen.at(-1), [['Windward'], true]);
+  // Windward's App ID.
+  byId['library-search'].listeners.input({ target: { value: ' 2 ' } });
+  assert.deepEqual(seen.at(-1), [['Windward'], true]);
 });
 
 test('the shown game is marked in the list', async () => {

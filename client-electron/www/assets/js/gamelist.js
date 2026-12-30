@@ -51,8 +51,8 @@
         }
         if (currentCategory) list = list.filter(g => (g.category || '') === currentCategory);
         if (currentQuery) {
-            const q = currentQuery.toLowerCase();
-            list = list.filter(g => (g.name || '').toLowerCase().includes(q));
+            const q = currentQuery.trim().toLowerCase();
+            list = list.filter(g => `${g.name || ''}\n${g.appid}`.toLowerCase().includes(q));
         }
         // Installed favorites on top; the rest keeps its order.
         const rank = g => (parseInt(g.favorite, 10) === 1 && g.install_path ? 0 : g.install_path ? 1 : 2);
