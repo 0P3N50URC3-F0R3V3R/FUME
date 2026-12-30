@@ -1178,6 +1178,18 @@ body:has(> #fume-backdrop) {
 .fume-admin-table td:has(> .fume-btn) { width: 1%; white-space: nowrap; text-align: right; }
 .fume-admin-table td > .fume-btn + .fume-btn { margin-left: 4px; }
 .fume-admin-table .fume-select { width: auto; }
+.fume-admin-table .fume-admin-cell { width: 100%; min-width: 90px; }
+.fume-admin-table .fume-admin-cell.dirty { border-color: var(--accent); }
+.fume-admin-table .fume-admin-cell[name="name"] { min-width: 120px; }
+.fume-admin-table .fume-admin-id { white-space: nowrap; }
+.fume-admin-table:has(.fume-admin-cell) :is(th, td) { padding-left: 5px; padding-right: 5px; }
+@media (max-width: 1200px) {
+    /* Two buttons a line, so the three inputs keep their room. */
+    .fume-admin-table:has(.fume-admin-cell) td:has(> .fume-btn) { white-space: normal; min-width: 166px; }
+    .fume-admin-table:has(.fume-admin-cell) th { white-space: normal; }
+    .fume-admin-table .fume-admin-cell { min-width: 70px; padding-left: 6px; padding-right: 6px; }
+    .fume-admin-table:has(.fume-admin-cell) td > .fume-btn { margin: 2px; padding-left: 6px; padding-right: 6px; font-size: 12px; }
+}
 .fume-admin-empty { text-align: center; color: var(--text-muted); }
 .fume-admin-thumb { width: 40px; height: 40px; object-fit: cover; }
 .fume-admin-preview { max-width: 100%; max-height: 90px; display: block; }

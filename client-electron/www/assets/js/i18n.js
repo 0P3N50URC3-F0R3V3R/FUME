@@ -138,7 +138,7 @@
         'Genre': 'Műfaj',
         'In store': 'A boltban',
         'No game matches the search.': 'Nincs a keresésnek megfelelő játék.',
-        'Search by name, App ID, genre or developer': 'Keresés név, App ID, műfaj vagy fejlesztő szerint',
+        'Search by name, App ID, genre, collection or developer': 'Keresés név, App ID, műfaj, gyűjtemény vagy fejlesztő szerint',
         'Yes': 'Igen',
         'No': 'Nem',
         'Edit': 'Szerkesztés',
@@ -1163,6 +1163,8 @@
     const SLOT_RULES = [
         // The line under a program in a scan: parts joined with a dot.
         [/^((batch file|registry file|certificate|shell script|PowerShell script) · )?[\d.]+ [KMGT]?B( · Not in this scan)?( · Suggested: (launch|install step))?$/, m => m[0].split(' · ').map(p => HU[p] ?? p).join(' · ')],
+        [/^Save all \((\d+)\)$/, m => `Összes mentése (${m[1]})`],
+        [/^Games saved: (\d+)$/, m => `Mentett játékok: ${m[1]}`],
         [/^(.*): (\d+) programs?, (\d+) config files?\.$/, m => `${m[1]}: ${m[2]} program, ${m[3]} konfigurációs fájl.`],
         [/^(icon|cover|background|logo|banner|depth|screenshot|screenshots|trailers)(\d?) \((.*)\)$/, m => `${SLOTS[m[1]]}${m[2] && ' ' + m[2]} (${HU[m[3]] ?? m[3]})`],
         [/^Upload (icon|cover|background|logo|banner|depth|screenshot)(\d?)$/, m => `Feltöltés: ${SLOTS[m[1]]}${m[2] && ' ' + m[2]}`],

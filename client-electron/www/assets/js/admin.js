@@ -258,7 +258,7 @@
 
     let gameQuery = '';
     const matches = (g, query) => query.toLowerCase().split(/\s+/)
-        .every((word) => ['name', 'appid', 'genre', 'dev'].some((key) => String(g[key] || '').toLowerCase().includes(word)));
+        .every((word) => ['name', 'appid', 'genre', 'collection', 'dev'].some((key) => String(g[key] || '').toLowerCase().includes(word)));
 
     function uploads() {
         return show(async () => {
@@ -337,7 +337,7 @@
 
     const GAME_COLS = [
         [null, null], ['App ID', 'appid'], ['Name', 'name'], ['Version', 'version'], ['Installed size', 'install_size'],
-        ['Compressed', 'file_size'], ['Genre', 'genre'], ['In store', 'is_active'], [null, null]];
+        ['Compressed', 'file_size'], ['Genre', 'genre'], ['Collection', 'collection'], ['In store', 'is_active'], [null, null]];
     const GAME_PAGE_SIZES = [25, 50, 100];
     const savedList = JSON.parse(window.localStorage?.getItem('fume.adminGames') || '{}');
     let gameSort = { key: savedList.key ?? null, dir: savedList.dir ?? 1 };
@@ -354,28 +354,100 @@
         return (r || String(a.name || '').localeCompare(String(b.name || ''))) * dir;
     }
 
+    // Unsaved cells of the game list. In sessionStorage because leaving the page reloads it.
+    const DRAFTS = 'fume.gameDrafts';
+    const storedDrafts = JSON.parse(window.sessionStorage?.getItem(DRAFTS) || 'null');
+    const drafts = new Map(storedDrafts?.server === serverUrl ? storedDrafts.games : []);
+    const keepDrafts = () => window.sessionStorage?.setItem(DRAFTS, JSON.stringify({ server: serverUrl, games: [...drafts] }));
+    const dropDraft = (appid) => { drafts.delete(appid); keepDrafts(); };
+    function setDraft(g, key, value) {
+        const draft = { ...drafts.get(g.appid), [key]: value };
+        if (value === String(g[key] || '')) delete draft[key];
+        if (Object.keys(draft).length) drafts.set(g.appid, draft);
+        else drafts.delete(g.appid);
+        keepDrafts();
+    }
+    const blankName = (appid) => drafts.get(appid)?.name?.trim() === '';
+
+    async function saveDraft(g) {
+        const sent = drafts.get(g.appid);
+        if (!(await api('PUT', 'depots/' + g.appid, sent))) return false;
+        Object.assign(g, sent);
+        // What was typed while the request ran stays unsaved.
+        for (const [key, value] of Object.entries(drafts.get(g.appid) || {})) setDraft(g, key, value);
+        return true;
+    }
+
+    let saving = false;
+    // The repaint of the list on screen, if it is the game list.
+    let listRepaint = null;
+    // Stops at the first failure: with the server gone every further row would fail the same way.
+    async function saveGames(list, repaint) {
+        const dirty = list.filter((g) => drafts.has(g.appid));
+        if (dirty.some((g) => blankName(g.appid))) return window.fumeToast('A name is required', 'error');
+        saving = true;
+        repaint();
+        let saved = 0;
+        for (const g of dirty) {
+            if (!(await saveDraft(g))) break;
+            saved++;
+        }
+        saving = false;
+        if (listRepaint === repaint) repaint();
+        // Another visit drew the list while the request ran, perhaps from the values before it.
+        else if (listRepaint) games();
+        return saved;
+    }
+
     function games() {
         return show(() => all('depots'), ([d]) => {
             const holder = el('div');
             const none = note('No game matches the search.');
             const pager = el('div', { className: 'fume-pager' });
             const pagerTop = el('div', { className: 'fume-pager' });
-            const search = Object.assign(input('game-search', gameQuery, 'search'), { placeholder: 'Search by name, App ID, genre or developer' });
+            const search = Object.assign(input('game-search', gameQuery, 'search'), { placeholder: 'Search by name, App ID, genre, collection or developer' });
+            let scope = [];
+            let painters = [];
+            const saveAll = button('Save all (0)', async () => {
+                const saved = await saveGames(scope, repaint);
+                if (saved) window.fumeToast('Games saved: ' + saved, 'success');
+            }, 'primary');
+            function repaint() {
+                painters.forEach((paint) => paint());
+                const count = scope.filter((g) => drafts.has(g.appid)).length;
+                saveAll.textContent = `Save all (${count})`;
+                saveAll.disabled = saving || !count;
+            }
+            listRepaint = repaint;
+            onLeave = () => { listRepaint = null; };
             const redraw = () => {
                 gameQuery = search.value;
                 const found = d.depots.filter((g) => matches(g, gameQuery.trim())).sort(compareGames);
                 const pages = Math.max(1, Math.ceil(found.length / gamePageSize));
                 gamePage = Math.min(gamePage, pages - 1);
-                const rows = found.slice(gamePage * gamePageSize, (gamePage + 1) * gamePageSize).map((g) => {
+                const shownGames = found.slice(gamePage * gamePageSize, (gamePage + 1) * gamePageSize);
+                scope = gameQuery.trim() ? found : shownGames;
+                painters = [];
+                const rows = shownGames.map((g) => {
                     const thumb = g.icon_url && g.is_active ? el('img', { className: 'fume-admin-thumb', src: serverUrl + g.icon_url, alt: '' }) : '';
-                    return [thumb, el('span', { className: 'fume-admin-id', textContent: g.appid }), own(g.name || ''), String(g.version || ''), size(g.build ? g.install_size : 0), size(g.file_size), String(g.genre || ''), g.is_active ? 'Yes' : 'Hidden', [
+                    const cell = (key, label) => {
+                        const box = input(key, drafts.get(g.appid)?.[key] ?? String(g[key] || ''));
+                        box.ariaLabel = label;
+                        box.oninput = () => { setDraft(g, key, box.value); repaint(); };
+                        painters.push(() => { box.className = 'fume-input fume-admin-cell' + (drafts.get(g.appid)?.[key] === undefined ? '' : ' dirty'); });
+                        return box;
+                    };
+                    const save = button('Save', async () => { if (await saveGames([g], repaint)) window.fumeToast('Game saved', 'success'); });
+                    painters.push(() => { save.disabled = saving || !drafts.has(g.appid); });
+                    return [thumb, el('span', { className: 'fume-admin-id', textContent: g.appid }), cell('name', 'Name'), String(g.version || ''), size(g.build ? g.install_size : 0), size(g.file_size), cell('genre', 'Genre'), cell('collection', 'Collection'), g.is_active ? 'Yes' : 'Hidden', [
+                        save,
                         button('Edit', () => editGame(g.appid)),
                         button(g.is_active ? 'Hide' : 'Show', async () => { if (await api('PUT', 'depots/' + g.appid, { is_active: g.is_active ? 0 : 1 })) games(); }),
                         button('Delete', async () => {
                             if (!confirm('Delete the game ' + g.name + ' and its files on the server?')) return;
                             const done = await api('DELETE', 'depots/' + g.appid);
                             if (done?.warning) alert(done.warning);
-                            if (done) games();
+                            if (done) { dropDraft(g.appid); games(); }
                         }, 'danger'),
                     ]];
                 });
@@ -395,6 +467,7 @@
                     };
                 });
                 holder.replaceChildren(list);
+                repaint();
                 const go = (n) => () => { gamePage = n; redraw(); };
                 const sizes = select('page-size', GAME_PAGE_SIZES.map((n) => [String(n), n + ' per page']), String(gamePageSize), (e) => {
                     gamePageSize = Number(e.target.value);
@@ -426,7 +499,7 @@
             redraw();
             const report = importReport && el('div', null, ...importReport.map(note));
             importReport = null;
-            return card(null, el('div', { className: 'fume-admin-bar fume-admin-tools' }, search, button('Add game', addGame, 'primary'),
+            return card(null, el('div', { className: 'fume-admin-bar fume-admin-tools' }, search, saveAll, button('Add game', addGame, 'primary'),
                 button('Import depot folders', importDepots)), report, pagerTop, holder, none, pager);
         });
     }
@@ -555,6 +628,7 @@
             }
             if (!(await api('PUT', 'depots/' + g.appid, body))) return;
             window.fumeToast('Game saved', 'success');
+            dropDraft(g.appid);
             editGame(g.appid, tab);
         });
 

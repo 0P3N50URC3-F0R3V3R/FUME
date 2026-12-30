@@ -419,7 +419,7 @@ const MANY = () => ({ depots: { depots: [
 test('the game list is searched by name, appid, genre and developer, and keeps the search', async () => {
   const p = adminScript(MANY());
   await p.open('games');
-  const names = () => p.find((n) => n.tag === 'tr' && !n.hidden).slice(1).map((r) => r.children[2].children[0].textContent);
+  const names = () => p.find((n) => n.tag === 'tr' && !n.hidden).slice(1).map((r) => r.children[2].children[0].value);
   const search = (v) => {
     const box = p.find((n) => n.name === 'game-search')[0];
     box.value = v;
@@ -439,10 +439,147 @@ test('the game list is searched by name, appid, genre and developer, and keeps t
   assert.deepEqual(names(), ['Rush Rally']);
 });
 
+const INLINE = () => ({ depots: { depots: Array.from({ length: 30 }, (_, i) => ({ appid: String(i + 1), name: 'Game ' + String(i + 1).padStart(2, '0'), genre: 'Action', collection: i === 29 ? 'Classics' : '', is_active: true })) } });
+const listRows = (p) => p.find((n) => n.tag === 'tr').slice(1);
+const cell = (p, row, name) => listRows(p)[row].children.flatMap((td) => td.children).find((n) => n.name === name);
+const type = (p, row, name, value) => { const box = cell(p, row, name); box.value = value; box.oninput(); };
+const searchFor = (p, value) => { const box = p.find((n) => n.name === 'game-search')[0]; box.value = value; box.oninput(); };
+const saveAll = (p) => p.find((n) => n.tag === 'button' && String(n.textContent).startsWith('Save all'))[0];
+const click = async (p, b) => { await b.onclick(); await p.settle(); };
+const session = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) }; };
+
+test('game list: a row save sends only the changed fields', async () => {
+  const p = adminScript(INLINE());
+  await p.open('games');
+  assert.equal(p.buttons('Save')[0].disabled, true);
+  type(p, 0, 'genre', 'Puzzle');
+  assert.equal(p.buttons('Save')[0].disabled, false);
+  assert.match(cell(p, 0, 'genre').className, /dirty/);
+  await click(p, p.buttons('Save')[0]);
+  assert.deepEqual(p.changes(), [['PUT', 'depots/1', { genre: 'Puzzle' }]]);
+  assert.equal(p.buttons('Save')[0].disabled, true);
+  assert.equal(cell(p, 0, 'genre').value, 'Puzzle');
+});
+
+test('game list: typing the saved value back is no change', async () => {
+  const p = adminScript(INLINE());
+  await p.open('games');
+  type(p, 0, 'name', 'x');
+  type(p, 0, 'name', 'Game 01');
+  assert.equal(p.buttons('Save')[0].disabled, true);
+  assert.equal(saveAll(p).disabled, true);
+});
+
+test('game list: without a search, save all covers the current page; other edits stay', async () => {
+  const p = adminScript(INLINE());
+  await p.open('games');
+  type(p, 0, 'genre', 'One');
+  await click(p, p.buttons('Next')[0]);
+  type(p, 0, 'genre', 'Two');
+  assert.equal(saveAll(p).textContent, 'Save all (1)');
+  await click(p, saveAll(p));
+  assert.deepEqual(p.changes(), [['PUT', 'depots/26', { genre: 'Two' }]]);
+  await click(p, p.buttons('Prev')[0]);
+  assert.equal(cell(p, 0, 'genre').value, 'One');
+});
+
+test('game list: with a search, save all covers every filtered page', async () => {
+  const p = adminScript(INLINE());
+  await p.open('games');
+  type(p, 0, 'collection', 'A');
+  await click(p, p.buttons('Next')[0]);
+  type(p, 0, 'collection', 'B');
+  searchFor(p, 'action');
+  assert.equal(saveAll(p).textContent, 'Save all (2)');
+  await click(p, saveAll(p));
+  assert.deepEqual(p.changes(), [['PUT', 'depots/1', { collection: 'A' }], ['PUT', 'depots/26', { collection: 'B' }]]);
+  assert.ok(p.toasts.includes('Games saved: 2'));
+});
+
+test('game list: save all stops at a failure and keeps what was not saved', async () => {
+  const p = adminScript(INLINE());
+  await p.open('games');
+  for (const row of [0, 1, 2]) type(p, row, 'genre', 'New ' + row);
+  p.refuse.add(2);
+  await click(p, saveAll(p));
+  assert.equal(p.changes().length, 2);
+  assert.equal(saveAll(p).textContent, 'Save all (2)');
+  assert.ok(p.toasts.includes('Refused write 2'));
+});
+
+test('game list: a blank name is not sent', async () => {
+  const p = adminScript(INLINE());
+  await p.open('games');
+  type(p, 0, 'name', '  ');
+  type(p, 1, 'genre', 'x');
+  await click(p, saveAll(p));
+  await click(p, p.buttons('Save')[0]);
+  assert.deepEqual(p.changes(), []);
+  assert.ok(p.toasts.includes('A name is required'));
+});
+
+test('game list: search finds a game by collection', async () => {
+  const p = adminScript(INLINE());
+  await p.open('games');
+  searchFor(p, 'classics');
+  assert.equal(listRows(p).length, 1);
+  assert.equal(cell(p, 0, 'name').value, 'Game 30');
+});
+
+test('game list: unsaved edits survive leaving the page, for the same server only', async () => {
+  const sessionStorage = session();
+  const first = adminScript(INLINE(), {}, undefined, { sessionStorage });
+  await first.open('games');
+  type(first, 0, 'name', 'Renamed');
+  const next = adminScript(INLINE(), {}, undefined, { sessionStorage });
+  await next.open('games');
+  assert.equal(cell(next, 0, 'name').value, 'Renamed');
+  const other = adminScript(INLINE(), {}, undefined, { sessionStorage, server: 'http://other' });
+  await other.open('games');
+  assert.equal(cell(other, 0, 'name').value, 'Game 01');
+});
+
+test('game list: deleting a game drops its unsaved edit', async () => {
+  const p = adminScript(INLINE());
+  await p.open('games');
+  type(p, 0, 'name', 'Renamed');
+  await click(p, p.buttons('Delete')[0]);
+  assert.equal(cell(p, 0, 'name').value, 'Game 01');
+});
+
+test('game list: a save in the full editor drops the unsaved inline edit', async () => {
+  const p = adminScript({ ...INLINE(), 'depots/1/files': { files: [] } });
+  await p.open('games');
+  type(p, 0, 'genre', 'Draft');
+  await click(p, p.buttons('Edit')[0]);
+  await p.find((n) => n.tag === 'form')[0].listeners.submit({ preventDefault() {} });
+  await p.settle();
+  await p.open('games');
+  assert.equal(cell(p, 0, 'genre').value, 'Action');
+});
+
+test('game list: reopened during a save, it is not left with the old values or dead buttons', async () => {
+  const p = adminScript(INLINE());
+  await p.open('games');
+  type(p, 0, 'genre', 'New');
+  let release;
+  p.hold = new Promise((r) => { release = r; });
+  const running = saveAll(p).onclick();
+  await p.open('games');
+  type(p, 1, 'genre', 'Next');
+  release();
+  await running;
+  await p.settle();
+  assert.equal(cell(p, 0, 'genre').value, 'New');
+  assert.equal(p.buttons('Save')[0].disabled, true);
+  assert.equal(p.buttons('Save')[1].disabled, false);
+  assert.equal(saveAll(p).disabled, false);
+});
+
 test('the game list sorts by a clicked column heading, and again for descending', async () => {
   const p = adminScript(MANY());
   await p.open('games');
-  const names = () => p.find((n) => n.tag === 'tr').slice(1).map((r) => r.children[2].children[0].textContent);
+  const names = () => p.find((n) => n.tag === 'tr').slice(1).map((r) => r.children[2].children[0].value);
   const head = (label) => p.find((n) => n.tag === 'th' && String(n.textContent).startsWith(label))[0];
   head('Name').onclick();
   assert.deepEqual(names(), ['Half-Life', 'Portal 2', 'Rush Rally']);
@@ -460,7 +597,7 @@ test('the game list keeps its order for the next visit', async () => {
   first.find((n) => n.tag === 'th' && String(n.textContent).startsWith('Name'))[0].onclick();
   const next = adminScript(MANY(), {}, storage);
   await next.open('games');
-  assert.deepEqual(next.find((n) => n.tag === 'tr').slice(1).map((r) => r.children[2].children[0].textContent), ['Rush Rally', 'Portal 2', 'Half-Life']);
+  assert.deepEqual(next.find((n) => n.tag === 'tr').slice(1).map((r) => r.children[2].children[0].value), ['Rush Rally', 'Portal 2', 'Half-Life']);
 });
 
 test('edit game: the description comes from the editor, with the Steam button on its own row below', async () => {

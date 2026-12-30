@@ -2,6 +2,13 @@
 
 All four programs (Electron client, C# client, Node server, C# server) share one version number.
 
+## Unreleased
+
+### Added
+
+- Admin game list: Name, Genre and Collection can be edited in place. Each row has Save; Save all saves the changed rows of the current page, or of all filtered results while searching. Unsaved edits are kept while the program runs.
+- Admin game list: Collection column, also searched.
+
 ## 0.17.5 - 2026-12-30
 
 ### Changed

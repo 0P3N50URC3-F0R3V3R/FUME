@@ -63,14 +63,14 @@ const script = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'www',
 const ADMIN_SCRIPTS = ['admin-scan.js', 'admin-art.js', 'admin-ignore.js', 'admin-wizard.js', 'admin.js'];
 
 // Runs the admin page scripts together, in page order, against the minimal DOM.
-function adminScript(responses, fume = {}, localStorage = undefined) {
+function adminScript(responses, fume = {}, localStorage = undefined, { sessionStorage, server = 'http://s' } = {}) {
   const requests = [];
   const toasts = [];
   const uploadPosts = [];
   const downloads = [];
   const dom = adminDom();
   const { element, walk } = dom;
-  const view = Object.assign(element('div'), { dataset: { server: 'http://s' } });
+  const view = Object.assign(element('div'), { dataset: { server } });
   const tabs = ['overview', 'games', 'uploads', 'news', 'players', 'chat', 'rules'].map((tab) => Object.assign(element('button'), { dataset: { tab } }));
   const pushes = {};
   const sent = [];
@@ -85,6 +85,7 @@ function adminScript(responses, fume = {}, localStorage = undefined) {
     },
     window: {
       localStorage,
+      sessionStorage,
       fume: { on(type, cb) { pushes[type] = cb; }, send(type) { sent.push(type); return true; }, uploadGame: async () => ({ ok: true }), ...fume },
       fumeToast: (m) => toasts.push(m),
       addEventListener(type, fn) { pushes['window:' + type] = fn; },
@@ -108,6 +109,7 @@ function adminScript(responses, fume = {}, localStorage = undefined) {
       if (url === '/api/admin_image.php') return { status: 200, json: async () => ({ success: true, url: '/img' }) };
       const req = JSON.parse(init.body);
       requests.push(req);
+      if (req.method !== 'GET') await result.hold;
       if (req.method === 'GET' && failGet.has(req.path)) return { status: 400, json: async () => ({ success: false, error: 'Refused read' }) };
       if (req.method !== 'GET' && refuse.has(++writes)) return { status: 400, json: async () => ({ success: false, error: 'Refused write ' + writes }) };
       const answer = responses[req.method === 'GET' ? req.path : `${req.method} ${req.path}`];
