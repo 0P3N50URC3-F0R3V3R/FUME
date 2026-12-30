@@ -6,6 +6,7 @@ All four programs (Electron client, C# client, Node server, C# server) share one
 
 ### Added
 
+- Admin: Collections tab. Create, rename, merge and delete collections; drag games in, out and between them.
 - Black Market: Collection dropdown. A picked collection replaces the search and genre filters until it is set back to Off.
 
 ### Changed

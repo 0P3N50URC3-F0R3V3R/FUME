@@ -1018,6 +1018,139 @@
         if (s.status === 'error') say('error', 'Upload failed: ' + s.error, 'error');
     });
 
+    // ── Collections ───────────────────────────────────────────────────────────
+    // A collection is the text its games share in their collection field, so one without games
+    // exists only here, until the page is left.
+    const collectionKey = (name) => String(name || '').trim().toLowerCase();
+    const emptyCollections = new Map();
+    let pickedCollection = '';
+    let otherQuery = '';
+    let collectionsOpen = false;
+    let collectionsBusy = false;
+
+    async function setCollection(list, name) {
+        collectionsBusy = true;
+        for (const g of list) {
+            if (!(await api('PUT', 'depots/' + g.appid, { collection: name }))) break;
+            // An unsaved cell of the game list would bring the old value back.
+            const draft = drafts.get(g.appid);
+            if (!draft) continue;
+            delete draft.collection;
+            if (!Object.keys(draft).length) drafts.delete(g.appid);
+            keepDrafts();
+        }
+        collectionsBusy = false;
+        if (collectionsOpen) collections();
+    }
+
+    function collections() {
+        return show(() => all('depots'), ([d]) => {
+            collectionsOpen = true;
+            onLeave = () => { collectionsOpen = false; };
+            const byName = (a, b) => String(a || '').localeCompare(String(b || ''), undefined, { numeric: true, sensitivity: 'base' });
+            const games = [...d.depots].sort((a, b) => byName(a.name, b.name));
+            const found = new Map();
+            for (const g of games) {
+                const key = collectionKey(g.collection);
+                if (!key) continue;
+                if (!found.has(key)) found.set(key, { name: String(g.collection).trim(), games: [] });
+                found.get(key).games.push(g);
+            }
+            for (const [key, name] of emptyCollections) {
+                if (found.has(key)) emptyCollections.delete(key);
+                else found.set(key, { name, games: [] });
+            }
+            const sorted = [...found].sort((a, b) => byName(a[1].name, b[1].name));
+            if (!found.has(pickedCollection)) pickedCollection = sorted[0]?.[0] ?? '';
+            const picked = found.get(pickedCollection);
+            const pick = (key) => { pickedCollection = key; collections(); };
+
+            // key '' takes the game out of its collection.
+            const move = (g, key) => {
+                const from = collectionKey(g.collection);
+                if (collectionsBusy || from === key) return;
+                const left = found.get(from);
+                if (left?.games.length === 1) emptyCollections.set(from, left.name);
+                return setCollection([g], key ? found.get(key).name : '');
+            };
+
+            let dragged = null;
+            const drop = (node, accept) => {
+                node.ondragover = (e) => { if (dragged) e.preventDefault(); };
+                node.ondrop = (e) => {
+                    e.preventDefault();
+                    if (dragged) accept(dragged);
+                };
+                return node;
+            };
+            const gameRow = (g, label, key, other) => {
+                const row = el('div', { className: 'fume-collection-game', draggable: true }, own(g.name || g.appid),
+                    other ? el('span', { className: 'text-muted-2', dataset: { noI18n: '' }, textContent: other }) : null,
+                    button(label, () => move(g, key)));
+                row.ondragstart = (e) => { dragged = g; e.dataTransfer.setData('text/plain', g.appid); };
+                row.ondragend = () => { dragged = null; };
+                return row;
+            };
+
+            const name = Object.assign(input('new-collection'), { placeholder: 'New collection' });
+            const create = () => {
+                const key = collectionKey(name.value);
+                if (!key) return;
+                if (!found.has(key)) emptyCollections.set(key, name.value.trim());
+                pick(key);
+            };
+            name.onkeydown = (e) => { if (e.key === 'Enter') create(); };
+            const list = card(null, el('div', { className: 'fume-admin-bar' }, name, button('Create', create, 'primary')),
+                ...sorted.map(([key, c]) => drop(el('button', { type: 'button', className: 'fume-btn fume-collection-item' + (key === pickedCollection ? ' primary' : ''), onclick: () => pick(key) },
+                    own(c.name), el('span', { textContent: String(c.games.length) })), (g) => move(g, key))),
+                sorted.length ? null : note('No collections yet.'));
+            if (!picked) return [el('div', { className: 'fume-collections' }, list)];
+
+            const rename = () => {
+                const typed = renamed.value.trim();
+                const key = collectionKey(typed);
+                if (collectionsBusy || !key || typed === picked.name) return;
+                const same = key === pickedCollection ? null : found.get(key);
+                if (same && !confirm(`Merge into the collection ${same.name}?`)) return;
+                const to = same ? same.name : typed;
+                emptyCollections.delete(pickedCollection);
+                pickedCollection = key;
+                if (picked.games.length) return setCollection(picked.games, to);
+                if (!same) emptyCollections.set(key, to);
+                return collections();
+            };
+            const remove = () => {
+                if (collectionsBusy || !confirm(`Delete the collection ${picked.name}? Its games stay.`)) return;
+                emptyCollections.delete(pickedCollection);
+                return setCollection(picked.games, '');
+            };
+            const renamed = input('collection-name', picked.name);
+            renamed.onkeydown = (e) => { if (e.key === 'Enter') rename(); };
+            const members = drop(card('In this collection',
+                el('div', { className: 'fume-admin-bar' }, renamed, button('Rename', rename), button('Delete collection', remove, 'danger')),
+                ...picked.games.map((g) => gameRow(g, 'Remove', '')),
+                picked.games.length ? null : note('Drag games here.')), (g) => move(g, pickedCollection));
+            members.className += ' fume-collection-members';
+
+            const search = Object.assign(input('collection-search', otherQuery, 'search'), { placeholder: 'Search by name or App ID' });
+            const rest = el('div');
+            const drawRest = () => {
+                otherQuery = search.value;
+                const words = otherQuery.trim().toLowerCase();
+                rest.replaceChildren(...games.filter((g) => collectionKey(g.collection) !== pickedCollection && `${g.name} ${g.appid}`.toLowerCase().includes(words))
+                    .map((g) => gameRow(g, 'Add', pickedCollection, String(g.collection || '').trim())));
+            };
+            search.oninput = drawRest;
+            drawRest();
+            const others = drop(card('Other games', el('div', { className: 'fume-admin-bar' }, search), rest),
+                (g) => { if (collectionKey(g.collection) === pickedCollection) move(g, ''); });
+            others.className += ' fume-collection-others';
+
+            return [note('Drag a game between the lists, or onto a collection. A game is in one collection at a time; changes are saved at once. An empty collection is kept only until you leave this page.'),
+                el('div', { className: 'fume-collections' }, list, members, others)];
+        });
+    }
+
     // ── News ──────────────────────────────────────────────────────────────────
     function news() {
         return show(() => all('news'), ([n]) => {
@@ -1141,7 +1274,7 @@
     }
 
     // ── Tabs ──────────────────────────────────────────────────────────────────
-    const tabs = { overview, games, uploads, news, players, chat, rules };
+    const tabs = { overview, games, collections, uploads, news, players, chat, rules };
     const tabButtons = [...document.querySelectorAll('#admin-tabs [data-tab]')];
     function openTab(name) {
         tabButtons.forEach((b) => b.classList.toggle('active', b.dataset.tab === name));

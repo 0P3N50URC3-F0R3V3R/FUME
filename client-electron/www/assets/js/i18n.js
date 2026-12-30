@@ -166,6 +166,10 @@
         'Year': 'Év',
         'Engine': 'Motor',
         'Collection': 'Gyűjtemény',
+        'Collections': 'Gyűjtemények', 'New collection': 'Új gyűjtemény', 'Create': 'Létrehozás', 'Delete collection': 'Gyűjtemény törlése',
+        'In this collection': 'A gyűjteményben', 'Other games': 'Többi játék', 'No collections yet.': 'Még nincs gyűjtemény.', 'Drag games here.': 'Húzz ide játékokat.',
+        'Search by name or App ID': 'Keresés név vagy App ID szerint',
+        'Drag a game between the lists, or onto a collection. A game is in one collection at a time; changes are saved at once. An empty collection is kept only until you leave this page.': 'Húzd a játékot a listák között, vagy egy gyűjteményre. Egy játék egyszerre egy gyűjteményben lehet; a változások azonnal mentődnek. Az üres gyűjtemény csak addig marad meg, amíg el nem hagyod az oldalt.',
         'Creators': 'Alkotók',
         'Multiplayer type': 'Többjátékos mód',
         'LAN, Online, Co-op': 'LAN, online, kooperatív',
@@ -1163,6 +1167,8 @@
     const SLOT_RULES = [
         // The line under a program in a scan: parts joined with a dot.
         [/^((batch file|registry file|certificate|shell script|PowerShell script) · )?[\d.]+ [KMGT]?B( · Not in this scan)?( · Suggested: (launch|install step))?$/, m => m[0].split(' · ').map(p => HU[p] ?? p).join(' · ')],
+        [/^Merge into the collection (.*)\?$/, m => `Összevonod a(z) ${m[1]} gyűjteménnyel?`],
+        [/^Delete the collection (.*)\? Its games stay\.$/, m => `Törlöd a(z) ${m[1]} gyűjteményt? A játékok megmaradnak.`],
         [/^Save all \((\d+)\)$/, m => `Összes mentése (${m[1]})`],
         [/^Games saved: (\d+)$/, m => `Mentett játékok: ${m[1]}`],
         [/^(.*): (\d+) programs?, (\d+) config files?\.$/, m => `${m[1]}: ${m[2]} program, ${m[3]} konfigurációs fájl.`],

@@ -576,6 +576,128 @@ test('game list: reopened during a save, it is not left with the old values or d
   assert.equal(saveAll(p).disabled, false);
 });
 
+const COLL = () => ({ depots: { depots: [
+  { appid: '1', name: 'Alpha', collection: 'Saga', is_active: true },
+  { appid: '2', name: 'Beta', collection: ' saga ', is_active: true },
+  { appid: '3', name: 'Gamma', collection: 'Other', is_active: true },
+  { appid: '4', name: 'Delta', collection: '', is_active: true },
+] } });
+const withClass = (p, name) => p.find((n) => String(n.className).split(' ').includes(name));
+const collectionNames = (p) => withClass(p, 'fume-collection-item').map((n) => n.children.map((c) => c.textContent).join(' '));
+const gamesIn = (p, zone) => withClass(p, zone)[0] && p.walk(withClass(p, zone)[0]).filter((n) => typeof n !== 'string' && n.className === 'fume-collection-game');
+const titles = (p, zone) => gamesIn(p, zone).map((r) => r.children[0].textContent);
+const drag = async (p, row, target) => {
+  const event = { preventDefault() {}, dataTransfer: { setData() {} } };
+  row.ondragstart(event);
+  target.ondrop(event);
+  await p.settle();
+};
+const openCollections = async (responses = COLL()) => {
+  const p = adminScript(responses);
+  p.persist = true;
+  await p.open('collections');
+  return p;
+};
+const item = (p, name) => withClass(p, 'fume-collection-item').find((n) => n.children[0].textContent === name);
+const named = (p, name) => p.find((n) => n.name === name)[0];
+
+test('collections: games sharing a name are one collection; the first is open', async () => {
+  const p = await openCollections();
+  assert.deepEqual(collectionNames(p), ['Other 1', 'Saga 2']);
+  assert.deepEqual(titles(p, 'fume-collection-members'), ['Gamma']);
+  assert.deepEqual(titles(p, 'fume-collection-others'), ['Alpha', 'Beta', 'Delta']);
+});
+
+test('collections: dragging adds, removes and moves a game', async () => {
+  const p = await openCollections();
+  item(p, 'Saga').onclick();
+  await p.settle();
+  await drag(p, gamesIn(p, 'fume-collection-others').at(-2), withClass(p, 'fume-collection-members')[0]);
+  await drag(p, gamesIn(p, 'fume-collection-members')[0], withClass(p, 'fume-collection-others')[0]);
+  await drag(p, gamesIn(p, 'fume-collection-members')[0], item(p, 'Other'));
+  assert.deepEqual(p.changes(), [
+    ['PUT', 'depots/4', { collection: 'Saga' }],
+    ['PUT', 'depots/1', { collection: '' }],
+    ['PUT', 'depots/2', { collection: 'Other' }],
+  ]);
+});
+
+test('collections: dropping an outside game back outside changes nothing', async () => {
+  const p = await openCollections();
+  await drag(p, gamesIn(p, 'fume-collection-others')[0], withClass(p, 'fume-collection-others')[0]);
+  assert.deepEqual(p.changes(), []);
+});
+
+test('collections: a new one waits empty for its first game; the buttons work without dragging', async () => {
+  const p = await openCollections();
+  named(p, 'new-collection').value = '  Fresh ';
+  await p.buttons('Create')[0].onclick();
+  await p.settle();
+  assert.deepEqual(collectionNames(p), ['Fresh 0', 'Other 1', 'Saga 2']);
+  await p.buttons('Add')[0].onclick();
+  await p.settle();
+  assert.deepEqual(p.changes(), [['PUT', 'depots/1', { collection: 'Fresh' }]]);
+});
+
+test('collections: emptying one keeps it on the list', async () => {
+  const p = await openCollections();
+  await p.buttons('Remove')[0].onclick();
+  await p.settle();
+  assert.deepEqual(collectionNames(p), ['Other 0', 'Saga 2']);
+});
+
+test('collections: rename writes every member, delete clears them', async () => {
+  const p = await openCollections();
+  item(p, 'Saga').onclick();
+  await p.settle();
+  named(p, 'collection-name').value = 'Epic';
+  await p.buttons('Rename')[0].onclick();
+  await p.settle();
+  assert.deepEqual(collectionNames(p), ['Epic 2', 'Other 1']);
+  await p.buttons('Delete collection')[0].onclick();
+  await p.settle();
+  assert.deepEqual(p.changes(), ['Epic', 'Epic', '', ''].map((collection, i) => ['PUT', 'depots/' + [1, 2][i % 2], { collection }]));
+  assert.deepEqual(collectionNames(p), ['Other 1']);
+});
+
+test('collections: renaming onto another name merges into it', async () => {
+  const p = await openCollections();
+  named(p, 'collection-name').value = 'SAGA';
+  await p.buttons('Rename')[0].onclick();
+  await p.settle();
+  assert.deepEqual(p.changes(), [['PUT', 'depots/3', { collection: 'Saga' }]]);
+  assert.deepEqual(collectionNames(p), ['Saga 3']);
+});
+
+test('collections: the other games are searched, and a failed write stops the rest', async () => {
+  const p = await openCollections();
+  const box = named(p, 'collection-search');
+  box.value = 'delt';
+  box.oninput();
+  assert.deepEqual(titles(p, 'fume-collection-others'), ['Delta']);
+  item(p, 'Saga').onclick();
+  await p.settle();
+  p.refuse.add(1);
+  await p.buttons('Delete collection')[0].onclick();
+  await p.settle();
+  assert.equal(p.changes().length, 1);
+  assert.deepEqual(collectionNames(p), ['Other 1', 'Saga 2']);
+});
+
+test('collections: a write drops the unsaved collection cell of the game list', async () => {
+  const p = adminScript(COLL());
+  p.persist = true;
+  await p.open('games');
+  type(p, 0, 'collection', 'Draft');
+  await p.open('collections');
+  item(p, 'Saga').onclick();
+  await p.settle();
+  await p.buttons('Remove')[0].onclick();
+  await p.settle();
+  await p.open('games');
+  assert.equal(cell(p, 0, 'collection').value, '');
+});
+
 test('the game list sorts by a clicked column heading, and again for descending', async () => {
   const p = adminScript(MANY());
   await p.open('games');

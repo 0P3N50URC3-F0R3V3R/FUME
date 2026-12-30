@@ -71,7 +71,7 @@ function adminScript(responses, fume = {}, localStorage = undefined, { sessionSt
   const dom = adminDom();
   const { element, walk } = dom;
   const view = Object.assign(element('div'), { dataset: { server } });
-  const tabs = ['overview', 'games', 'uploads', 'news', 'players', 'chat', 'rules'].map((tab) => Object.assign(element('button'), { dataset: { tab } }));
+  const tabs = ['overview', 'games', 'collections', 'uploads', 'news', 'players', 'chat', 'rules'].map((tab) => Object.assign(element('button'), { dataset: { tab } }));
   const pushes = {};
   const sent = [];
   const refuse = new Set();
@@ -114,6 +114,9 @@ function adminScript(responses, fume = {}, localStorage = undefined, { sessionSt
       if (req.method !== 'GET' && refuse.has(++writes)) return { status: 400, json: async () => ({ success: false, error: 'Refused write ' + writes }) };
       const answer = responses[req.method === 'GET' ? req.path : `${req.method} ${req.path}`];
       if (answer?.httpStatus) return { status: answer.httpStatus, json: async () => ({}) };
+      // With persist set, a game write changes what the next read says, as on a server.
+      const written = req.method !== 'GET' && result.persist && req.method === 'PUT' && responses.depots?.depots.find((d) => req.path === 'depots/' + d.appid);
+      if (written) Object.assign(written, req.body);
       return { status: 200, json: async () => ({ success: true, ...(answer ?? {}) }) };
     },
   };

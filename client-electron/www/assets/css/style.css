@@ -1190,6 +1190,12 @@ body:has(> #fume-backdrop) {
     .fume-admin-table:has(.fume-admin-cell) td > .fume-btn { margin: 2px; padding-left: 6px; padding-right: 6px; font-size: 12px; }
 }
 .fume-admin-empty { text-align: center; color: var(--text-muted); }
+.fume-collections { display: grid; grid-template-columns: 220px minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+.fume-collections > .fume-card { max-height: calc(100vh - 320px); min-height: 240px; overflow-y: auto; }
+.fume-collection-item { display: flex; justify-content: space-between; gap: 8px; width: 100%; margin-bottom: 4px; text-align: left; }
+.fume-collection-game { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-bottom: 1px solid var(--bg-tertiary); cursor: grab; }
+.fume-collection-game > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.fume-collections .fume-admin-bar .fume-input { flex: 1 1 140px; min-width: 120px; }
 .fume-admin-thumb { width: 40px; height: 40px; object-fit: cover; }
 .fume-admin-preview { max-width: 100%; max-height: 90px; display: block; }
 .fume-admin-preview[hidden] { display: none; }

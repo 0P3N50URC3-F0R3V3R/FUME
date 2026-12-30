@@ -8,7 +8,7 @@ public static class PagesAdmin
 {
     static string E(object? s) => H.E(s);
     static readonly (string id, string label, string icon)[] Tabs =
-    [("overview", "Overview", "bi-speedometer2"), ("games", "Games", "bi-archive"), ("uploads", "Uploads", "bi-cloud-upload"),
+    [("overview", "Overview", "bi-speedometer2"), ("games", "Games", "bi-archive"), ("collections", "Collections", "bi-collection"), ("uploads", "Uploads", "bi-cloud-upload"),
      ("news", "News", "bi-newspaper"), ("players", "Players", "bi-people"), ("chat", "Chat", "bi-chat-dots"),
      ("rules", "Upload rules", "bi-shield-x")];
 

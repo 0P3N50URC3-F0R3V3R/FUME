@@ -5,6 +5,7 @@ const { html } = require('../core/html');
 const TABS = [
   ['overview', 'Overview', 'bi-speedometer2'],
   ['games', 'Games', 'bi-archive'],
+  ['collections', 'Collections', 'bi-collection'],
   ['uploads', 'Uploads', 'bi-cloud-upload'],
   ['news', 'News', 'bi-newspaper'],
   ['players', 'Players', 'bi-people'],
