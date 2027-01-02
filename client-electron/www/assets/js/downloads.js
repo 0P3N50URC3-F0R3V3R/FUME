@@ -106,6 +106,7 @@
 
     let shown = [];
     async function poll() {
+        if (!document.hidden) fetch('/api/tray_seen.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"what":"downloads"}' }).catch(() => {});
         try {
             const r = await fetch('/api/download_progress.php');
             if (!r.ok) return;

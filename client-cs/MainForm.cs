@@ -45,7 +45,8 @@ public sealed class MainForm : Form
         svc.Quit = () => BeginInvoke(() => desktop?.Exit());
         desktop = new Desktop(this, db, svc) { OpenPage = page => view.CoreWebView2?.Navigate(Origin + "/?page=" + page), OpenFriends = () => OpenPopup(Origin + "/?page=friends&popup=1") };
         svc.Desktop = desktop;
-        svc.UnreadRefresh = desktop.RefreshUnread;
+        svc.TraySeen = desktop.Seen;
+        svc.TrayTick = desktop.TrayTick;
         svc.GameStarted = desktop.GameStarted;
         Api.SetEmbedded(name => { using var s = asm.GetManifestResourceStream("assets/img\\" + name); if (s == null) return null; var ms = new MemoryStream(); s.CopyTo(ms); return ms.ToArray(); });
         Load += async (_, _) =>
@@ -489,7 +490,6 @@ public sealed class MainForm : Form
 
     void Push(string type, object? data)
     {
-        if (type == "notification") desktop?.RefreshUnread();
         void Send()
         {
             var json = JsonSerializer.Serialize(new { type, data });

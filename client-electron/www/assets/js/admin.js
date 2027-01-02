@@ -264,7 +264,15 @@
     const matches = (g, query) => query.toLowerCase().split(/\s+/)
         .every((word) => ['name', 'appid', 'genre', 'collection', 'dev'].some((key) => String(g[key] || '').toLowerCase().includes(word)));
 
+    // The tray notices a failure a second or so after the page does.
+    function uploadsSeen(delay = 0) {
+        setTimeout(() => { if (!document.hidden) postJson('/api/tray_seen.php', { what: 'uploads' }); }, delay);
+    }
+
+    document.addEventListener?.('visibilitychange', () => { if (!document.hidden && onUpload?.uploadsTab) uploadsSeen(); });
+
     function uploads() {
+        uploadsSeen();
         return show(async () => {
             const [d, list] = await Promise.all([api('GET', 'depots'), fetch('/api/admin_upload.php').then((r) => r.json()).catch(() => null)]);
             return d && list ? { depots: d.depots, list: list.uploads || [] } : null;
@@ -305,6 +313,7 @@
                 removePublished();
             };
             function paintRow(s) {
+                if (s.status === 'error') uploadsSeen(2000);
                 let row = rows.get(s.appid);
                 if (!row) {
                     const progress = uploadProgress(s.appid);
@@ -321,6 +330,7 @@
                 removePublished();
             }
             onUpload = paintRow;
+            paintRow.uploadsTab = true;
             list.forEach(paintRow);
             tidy();
             return [el('div', { className: 'fume-admin-bar' }, clear, autoRemove), empty, holder];

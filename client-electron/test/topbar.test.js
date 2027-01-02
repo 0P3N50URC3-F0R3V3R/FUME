@@ -48,14 +48,18 @@ function topbar({ page = 'library', unread = 3, recent = [] } = {}) {
     replaceChildren(...c) { this.children = c; },
   });
   const byId = { 'chat-count': element(), 'notif-count': element(), 'notif-btn': element(), 'notif-panel': element() };
-  const state = { unread };
+  const state = { unread, posted: [] };
   vm.runInNewContext(SRC, {
     window: { fume: { on: (t, cb) => { subs[t] = cb; } } },
     document: { hidden: false, readyState: 'complete', body: { dataset: { page } }, getElementById: (id) => byId[id], createElement: element, addEventListener() {} },
-    fetch: async (url) => ({
-      ok: true,
-      json: async () => (url.includes('chat_unread') ? { unread: state.unread } : { notifications: url.includes('recent') ? recent : [] }),
-    }),
+    fetch: async (url, init) => {
+      if (init?.method === 'POST') state.posted.push(url);
+      if (url.includes('notif_clear')) recent = [];
+      return {
+        ok: true,
+        json: async () => (url.includes('chat_unread') ? { unread: state.unread } : url.includes('clear') ? { success: true } : { notifications: url.includes('recent') ? recent : [] }),
+      };
+    },
   });
   return { subs, byId, state };
 }
@@ -79,11 +83,27 @@ test('the bell fills its panel with messages and times, as text', async () => {
   const bar = topbar({ recent: [{ id: 2, type: 'message', data: { from: '<b>x</b>', preview: 'yo' }, timestamp: 1790000000 }] });
   bar.byId['notif-btn'].listeners.click();
   await settle();
-  const [item] = bar.byId['notif-panel'].children;
+  const [, item] = bar.byId['notif-panel'].children;
   assert.deepEqual(item.children.map((c) => c.textContent), ['<b>x</b>: yo', new Date(1790000000 * 1000).toLocaleString()]);
   const empty = topbar({ page: 'notifications' });
   await settle();
   assert.equal(empty.byId['notif-panel'].children[0].textContent, 'No notifications yet.');
+});
+
+test('Clear all empties the list and the badge without closing the dropdown', async () => {
+  const bar = topbar({ recent: [{ id: 2, type: 'game_launched', data: { name: 'G' }, timestamp: 0 }] });
+  bar.byId['notif-count'].textContent = '5';
+  bar.byId['notif-btn'].listeners.click();
+  await settle();
+  const [clear] = bar.byId['notif-panel'].children;
+  assert.equal(clear.textContent, 'Clear all');
+  let stopped = false;
+  clear.listeners.click({ stopPropagation: () => { stopped = true; } });
+  await settle();
+  assert.ok(stopped);
+  assert.deepEqual(bar.state.posted, ['/api/notif_clear.php']);
+  assert.deepEqual(bar.byId['notif-panel'].children.map((c) => c.textContent), ['No notifications yet.']);
+  assert.equal(bar.byId['notif-count'].style.display, 'none');
 });
 
 test('layout has the bell panel; the notifications popup is the list; popups load fume-ws.js', async () => {

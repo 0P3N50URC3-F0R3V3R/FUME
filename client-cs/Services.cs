@@ -19,7 +19,8 @@ public sealed class Services
     public Beacon? Beacon;
     public GbeNet? Gbe;
     public Func<string, Task>? OnGameExit;
-    public Action UnreadRefresh = () => { };
+    public Action<string> TraySeen = _ => { };
+    public Action TrayTick = () => { };
     public Action GameStarted = () => { };
     public Desktop? Desktop;
     public Uploader? Uploader;

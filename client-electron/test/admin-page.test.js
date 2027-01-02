@@ -987,3 +987,16 @@ test('the address can name the tab to open', async () => {
   await p.settle();
   assert.ok(p.shown().includes(XSS('boss')));
 });
+
+test('coming back to the Uploads tab tells the tray it was seen', async () => {
+  const p = adminScript({ depots: { depots: [] }, news: { news: [] } });
+  const seen = () => p.requests.filter((r) => r.what === 'uploads').length;
+  const back = async () => { p.pushes['document:visibilitychange'](); await p.settle(); };
+  await p.open('uploads');
+  const before = seen();
+  await back();
+  assert.equal(seen(), before + 1);
+  await p.open('news');
+  await back();
+  assert.equal(seen(), before + 1);
+});

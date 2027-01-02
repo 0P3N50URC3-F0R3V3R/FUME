@@ -53,6 +53,19 @@ The two clients and the two servers are interchangeable ports of each other: the
 4. Open the **Black Market**, add a game and press install. **Settings > Downloads** adds install folders and picks the default (`C:\Games`).
 5. Server accounts are separate from the local one. A player needs one only if the admin gives them rights, enables server saves, or turns off LAN chat without a sign-in. The sign-in lasts 7 days and is stored encrypted for the Windows user.
 
+## Tray icon
+
+| Icon | Meaning |
+|---|---|
+| Red | a download or upload failed (until you open Downloads, or Admin, Uploads), or no server connection for 10 seconds |
+| Green and blue in turn | a download or upload finished (until you open FUME) |
+| Orange | downloading, verifying, unpacking, uploading, or queued |
+| Blue | nothing going on |
+
+A red dot on the icon means unread chat messages or invites. Finished and failed jobs also show a Windows notification; click it to open the list. Hovering shows what is running. The right-click menu shows up to five jobs with progress bars; they update when the menu is opened again.
+
+The bell panel has **Clear all**, which empties the notification list.
+
 ## Folders and data
 
 Everything a program writes besides game files is in its `data\` folder beside it. `DATA_DIR` (servers) and `FUME_DATA_DIR` (clients) move it. Settings live in the client's `fume.db` (`app_settings` table) and in the server's `data\config.json`. Game paths and install folders are stored as absolute paths, so moving the client folder does not move games. Full layout and every setting key: [docs/configuration.md](docs/configuration.md).

@@ -133,8 +133,11 @@ function uploadState(ctx) {
   if (!ctx.user) return NOT_AUTH();
   const uploader = ctx.services?.uploader;
   if (ctx.req.method === 'POST') {
-    if (ctx.body.clear) uploader?.clearDone(ctx.body.clear === 'published');
-    else uploader?.cancel(phpString(ctx.body.appid));
+    if (ctx.body.clear) {
+      // A job done and removed within a second would otherwise never be announced.
+      ctx.services?.trayTick?.();
+      uploader?.clearDone(ctx.body.clear === 'published');
+    } else uploader?.cancel(phpString(ctx.body.appid));
   }
   const who = ctx.services?.account?.status();
   const admin = who?.signedIn && who.role === 'admin';

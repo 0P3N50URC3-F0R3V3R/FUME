@@ -11,7 +11,6 @@ function notifStream(ctx) {
   if (rows.length > 0) {
     const marks = rows.map(() => '?').join(',');
     ctx.db.prepare(`UPDATE notifications SET is_read = 1 WHERE id IN (${marks})`).run(...rows.map((r) => r.id));
-    ctx.services.unread?.refresh();
   }
   const items = rows.map((r) => {
     let data = null;

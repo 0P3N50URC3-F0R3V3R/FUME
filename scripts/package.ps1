@@ -22,7 +22,8 @@ $Sqlite    = 'node_modules\better-sqlite3'
 $ServerItems = @('server.js', 'package.json', 'src', 'tools\lib', 'tools\extract-depot.js', 'tools\extract-depot.bat', 'tools\verify-depots.js', 'tools\verify-depots.bat', 'tools\depth-LICENSES.txt')
 $ToolExes = @(@('fume-extract.exe', 'build-extract-exe.js'), @('fume-verify.exe', 'build-verify-exe.js'))
 $ClientItems = @('main.js', 'preload.js', 'package.json', 'net.proto',
-    'Logo.png', 'Tray.png', 'Tray_OK.png', 'Tray_warning.png',
+    'Logo.png', 'Tray.png', 'Tray_OK.png', 'Tray_warning.png', 'Tray_busy.png',
+    'Tray_dot.png', 'Tray_OK_dot.png', 'Tray_warning_dot.png', 'Tray_busy_dot.png',
     'api', 'core', 'game', 'net', 'pages', 'www', 'gbe', 'tools\UnRAR.exe', 'tools\7za.exe', 'tools\7-Zip-License.txt')
 
 # Never allowed in the output (outside a preserved data\ folder).

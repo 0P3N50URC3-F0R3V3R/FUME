@@ -5,37 +5,76 @@
 const { logInfo, logWarn, logError } = require('./functions');
 const { SOCIAL_PAGES } = require('./readonly');
 
-// Icon names: 'normal' (window visible), 'ok' (hidden), 'warning' (flash frame while unread).
+const ICONS = { blue: 'Tray', orange: 'Tray_busy', red: 'Tray_warning' };
+
+// color is blue, orange, red or flash (green and blue in turn); dot marks unread messages.
 function createTrayState({ setIcon, flashMs = 700 }) {
-  let visible = true;
-  let flashOn = false;
+  let color = 'blue';
+  let dot = false;
+  let green = false;
   let timer = null;
-  const paint = () => setIcon(flashOn ? 'warning' : visible ? 'normal' : 'ok');
+  let shown = '';
+  function paint() {
+    const name = (color === 'flash' ? (green ? 'Tray_OK' : 'Tray') : ICONS[color]) + (dot ? '_dot' : '');
+    if (name === shown) return;
+    shown = name;
+    setIcon(name);
+  }
 
   function stop() {
     clearInterval(timer);
     timer = null;
-    flashOn = false;
   }
 
   return {
-    setVisible(v) {
-      visible = v;
-      paint();
-    },
-    setUnread(unread) {
-      if (!unread) {
-        stop();
-        paint();
-      } else if (!timer) {
+    set(next) {
+      color = next.color;
+      dot = next.dot;
+      if (color !== 'flash') stop();
+      else if (!timer) {
+        green = true;
         timer = setInterval(() => {
-          flashOn = !flashOn;
+          green = !green;
           paint();
         }, flashMs);
       }
+      paint();
     },
     stop,
   };
+}
+
+// What core/traystatus.js needs to know, read from the client's database and services.
+function traySnapshot({ db, downloader, uploader, remote }, focused) {
+  const downloads = db.prepare('SELECT id, appid, game_name, status, total_bytes, downloaded_bytes FROM downloads').all().map((r) => ({
+    id: r.id, appid: String(r.appid), name: r.game_name, status: r.status, total: r.total_bytes, done: r.downloaded_bytes,
+    pct: downloader.phaseState(r.id)?.pct ?? null, phase: downloader.phaseState(r.id)?.name ?? null,
+  }));
+  const nameOf = db.prepare('SELECT name FROM games WHERE appid = ?');
+  const nameInStore = (appid) => remote.snapshot().storeCache.find((g) => String(g.appid) === appid)?.name;
+  const uploads = uploader.list().map((u) => ({
+    appid: u.appid, name: nameOf.get(u.appid)?.name || nameInStore(u.appid) || u.filename, status: u.status, sent: u.sent, total: u.total, check: !!u.check,
+  }));
+  const connection = !remote.url() ? 'none' : remote.identity() ? 'offline' : remote.online() ? 'ok' : remote.needsSignIn() ? 'signin' : 'offline';
+  // Messages and invites both have a chat row; their notifications stay unread when read in the chat window.
+  const unread = db.prepare('SELECT COUNT(*) AS n FROM chat_messages WHERE is_read = 0 AND is_outgoing = 0').get().n;
+  return { downloads, uploads, connection, unread, focused };
+}
+
+function transferItems({ rows, more }, { at, openTransfers, barIcon, t }) {
+  if (!rows.length) return [];
+  const items = rows.map((row) => {
+    const what = [row.label && t(row.label), row.pct !== null && `${row.pct}%`].filter(Boolean).join(' ');
+    return {
+      label: `${row.kind === 'down' ? '↓' : '↑'} ${row.name.replace(/&/g, '&&')}${what ? '  ' + what : ''}`,
+      ...(row.pct !== null && barIcon ? { icon: barIcon(row.pct) } : {}),
+      click: () => openTransfers(row.kind),
+    };
+  });
+  if (more) items.push({ label: `+ ${more} ${t('queued')}`, click: () => openTransfers(rows.at(-1).kind) });
+  // A Windows menu does not repaint while open.
+  items.push({ label: `${t('Progress as of')} ${at}. ${t('Open the menu again to update.')}`, enabled: false }, { type: 'separator' });
+  return items;
 }
 
 // Shows FUME on top of a running game, or hides it again.
@@ -130,7 +169,7 @@ function handleDevShortcut(wc, input, { packaged, devMode }) {
 }
 
 // Tray right-click menu: the newest installs first, then the places Steam's tray offers.
-function trayTemplate({ games, show, open, launch, quit, t = (s) => s, readOnly = false }) {
+function trayTemplate({ games, show, open, launch, quit, t = (s) => s, readOnly = false, transfers = { rows: [], more: 0 }, openTransfers, at, barIcon }) {
   const pages = [['store', 'Black Market'], ['library', 'Library'], ['community', 'Community'], ['friends', 'Friends'],
     ['chat', 'Chat'], ['downloads', 'Downloads'],
     ['profile', 'Profile'], ['settings', 'Settings']]
@@ -138,6 +177,7 @@ function trayTemplate({ games, show, open, launch, quit, t = (s) => s, readOnly 
   // '&' marks a keyboard shortcut in a menu label.
   const recent = games.map((g) => ({ label: g.name.replace(/&/g, '&&'), click: () => launch(g.appid) }));
   return [
+    ...transferItems(transfers, { at, openTransfers, barIcon, t }),
     ...(recent.length ? [...recent, { type: 'separator' }] : []),
     { label: t('Open FUME'), click: show },
     ...pages.map(([page, label]) => ({ label: t(label), click: () => open(page) })),
@@ -146,4 +186,4 @@ function trayTemplate({ games, show, open, launch, quit, t = (s) => s, readOnly 
   ];
 }
 
-module.exports = { exitWarning, trayTemplate, createTrayState, createOverlayHotkey, createCloseBehavior, handleDevShortcut };
+module.exports = { exitWarning, trayTemplate, createTrayState, traySnapshot, createOverlayHotkey, createCloseBehavior, handleDevShortcut };

@@ -11,7 +11,8 @@ const path = require('node:path');
 const { registerFumeScheme, registerFumeHandler, createApp } = require('./core/protocol');
 const { dataDir, logWarn } = require('./core/functions');
 const { makePortable } = require('./core/paths');
-const { createTrayState, createOverlayHotkey, createCloseBehavior, exitWarning, handleDevShortcut, trayTemplate } = require('./core/desktop');
+const { createTrayState, traySnapshot, createOverlayHotkey, createCloseBehavior, exitWarning, handleDevShortcut, trayTemplate } = require('./core/desktop');
+const { createTrayStatus } = require('./core/traystatus');
 const { tr } = require('./core/uilang');
 const { guardContents, APP_PREFIX } = require('./core/navguard');
 const { rotateLog, pruneLogs, guardStartup } = require('./core/startup');
@@ -24,11 +25,7 @@ registerFumeScheme(protocol);   // must run before app.ready
 makePortable(app, dataDir());
 
 const ICON = path.join(__dirname, 'Logo.png');
-const TRAY_ICONS = {
-    normal:  path.join(__dirname, 'Tray.png'),
-    ok:      path.join(__dirname, 'Tray_OK.png'),
-    warning: path.join(__dirname, 'Tray_warning.png'),
-};
+const trayImage = name => nativeImage.createFromPath(path.join(__dirname, name + '.png'));
 const WEB_PREFERENCES = {
     nodeIntegration: false, contextIsolation: true, sandbox: true,
     preload: path.join(__dirname, 'preload.js'),
@@ -41,8 +38,9 @@ const services = {};
 let devModeOn = () => false;
 
 const trayState = createTrayState({
-    setIcon: name => tray?.setImage(nativeImage.createFromPath(TRAY_ICONS[name])),
+    setIcon: name => tray?.setImage(trayImage(name)),
 });
+const trayStatus = createTrayStatus({ t: text => (stateDb ? tr(stateDb, text) : text) });
 const hotkey  = createOverlayHotkey({ globalShortcut, getWindow: () => mainWindow });
 const running = () => exitWarning(!!services.uploader?.active(), !!services.downloader?.active());
 const closing = createCloseBehavior({ quit: quitApp, busy: () => !!running(), confirm: confirmExit });
@@ -97,10 +95,7 @@ function createWindow() {
     });
     mainWindow.on('close', e => closing.onWindowClose(e, mainWindow));
     mainWindow.on('closed', () => { mainWindow = null; });
-    mainWindow.on('show', () => trayState.setVisible(true));
-    mainWindow.on('hide', () => trayState.setVisible(false));
-    // Re-check unread shortly after FUME gets focus.
-    mainWindow.on('focus', () => setTimeout(() => services.unread?.refresh(), 800));
+    for (const event of ['show', 'focus']) mainWindow.on(event, () => trayStatus.seen('window'));
     mainWindow.loadURL(APP_PREFIX);
 }
 
@@ -115,9 +110,37 @@ function openFromTray(page) {
     mainWindow?.webContents.executeJavaScript('void window.fumeOpenFriends?.()', true).catch(e => logWarn('friends window: ' + e.message));
 }
 
+const TRANSFER_PAGES = { down: 'downloads', up: 'admin&tab=uploads' };
+let balloonPage = 'downloads';
+
+// A menu item's picture is the only way a Windows menu draws a bar. Bitmap bytes are BGRA.
+function barIcon(pct) {
+    const width = 100, height = 10;
+    const pixels = Buffer.alloc(width * height * 4);
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            const edge = x === 0 || y === 0 || x === width - 1 || y === height - 1;
+            pixels.set(x < pct ? [26, 140, 255, 255] : edge ? [128, 128, 128, 255] : [220, 220, 220, 255], (y * width + x) * 4);
+        }
+    }
+    return nativeImage.createFromBitmap(pixels, { width, height });
+}
+
+let tooltip = 'FUME';
+function trayTick() {
+    const focused = !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused();
+    const status = trayStatus.tick(traySnapshot({ db: stateDb, ...services }, focused));
+    trayState.set(status);
+    if (status.tooltip !== tooltip) tray.setToolTip(tooltip = status.tooltip);
+    for (const notice of status.notices) {
+        balloonPage = notice.page === 'uploads' ? TRANSFER_PAGES.up : TRANSFER_PAGES.down;
+        tray.displayBalloon({ title: 'FUME', content: notice.text, iconType: 'none' });
+    }
+}
+
 function createTray(db) {
     const { activeUser } = require('./core/db');
-    const base = nativeImage.createFromPath(TRAY_ICONS.normal);
+    const base = trayImage('Tray');
     tray = new Tray(base.isEmpty() ? nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 }) : base);
     tray.setToolTip('FUME');
     const launch = async (appid) => {
@@ -133,10 +156,13 @@ function createTray(db) {
     // Built on every right-click, so the game list is current.
     tray.on('right-click', () => tray.popUpContextMenu(Menu.buildFromTemplate(trayTemplate({
         t: (text) => tr(db, text),
+        transfers: trayStatus.menu(), openTransfers: kind => openPage(TRANSFER_PAGES[kind]), barIcon,
+        at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }),
         games: db.prepare(`SELECT appid, name FROM games WHERE exe_path IS NOT NULL AND exe_path != '' AND COALESCE(install_path, '') != ''
             AND COALESCE(hidden, 0) = 0 ORDER BY install_date DESC LIMIT 5`).all(),
         show: showWindow, open: openFromTray, launch, quit: closing.exit, readOnly: require('./core/readonly').readOnly(db),
     }))));
+    tray.on('balloon-click', () => openPage(balloonPage));
     tray.on('click', () => {
         if (mainWindow?.isVisible() && !mainWindow.isMinimized()) mainWindow.hide();
         else {
@@ -186,7 +212,6 @@ function wireContents(wc) {
 async function start() {
     const { openDb, settingGet } = require('./core/db');
     const { createPush } = require('./core/push');
-    const { createUnreadWatcher } = require('./core/unread');
     const { createMessageHandler } = require('./core/messages');
     const { saveAttachment } = require('./core/attachment');
     const { isAllowedMessage, createSourceHandlers } = require('./core/ipc');
@@ -195,16 +220,12 @@ async function start() {
     stateDb = db;
     pruneLogs(dataDir(), Number(settingGet(db, 'log_max_files', '10')) || 10);
     devModeOn = () => settingGet(db, 'dev_mode', '0') === '1';
-    services.unread = createUnreadWatcher({
-        db,
-        push: createPush({
-            getWindows: () => BrowserWindow.getAllWindows().map(w => w.webContents)
-                .filter(wc => !wc.isDestroyed() && wc.getURL().startsWith(APP_PREFIX)),
-        }),
-        onChange: hasUnread => trayState.setUnread(hasUnread),
+    const push = createPush({
+        getWindows: () => BrowserWindow.getAllWindows().map(w => w.webContents)
+            .filter(wc => !wc.isDestroyed() && wc.getURL().startsWith(APP_PREFIX)),
     });
     services.update = createUpdateService({
-        db, push: services.unread.push, appDir: path.dirname(process.execPath), packaged: app.isPackaged, quit: quitApp,
+        db, push, appDir: path.dirname(process.execPath), packaged: app.isPackaged, quit: quitApp,
         confirm: async (available) => {
             const options = {
                 type: 'question', title: tr(db, 'FUME update'), buttons: [tr(db, 'Install now'), tr(db, 'Later')], defaultId: 0, cancelId: 1,
@@ -242,8 +263,10 @@ async function start() {
             logWarn('shortcut: ' + e.message);
         }
     };
+    services.trayStatus = trayStatus;
+    services.trayTick = trayTick;
     await startServices(services, {
-        db, push: services.unread.push, dataDir: dataDir(), rootDir: __dirname,
+        db, push, dataDir: dataDir(), rootDir: __dirname,
         folders: require('./core/knownfolders').knownFolders(app),
         convertAvatar: avatarConverter(nativeImage),
         // DPAPI: a stored server sign-in is readable by this Windows account only.
@@ -321,8 +344,8 @@ async function start() {
     // Set on every tick: the taskbar button, and its bar with it, is made anew when the window comes back from the tray.
     taskbarTimer = setInterval(() => {
         if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setProgressBar(services.downloader.progress());
+        trayTick();
     }, 1000);
-    services.unread.refresh();
     services.downloader.resumePending().catch(e => logWarn('resumePending failed: ' + e.message));
     services.update.startup().catch(e => logWarn('update: ' + e.message));
 }

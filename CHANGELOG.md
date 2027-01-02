@@ -2,6 +2,20 @@
 
 All four programs (Electron client, C# client, Node server, C# server) share one version number.
 
+## 0.19.0 - 2027-01-02
+
+Both clients.
+
+### Added
+
+- Tray: orange while something is downloading or uploading, green and blue in turn when it finished, red when it failed or the server cannot be reached, with a Windows notification for finished and failed jobs.
+- Tray tooltip with current progress and queue; progress bars in the right-click menu.
+- "Clear all" in the bell panel.
+
+### Changed
+
+- Unread chat messages and invites are a red dot on the tray icon. The red flash for unread notifications and the green icon for a hidden window are gone.
+
 ## 0.18.0 - 2027-01-02
 
 Back up the server's `data\fume.db` before upgrading. Never run a `fume-verify`, `fume-extract` or `FumeDepotTools.exe` older than this release against an upgraded server: it looks for every game in the main depot folder, and its repair would hide the games on other drives.

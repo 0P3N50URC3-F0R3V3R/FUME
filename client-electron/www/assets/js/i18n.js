@@ -589,6 +589,7 @@
         'Saves backed up:': 'Mentések biztonsági másolata kész:',
         'Saves uploaded to the server:': 'Mentések feltöltve a szerverre:',
         'No notifications yet.': 'Még nincs értesítés.',
+        'Clear all': 'Összes törlése',
         'No such page:': 'Nincs ilyen oldal:',
         'Could not switch': 'A váltás nem sikerült',
         'Server status': 'Szerver állapota',

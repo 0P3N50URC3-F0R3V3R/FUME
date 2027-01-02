@@ -85,6 +85,23 @@
         return el;
     }
 
+    function clearButton() {
+        const button = line('fume-notif-clear', 'Clear all');
+        button.addEventListener('click', async (e) => {
+            // A click inside a dropdown would close it.
+            e.stopPropagation();
+            try {
+                await fetch('/api/notif_clear.php', { method: 'POST' });
+            } catch {
+                return;
+            }
+            unread = 0;
+            updateBadge();
+            loadPanel();
+        });
+        return button;
+    }
+
     async function loadPanel() {
         if (!panel) return;
         let list;
@@ -93,12 +110,12 @@
         } catch {
             return;
         }
-        panel.replaceChildren(...(list.length ? list.map(n => {
+        panel.replaceChildren(...(list.length ? [clearButton(), ...list.map(n => {
             const item = line('fume-notif-item', '');
             item.append(line('fume-notif-text', describe(n).msg),
                 line('fume-notif-time', n.timestamp ? new Date(n.timestamp * 1000).toLocaleString() : ''));
             return item;
-        }) : [line('fume-empty-mini', 'No notifications yet.')]));
+        })] : [line('fume-empty-mini', 'No notifications yet.')]));
     }
 
     // ── Unread chat messages (top bar) ───────────────────────────────────────

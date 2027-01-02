@@ -1160,6 +1160,8 @@ body:has(> #fume-backdrop) {
     padding-right: 4px;
     -webkit-app-region: drag;
 }
+.fume-notif-clear { padding: 4px 12px 6px; text-align: right; font-size: 12px; cursor: pointer; color: var(--text-muted); border-bottom: 1px solid var(--border); }
+.fume-notif-clear:hover { text-decoration: underline; }
 .dropdown-menu.fume-notif-panel { width: 320px; max-height: 380px; overflow-y: auto; }
 .fume-notif-item { padding: 6px 12px; border-bottom: 1px solid var(--border); font-size: 12px; }
 .fume-notif-text { color: var(--text-primary); overflow-wrap: anywhere; }

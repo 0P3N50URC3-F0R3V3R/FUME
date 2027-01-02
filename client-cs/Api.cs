@@ -103,14 +103,30 @@ public static class Api
         Any(r, "notif_recent", c =>
         {
             if (c.User == null) return NotAuth();
-            return Result.OfJson(D(("success", true), ("notifications", Notifs(c.Db.All("SELECT id, type, data_json, timestamp FROM notifications ORDER BY id DESC LIMIT 20")))));
+            return Result.OfJson(D(("success", true), ("notifications", Notifs(c.Db.All("SELECT id, type, data_json, timestamp FROM notifications WHERE id > ? ORDER BY id DESC LIMIT 20", long.TryParse(c.Db.Get("notif_cleared_id", "0"), out var cleared) ? cleared : 0)))));
+        });
+        Any(r, "notif_clear", c =>
+        {
+            if (c.Method != "POST") return Err(405, "POST required");
+            if (c.User == null) return NotAuth();
+            c.Db.Set("notif_cleared_id", c.Db.Count("SELECT COALESCE(MAX(id), 0) AS last FROM notifications").ToString());
+            c.Db.Exec("UPDATE notifications SET is_read = 1 WHERE is_read = 0");
+            return Result.OfJson(new { success = true });
         });
         Any(r, "notif_stream", c =>
         {
             if (c.User == null) return new Result { Status = 401 };
             var rows = c.Db.All("SELECT id, type, data_json, timestamp FROM notifications WHERE is_read = 0 ORDER BY id ASC LIMIT 50");
-            if (rows.Count > 0) { c.Db.Exec($"UPDATE notifications SET is_read = 1 WHERE id IN ({string.Join(",", rows.Select(x => x.L("id")))})"); c.Svc.UnreadRefresh(); }
+            if (rows.Count > 0) { c.Db.Exec($"UPDATE notifications SET is_read = 1 WHERE id IN ({string.Join(",", rows.Select(x => x.L("id")))})"); }
             return Result.OfJson(new { notifications = Notifs(rows) });
+        });
+        Any(r, "tray_seen", c =>
+        {
+            if (c.Method != "POST") return Err(405, "POST required");
+            var what = c.Field("what");
+            if (what is not ("downloads" or "uploads")) return Result.OfJson(new { success = false });
+            c.Svc.TraySeen(what);
+            return Result.OfJson(new { success = true });
         });
         Any(r, "chat_unread", c =>
         {

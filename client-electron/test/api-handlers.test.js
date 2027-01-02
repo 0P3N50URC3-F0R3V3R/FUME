@@ -358,3 +358,37 @@ test('game_delete runs beside the app: the loop stays free, the game is locked, 
   assert.equal((await t.call('POST', '/api/game_delete.php', { appid: '1001' })).status, 200);
   assert.equal(deleting.size, 0);
 });
+
+test('tray_seen: tells the tray which page was looked at', async () => {
+  const seen = [];
+  const { call } = mk({ services: { trayStatus: { seen: (what) => seen.push(what) } } });
+  assert.equal((await (await call('POST', '/api/tray_seen.php', { what: 'downloads' })).json()).success, true);
+  assert.equal((await (await call('POST', '/api/tray_seen.php', { what: 'window' })).json()).success, false);
+  assert.deepEqual(seen, ['downloads']);
+});
+
+test('notif_clear: hides what is listed, marks it read and keeps the rows', async () => {
+  const { db, call } = mk();
+  db.exec('DELETE FROM notifications');
+  const add = () => db.prepare("INSERT INTO notifications (type, data_json, timestamp, is_read) VALUES ('update_available', '{}', 1, 0)").run();
+  const listed = async () => (await (await call('GET', '/api/notif_recent.php')).json()).notifications.length;
+  add();
+  add();
+  await call('GET', '/api/notif_clear.php');
+  assert.equal(await listed(), 2);
+  assert.equal((await (await call('POST', '/api/notif_clear.php')).json()).success, true);
+  assert.equal(await listed(), 0);
+  assert.equal((await (await call('GET', '/api/notif_count.php')).json()).unread, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM notifications').get().n, 2);
+  add();
+  assert.equal(await listed(), 1);
+  assert.equal((await mk({ session: false }).call('POST', '/api/notif_clear.php')).status, 401);
+});
+
+test('admin_upload: the tray looks at the jobs before finished ones are cleared', async () => {
+  const order = [];
+  const uploader = { clearDone: () => order.push('clear'), list: () => [] };
+  const { call } = mk({ services: { uploader, trayTick: () => order.push('tick') } });
+  await call('POST', '/api/admin_upload.php', { clear: 'published' });
+  assert.deepEqual(order, ['tick', 'clear']);
+});

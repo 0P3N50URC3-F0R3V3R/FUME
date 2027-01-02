@@ -9,8 +9,7 @@ const path = require('node:path');
 
 process.env.FUME_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'fume-desk-'));
 
-const { createTrayState, createOverlayHotkey, createCloseBehavior, exitWarning } = require('../core/desktop');
-const { createUnreadWatcher } = require('../core/unread');
+const { createTrayState, traySnapshot, createOverlayHotkey, createCloseBehavior, exitWarning } = require('../core/desktop');
 const { guardContents, classifyUrl } = require('../core/navguard');
 const { fetchAttachment, saveAttachment } = require('../core/attachment');
 const { createMessageHandler } = require('../core/messages');
@@ -21,44 +20,74 @@ const { mk } = require('./helpers/harness');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-test('tray: icon follows window visibility and flashes while unread', async () => {
+test('tray: icon follows the colour and the dot, and only changes are painted', () => {
+  const icons = [];
+  const tray = createTrayState({ setIcon: (n) => icons.push(n) });
+  for (const [color, dot] of [['blue', false], ['orange', false], ['orange', false], ['red', false], ['red', true], ['blue', true]]) tray.set({ color, dot });
+  assert.deepEqual(icons, ['Tray', 'Tray_busy', 'Tray_warning', 'Tray_warning_dot', 'Tray_dot']);
+  tray.stop();
+});
+
+test('tray: flash alternates green and blue until another colour is set', async () => {
   const icons = [];
   const tray = createTrayState({ setIcon: (n) => icons.push(n), flashMs: 10 });
-  tray.setVisible(false);
-  tray.setVisible(true);
-  assert.deepEqual(icons, ['ok', 'normal']);
-  icons.length = 0;
-  tray.setUnread(true);
-  tray.setUnread(true);
+  tray.set({ color: 'flash', dot: false });
+  tray.set({ color: 'flash', dot: false });
   await sleep(150);
-  assert.ok(icons.includes('warning') && icons.includes('normal'), icons.join());
-  tray.setUnread(false);
-  assert.equal(icons.at(-1), 'normal');
+  assert.ok(icons.filter((n) => n === 'Tray_OK').length > 1 && icons.includes('Tray'), icons.join());
+  tray.set({ color: 'flash', dot: true });
+  assert.match(icons.at(-1), /_dot$/);
+  tray.set({ color: 'orange', dot: false });
+  assert.equal(icons.at(-1), 'Tray_busy');
   const n = icons.length;
   await sleep(40);
   assert.equal(icons.length, n);
-  tray.setUnread(true);
+  tray.set({ color: 'flash', dot: false });
   tray.stop();
   const m = icons.length;
   await sleep(40);
   assert.equal(icons.length, m);
 });
 
-test('unread: follows notification pushes and the notif_stream drain, no server involved', async () => {
-  const states = [];
-  const sent = [];
-  let watcher;
-  const { db, call } = mk({ services: { unread: { refresh: () => watcher.refresh() } } });
+test('tray: every icon the tray can ask for exists', () => {
+  for (const base of ['Tray', 'Tray_OK', 'Tray_warning', 'Tray_busy']) {
+    for (const suffix of ['', '_dot']) assert.ok(fs.existsSync(path.join(__dirname, '..', base + suffix + '.png')), base + suffix);
+  }
+});
+
+test('tray snapshot: downloads, upload names, connection and unread messages', () => {
+  const { db } = mk();
   db.prepare('UPDATE notifications SET is_read = 1').run();
-  watcher = createUnreadWatcher({ db, push: { emit: (t, d) => sent.push([t, d]) }, onChange: (u) => states.push(u) });
-  watcher.refresh();
-  gbeEvent(db, { type: 'chat', from_steam_id: '42', message: 'hi', from_ip: '10.0.0.1' }, { push: watcher.push });
-  assert.ok(sent.some(([t]) => t === 'notification'));
-  assert.deepEqual(states, [false, true]);
-  await call('GET', '/api/notif_stream.php');
-  assert.deepEqual(states, [false, true, false]);
-  watcher.push.emit('chat', {});
-  assert.equal(states.length, 3);
+  db.prepare('UPDATE chat_messages SET is_read = 1').run();
+  db.prepare('DELETE FROM downloads').run();
+  db.prepare("INSERT INTO games (appid, name) VALUES ('901', 'Doom')").run();
+  db.prepare("INSERT INTO downloads (appid, game_name, status, total_bytes, downloaded_bytes) VALUES ('7', 'Quake', 'verifying', 100, 5)").run();
+  db.prepare("INSERT INTO notifications (type, data_json, timestamp, is_read) VALUES ('invite', '{}', 1, 0), ('game_launched', '{}', 1, 0)").run();
+  db.prepare("INSERT INTO chat_messages (from_steam_id, to_steam_id, message, timestamp, is_read, is_outgoing) VALUES ('1', '2', 'hi', 1, 0, 0), ('2', '1', 'yo', 1, 0, 1)").run();
+  let url = 'http://s';
+  let online = true;
+  let signIn = false;
+  let mismatch = null;
+  const sources = {
+    db,
+    downloader: { phaseState: () => ({ name: 'verifying', pct: 40 }) },
+    uploader: { list: () => [{ appid: '901', filename: 'doom.rar', status: 'uploading', sent: 1, total: 2 }, { appid: '902', filename: 'Hexen', status: 'checked', sent: 2, total: 2, check: true }] },
+    remote: { url: () => url, online: () => online, needsSignIn: () => signIn, identity: () => mismatch, snapshot: () => ({ storeCache: [] }) },
+  };
+  const s = traySnapshot(sources, true);
+  assert.deepEqual(s.downloads.map((d) => [d.name, d.status, d.total, d.done, d.pct]), [['Quake', 'verifying', 100, 5, 40]]);
+  assert.deepEqual(s.uploads.map((u) => [u.name, u.check]), [['Doom', false], ['Hexen', true]]);
+  // The invite's own chat row counts; its notification would outlive reading it in the chat window.
+  assert.deepEqual([s.connection, s.unread, s.focused], ['ok', 1, true]);
+  assert.equal(s.downloads[0].phase, 'verifying');
+  online = false;
+  assert.equal(traySnapshot(sources, false).connection, 'offline');
+  signIn = true;
+  assert.equal(traySnapshot(sources, false).connection, 'signin');
+  mismatch = {};
+  assert.equal(traySnapshot(sources, false).connection, 'offline');
+  url = '';
+  assert.equal(traySnapshot(sources, false).connection, 'none');
 });
 
 function fakeShortcut() {
@@ -414,4 +443,40 @@ test('the friends window cannot be maximised and a second chat is offset from th
   assert.equal('maximized' in friends, false);
   const second = popupPlacement('fume://app/?page=chat&popup=1&with=43', null, [['chat|42', { x: 100, y: 50 }]]);
   assert.deepEqual([second.x, second.y], [130, 80]);
+});
+
+test('tray texts are translated by the list the main process uses', () => {
+  const { tr } = require('../core/uilang');
+  const { settingSet } = require('../core/db');
+  const { db } = mk();
+  settingSet(db, 'ui_language', 'hu');
+  for (const text of ['download finished', 'download failed', 'upload finished', 'upload failed', 'queued', 'failed', 'No connection to server', 'Verifying', 'Unpacking', 'Progress as of', 'Open the menu again to update.']) {
+    assert.notEqual(tr(db, text), text, text);
+  }
+});
+
+test('tray snapshot: an upload of a game outside the library is named as in the store', () => {
+  const { db } = mk();
+  const s = traySnapshot({
+    db,
+    downloader: { phaseState: () => null },
+    uploader: { list: () => [{ appid: '999', filename: 'folder', status: 'uploading', sent: 1, total: 2 }] },
+    remote: { url: () => 'http://s', online: () => true, needsSignIn: () => false, identity: () => null, snapshot: () => ({ storeCache: [{ appid: '999', name: 'Hexen' }] }) },
+  }, false);
+  assert.equal(s.uploads[0].name, 'Hexen');
+});
+
+test('tray menu shows the transfers above the games', () => {
+  const { trayTemplate } = require('../core/desktop');
+  const opened = [];
+  const transfers = { rows: [{ kind: 'down', name: 'A & B', pct: 62, label: null }, { kind: 'up', name: 'Doom', pct: 40, label: 'Unpacking' }, { kind: 'down', name: 'Hexen', pct: null, label: 'queued' }], more: 2 };
+  const menu = trayTemplate({ games: [], transfers, at: '14:27', openTransfers: (kind) => opened.push(kind), barIcon: (pct) => 'bar' + pct });
+  assert.deepEqual(menu.slice(0, 6).map((i) => i.label ?? i.type), [
+    '↓ A && B  62%', '↑ Doom  Unpacking 40%', '↓ Hexen  queued', '+ 2 queued', 'Progress as of 14:27. Open the menu again to update.', 'separator',
+  ]);
+  assert.deepEqual(menu.slice(0, 3).map((i) => i.icon), ['bar62', 'bar40', undefined]);
+  assert.equal(menu[4].enabled, false);
+  assert.equal(menu[6].label, 'Open FUME');
+  menu[1].click();
+  assert.deepEqual(opened, ['up']);
 });

@@ -82,6 +82,7 @@ function adminScript(responses, fume = {}, localStorage = undefined, { sessionSt
       createElement: element,
       getElementById: (id) => (id === 'admin-view' ? view : null),
       querySelectorAll: () => tabs,
+      addEventListener(type, fn) { pushes['document:' + type] = fn; },
     },
     window: {
       localStorage,

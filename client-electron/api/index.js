@@ -7,7 +7,7 @@ const handlers = [
   'notif_count', 'notif_stream', 'notif_recent', 'chat_unread', 'launch', 'download', 'download_control', 'downloads_clear', 'download_progress', 'friends_list', 'friend_add',
   'friend_remove', 'players', 'chat_send', 'chat_delete', 'chat_attachment', 'chat_stream', 'gbe_event', 'exit',
   'discover', 'netdiag', 'saves', 'server_identity', 'server_account', 'admin', 'locations', 'refresh_library', 'update', 'users',
-  'console',
+  'console', 'tray_seen', 'notif_clear',
 ];
 
 function registerAll(router) {

@@ -8,8 +8,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>FUME</AssemblyName>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
-    <InformationalVersion>0.18.0</InformationalVersion>
-    <Version>0.18.0</Version>
+    <InformationalVersion>0.19.0</InformationalVersion>
+    <Version>0.19.0</Version>
     <RootNamespace>Fume</RootNamespace>
     <ApplicationIcon>FumeClient.ico</ApplicationIcon>
     <InvariantGlobalization>true</InvariantGlobalization>
@@ -43,6 +43,11 @@
     <EmbeddedResource Include="..\client-electron\Tray.png" LogicalName="app/Tray.png" />
     <EmbeddedResource Include="..\client-electron\Tray_OK.png" LogicalName="app/Tray_OK.png" />
     <EmbeddedResource Include="..\client-electron\Tray_warning.png" LogicalName="app/Tray_warning.png" />
+    <EmbeddedResource Include="..\client-electron\Tray_busy.png" LogicalName="app/Tray_busy.png" />
+    <EmbeddedResource Include="..\client-electron\Tray_dot.png" LogicalName="app/Tray_dot.png" />
+    <EmbeddedResource Include="..\client-electron\Tray_OK_dot.png" LogicalName="app/Tray_OK_dot.png" />
+    <EmbeddedResource Include="..\client-electron\Tray_warning_dot.png" LogicalName="app/Tray_warning_dot.png" />
+    <EmbeddedResource Include="..\client-electron\Tray_busy_dot.png" LogicalName="app/Tray_busy_dot.png" />
   </ItemGroup>
 
 </Project>

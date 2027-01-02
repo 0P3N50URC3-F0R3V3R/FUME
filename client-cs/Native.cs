@@ -18,6 +18,9 @@ public static class Native
         ["Save Attachment"] = "Melléklet mentése", ["Export saves"] = "Mentések exportálása", ["Import saves"] = "Mentések importálása",
         ["FUME update"] = "FUME-frissítés", ["Install now"] = "Telepítés most", ["Later"] = "Később", ["A new version of FUME is available"] = "Elérhető a FUME új verziója",
         ["Version"] = "Verzió", ["pre-release"] = "előzetes kiadás",
+        ["download finished"] = "a letöltés befejeződött", ["download failed"] = "a letöltés sikertelen", ["upload finished"] = "a feltöltés befejeződött",
+        ["upload failed"] = "a feltöltés sikertelen", ["queued"] = "sorban", ["failed"] = "sikertelen", ["No connection to server"] = "Nincs kapcsolat a szerverrel",
+        ["Verifying"] = "Ellenőrzés", ["Unpacking"] = "Kicsomagolás", ["Progress as of"] = "Állapot:", ["Open the menu again to update."] = "A frissítéshez nyisd meg újra a menüt.",
         ["Pick the game's folder"] = "Válaszd ki a játék mappáját", ["Pick a folder to install games into"] = "Válassz mappát a játékok telepítéséhez",
     };
 

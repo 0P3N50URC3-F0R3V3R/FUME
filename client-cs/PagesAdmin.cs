@@ -164,7 +164,7 @@ public static class PagesAdmin
             var up = c.Svc.Uploader;
             if (c.Method == "POST")
             {
-                if (c.Field("clear") != "") up?.ClearDone(c.Field("clear") == "published");
+                if (c.Field("clear") != "") { c.Svc.TrayTick(); up?.ClearDone(c.Field("clear") == "published"); }
                 else up?.Cancel(c.Field("appid"));
             }
             var who = c.Svc.Account?.GetStatus();

@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 
 namespace Fume;
 
-// Tray icon, overlay hotkey, close behaviour, window geometry and the unread flash (port of core/desktop.js and windowstate.js).
+// Tray, overlay hotkey, close behaviour and window geometry (port of core/desktop.js and windowstate.js).
 public sealed class Desktop : IDisposable
 {
     const int WM_HOTKEY = 0x0312, HotkeyId = 0x4655;
@@ -15,11 +15,13 @@ public sealed class Desktop : IDisposable
 
     readonly Form form; readonly Db db; readonly Services svc;
     readonly NotifyIcon tray;
-    readonly Icon normal, ok, warning;
+    readonly Dictionary<string, Icon> icons = new();
     readonly System.Windows.Forms.Timer flash = new() { Interval = 700 };
-    bool flashOn, unread, quitting, hotkeyOn;
+    readonly System.Windows.Forms.Timer tick = new() { Interval = 1000 };
+    readonly TrayStatus status;
+    string color = "blue", shown = "Tray", balloonPage = "downloads";
+    bool dot, green, quitting, hotkeyOn;
     string behavior = "tray";
-    bool? lastUnread;
     public Action OpenWindow = () => { };
     public Action<string> OpenPage = _ => { };
     public Action OpenFriends = () => { };
@@ -36,8 +38,8 @@ public sealed class Desktop : IDisposable
     public Desktop(Form form, Db db, Services svc)
     {
         this.form = form; this.db = db; this.svc = svc;
-        normal = LoadIcon("Tray.png"); ok = LoadIcon("Tray_OK.png"); warning = LoadIcon("Tray_warning.png");
-        tray = new NotifyIcon { Icon = normal, Text = "FUME", Visible = true };
+        status = new TrayStatus(() => Environment.TickCount64, text => Native.T(db, text));
+        tray = new NotifyIcon { Icon = IconNamed(shown), Text = "FUME", Visible = true };
         tray.MouseClick += (_, e) =>
         {
             if (e.Button == MouseButtons.Left)
@@ -46,40 +48,109 @@ public sealed class Desktop : IDisposable
             }
             else if (e.Button == MouseButtons.Right) PopMenu();
         };
-        flash.Tick += (_, _) => { flashOn = !flashOn; Paint(); };
-        form.VisibleChanged += (_, _) => Paint();
+        tray.BalloonTipClicked += (_, _) => { ShowWindow(); OpenPage(balloonPage); };
+        flash.Tick += (_, _) => { green = !green; Paint(); };
+        tick.Tick += (_, _) => TrayTick();
+        tick.Start();
+        form.VisibleChanged += (_, _) => { if (form.Visible) Seen("window"); };
         SetBehavior(db.Get("close_behavior", "tray"));
         form.FormClosing += OnClosing;
-        form.Activated += async (_, _) => { await Task.Delay(800); RefreshUnread(); };
+        form.Activated += (_, _) => Seen("window");
         RegisterHotkey(db.Get("fume_overlay_hotkey", "").Trim());
         form.HandleCreated += (_, _) => RegisterHotkey(db.Get("fume_overlay_hotkey", "").Trim());
         RestoreBounds();
         form.Move += (_, _) => ScheduleSave();
         form.Resize += (_, _) => ScheduleSave();
-        RefreshUnread();
     }
 
     // ── tray ──
 
-    void Paint() => tray.Icon = flashOn ? warning : form.Visible ? normal : ok;
+    Icon IconNamed(string name) => icons.TryGetValue(name, out var icon) ? icon : icons[name] = LoadIcon(name + ".png");
 
-    public void RefreshUnread()
+    // color is blue, orange, red or flash (green and blue in turn); dot marks unread messages.
+    void Paint()
     {
-        try
-        {
-            var u = db.Count("SELECT COUNT(*) AS n FROM notifications WHERE is_read = 0") > 0;
-            if (u == lastUnread) return;
-            lastUnread = u;
-            form.BeginInvoke(() => SetUnread(u));
-        }
-        catch { }
+        var name = color switch { "flash" => green ? "Tray_OK" : "Tray", "orange" => "Tray_busy", "red" => "Tray_warning", _ => "Tray" } + (dot ? "_dot" : "");
+        if (name == shown) return;
+        shown = name;
+        tray.Icon = IconNamed(name);
     }
 
-    void SetUnread(bool u)
+    public void Seen(string what)
     {
-        unread = u;
-        if (!u) { flash.Stop(); flashOn = false; Paint(); }
-        else if (!flash.Enabled) flash.Start();
+        if (form.InvokeRequired) { form.BeginInvoke(() => Seen(what)); return; }
+        status.Seen(what);
+    }
+
+    public void TrayTick()
+    {
+        if (form.InvokeRequired) { form.Invoke(TrayTick); return; }
+        if (svc.Downloader == null || svc.Uploader == null || svc.Remote == null) return;
+        try
+        {
+            var result = status.Tick(Snapshot());
+            color = result.Color; dot = result.Dot;
+            if (color != "flash") flash.Stop();
+            else if (!flash.Enabled) { green = true; flash.Start(); }
+            Paint();
+            if (tray.Text != result.Tooltip) tray.Text = result.Tooltip;
+            foreach (var notice in result.Notices)
+            {
+                balloonPage = notice.Page == "uploads" ? TransferPage("up") : TransferPage("down");
+                tray.ShowBalloonTip(5000, "FUME", notice.Text, ToolTipIcon.None);
+            }
+        }
+        catch (Exception e) { Log.Warn("tray: " + e.Message); }
+    }
+
+    static string TransferPage(string kind) => kind == "up" ? "admin&tab=uploads" : "downloads";
+
+    TrayStatus.Snapshot Snapshot()
+    {
+        var downloads = db.All("SELECT id, appid, game_name, status, total_bytes, downloaded_bytes FROM downloads")
+            .Select(r => new TrayStatus.Download(r.L("id"), r.S("game_name"), r.S("status"), r.L("total_bytes"), r.L("downloaded_bytes"), svc.Downloader!.PhaseState(r.L("id"))?.pct, r.S("appid"), svc.Downloader!.PhaseState(r.L("id"))?.name)).ToList();
+        var uploads = svc.Uploader!.List().Select(u =>
+        {
+            var appid = $"{u.GetValueOrDefault("appid")}";
+            var name = db.One("SELECT name FROM games WHERE appid = ?", appid)?.S("name");
+            if (string.IsNullOrEmpty(name)) name = GameUtil.Str(svc.Remote!.Snapshot().StoreCache.OfType<JsonObject>().FirstOrDefault(g => GameUtil.Str(g["appid"]) == appid)?["name"]);
+            return new TrayStatus.Upload(appid, string.IsNullOrEmpty(name) ? $"{u.GetValueOrDefault("filename")}" : name, $"{u.GetValueOrDefault("status")}",
+                Convert.ToInt64(u.GetValueOrDefault("total") ?? 0L), Convert.ToInt64(u.GetValueOrDefault("sent") ?? 0L), u.ContainsKey("check"));
+        }).ToList();
+        var remote = svc.Remote!;
+        var connection = remote.Url == "" ? "none" : remote.Identity != null ? "offline" : remote.Online ? "ok" : remote.NeedsSignIn ? "signin" : "offline";
+        // Messages and invites both have a chat row; their notifications stay unread when read in the chat window.
+        var unread = db.Count("SELECT COUNT(*) AS n FROM chat_messages WHERE is_read = 0 AND is_outgoing = 0");
+        return new TrayStatus.Snapshot(downloads, uploads, connection, unread, Form.ActiveForm == form);
+    }
+
+    static Bitmap Bar(int pct)
+    {
+        var bar = new Bitmap(100, 10);
+        using var g = Graphics.FromImage(bar);
+        using var fill = new SolidBrush(Color.FromArgb(255, 140, 26));
+        g.FillRectangle(Brushes.Gainsboro, 0, 0, 100, 10);
+        g.FillRectangle(fill, 0, 0, pct, 10);
+        g.DrawRectangle(Pens.Gray, 0, 0, 99, 9);
+        return bar;
+    }
+
+    void AddTransfers(ContextMenuStrip menu)
+    {
+        var (rows, more) = status.Menu;
+        if (rows.Count == 0) return;
+        menu.ImageScalingSize = new Size(100, 10);
+        void Open(string kind) { ShowWindow(); OpenPage(TransferPage(kind)); }
+        foreach (var row in rows)
+        {
+            var what = string.Join(" ", new[] { row.Label == null ? null : Native.T(db, row.Label), row.Pct == null ? null : $"{row.Pct}%" }.Where(x => x != null));
+            var label = $"{(row.Kind == "down" ? "↓" : "↑")} {row.Name.Replace("&", "&&")}{(what == "" ? "" : "  " + what)}";
+            menu.Items.Add(label, row.Pct is { } pct ? Bar(pct) : null, (_, _) => Open(row.Kind));
+        }
+        if (more > 0) menu.Items.Add($"+ {more} {Native.T(db, "queued")}", null, (_, _) => Open(rows[^1].Kind));
+        // A Windows menu does not repaint while open.
+        menu.Items.Add(new ToolStripMenuItem($"{Native.T(db, "Progress as of")} {DateTime.Now:HH:mm}. {Native.T(db, "Open the menu again to update.")}") { Enabled = false });
+        menu.Items.Add(new ToolStripSeparator());
     }
 
     public void ShowWindow()
@@ -94,6 +165,7 @@ public sealed class Desktop : IDisposable
     void PopMenu()
     {
         var menu = new ContextMenuStrip();
+        AddTransfers(menu);
         var games = db.All(@"SELECT appid, name FROM games WHERE exe_path IS NOT NULL AND exe_path != '' AND COALESCE(install_path, '') != '' AND COALESCE(hidden, 0) = 0 ORDER BY install_date DESC LIMIT 5");
         foreach (var g in games)
         {
@@ -283,5 +355,5 @@ public sealed class Desktop : IDisposable
         try { db.Set("window_state", JsonSerializer.Serialize(new { x = b.X, y = b.Y, width = b.Width, height = b.Height, maximized = form.WindowState == FormWindowState.Maximized })); } catch { }
     }
 
-    public void Dispose() { saveTimer?.Dispose(); flash.Dispose(); if (hotkeyOn && form.IsHandleCreated) UnregisterHotKey(form.Handle, HotkeyId); tray.Visible = false; tray.Dispose(); }
+    public void Dispose() { saveTimer?.Dispose(); flash.Dispose(); tick.Dispose(); if (hotkeyOn && form.IsHandleCreated) UnregisterHotKey(form.Handle, HotkeyId); tray.Visible = false; tray.Dispose(); }
 }
