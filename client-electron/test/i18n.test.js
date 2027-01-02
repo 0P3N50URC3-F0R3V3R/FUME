@@ -31,6 +31,7 @@ test('Hungarian translates a nested error or status, never a name', () => {
   assert.equal(window.fumeT('Update failed: the download is incomplete'), 'A frissítés nem sikerült: a letöltés hiányos');
   assert.equal(window.fumeT('Installing Error stopped: Checksum mismatch'), 'A(z) Error telepítése leállt: Hibás ellenőrzőösszeg');
   assert.equal(window.fumeT('Launched Saved'), 'Elindítva: Saved');
+  assert.equal(window.fumeT('Connection lost — retrying (attempt 16)'), 'Megszakadt a kapcsolat — újrapróbálás (16. kísérlet)');
   assert.equal(window.fumeT('This location is still available at E:\\Games'), 'Ez a hely még elérhető itt: E:\\Games');
   assert.equal(window.fumeT('Remove the depot location E:\\FUME-depots? Files in it stay.'), 'Eltávolítod ezt a depóhelyet: E:\\FUME-depots? A benne lévő fájlok megmaradnak.');
   assert.equal(window.fumeT('E:\\FUME-depots (1.5 TB free)'), 'E:\\FUME-depots (1.5 TB szabad)');

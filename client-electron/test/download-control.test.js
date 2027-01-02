@@ -13,6 +13,8 @@ const { createDownloader } = require('../game/downloader');
 const { mk } = require('./helpers/harness');
 const { waitFor } = require('./helpers/fake-server');
 
+const { settingSet } = require('../core/db');
+
 const never = () => new Promise(() => {});
 
 // A downloader whose jobs stay busy (the server never answers) unless `request` says otherwise.
@@ -95,6 +97,16 @@ test('Clear History removes canceled rows too and deletes only orphaned .part fi
   assert.deepEqual([fs.existsSync(w.part('orphan')), fs.existsSync(w.part('busy'))], [false, true]);
 });
 
+test('with auto resume off the retries have a maximum', async () => {
+  const w = setup({ sleep: (_ms, signal) => new Promise((_r, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')))), request: async () => null });
+  settingSet(w.db, 'auto_resume', '0');
+  const { id } = { id: w.add('g1', 'queued') };
+  await w.dl.resumePending();
+  assert.ok(await waitFor(() => w.dl.retryState(id) !== null));
+  assert.deepEqual(w.dl.retryState(id), { attempt: 1, max: 8 });
+  await w.dl.stop();
+});
+
 test('a lost connection is reported with its retry number until data flows', async () => {
   const manifest = { success: true, appid: 'g1', name: 'G', size: 8, sha256: null };
   let up = false;
@@ -111,10 +123,11 @@ test('a lost connection is reported with its retry number until data flows', asy
   const { id } = await w.dl.enqueue('g1');
   const progress = async () => (await (await w.call('GET', '/api/download_progress.php')).json()).downloads[0];
   assert.ok(await waitFor(() => waits.length === 1));
-  assert.deepEqual((await progress()).retry, { attempt: 1, max: 8 });
+  // Auto resume, the default, never gives up: there is no maximum to show.
+  assert.deepEqual((await progress()).retry, { attempt: 1, max: null });
   waits[0]();
   assert.ok(await waitFor(() => waits.length === 2));
-  assert.deepEqual((await progress()).retry, { attempt: 2, max: 8 });
+  assert.deepEqual((await progress()).retry, { attempt: 2, max: null });
   up = true;
   waits[1]();
   assert.ok(await waitFor(() => finish && w.dl.retryState(id) === null));
@@ -129,7 +142,7 @@ test('downloads.js: buttons per state, the retry message, and Cancel asks first'
   const posts = [];
   let confirmed = false;
   const item = (id, status, extra = {}) => ({ id, status, appid: 'a', name: 'n', pct: 0, downloaded_bytes: 0, total_bytes: 1, ...extra });
-  const downloads = [item(1, 'downloading'), item(2, 'paused'), item(3, 'error'), item(4, 'downloading', { retry: { attempt: 3, max: 8 } })];
+  const downloads = [item(1, 'downloading'), item(2, 'paused'), item(3, 'error'), item(4, 'downloading', { retry: { attempt: 3, max: 8 } }), item(5, 'downloading', { retry: { attempt: 16, max: null } })];
   const context = {
     window: { fumeEscape: String, fumeToast() {}, addEventListener() {}, location: { reload() {} } },
     document: {
@@ -149,8 +162,9 @@ test('downloads.js: buttons per state, the retry message, and Cancel asks first'
   assert.ok(await waitFor(() => rows.innerHTML !== ''));
   const actions = rows.innerHTML.split('class="fume-download-item"').slice(1)
     .map((h) => [...h.matchAll(/data-dl-action="(\w+)"/g)].map((m) => m[1]));
-  assert.deepEqual(actions, [['pause', 'cancel'], ['resume', 'cancel'], ['retry'], ['pause', 'cancel']]);
+  assert.deepEqual(actions, [['pause', 'cancel'], ['resume', 'cancel'], ['retry'], ['pause', 'cancel'], ['pause', 'cancel']]);
   assert.ok(rows.innerHTML.includes('Connection lost — retrying (3/8)'));
+  assert.ok(rows.innerHTML.includes('Connection lost — retrying (attempt 16)'));
   const click = (action) => events.click({ target: { closest: () => ({ dataset: { dlAction: action, dlId: '2' } }) } });
   await click('cancel');
   assert.deepEqual(posts, []);

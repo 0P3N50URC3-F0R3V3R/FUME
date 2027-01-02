@@ -2,6 +2,14 @@
 
 All four programs (Electron client, C# client, Node server, C# server) share one version number.
 
+## 0.19.1 - 2027-01-02
+
+Both clients.
+
+### Fixed
+
+- A download that keeps retrying (auto resume on) no longer shows a count past its maximum, such as "16/8"; it shows the attempt number.
+
 ## 0.19.0 - 2027-01-02
 
 Both clients.

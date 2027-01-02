@@ -1128,6 +1128,7 @@
         ['online {}ms', 'elérhető, {} ms'],
         ['Steam ID: {}', 'Steam-azonosító: {}'],
         ['video {} (720p)', '{}. videó (720p)'],
+        ['Connection lost — retrying (attempt {})', 'Megszakadt a kapcsolat — újrapróbálás ({}. kísérlet)'],
         ['Connection lost — retrying ({}/{})', 'Megszakadt a kapcsolat — újrapróbálás ({}/{})'],
         ['Download complete: {}', 'Letöltés kész: {}'],
         ['Verified {}: {} file(s) repaired', 'Ellenőrizve: {} — {} fájl javítva'],

@@ -443,6 +443,9 @@ function createDownloader({ db, remote, push, tmpDir, dataDir = defaultDataDir()
 
   // With auto resume on (the default) a lost connection is waited out: the download goes on when the server is back.
   const keepTrying = () => settingGet(db, 'auto_resume', '1') === '1';
+  // With auto resume on the retries go on for good, so there is no maximum to show.
+  const retryMax = () => (keepTrying() ? null : BACKOFF_MS.length);
+  const retryText = (n) => (keepTrying() ? `attempt ${n}` : `${n}/${BACKOFF_MS.length}`);
 
   async function execute(id, job) {
     const appid = String(getRow(id).appid);
@@ -611,7 +614,7 @@ function createDownloader({ db, remote, push, tmpDir, dataDir = defaultDataDir()
         if (state.progressed) failures = 0;
         state.progressed = false;
         if (failures >= BACKOFF_MS.length && !keepTrying()) throw new Error(`Download failed: ${e.message}`);
-        logWarn(`[dl#${id}] transient failure (${e.message}); retry ${failures + 1}/${BACKOFF_MS.length}`);
+        logWarn(`[dl#${id}] transient failure (${e.message}); retry ${retryText(failures + 1)}`);
         job.retry = failures + 1;
         await sleep(BACKOFF_MS[Math.min(failures++, BACKOFF_MS.length - 1)], job.ctrl.signal);
       }
@@ -859,7 +862,7 @@ function createDownloader({ db, remote, push, tmpDir, dataDir = defaultDataDir()
       } catch (e) {
         if (signal.aborted || !e.transient) throw e;
         if (failures >= BACKOFF_MS.length && !keepTrying()) throw new Error(`Download failed: ${e.message}`);
-        logWarn(`[dl#${id}] transient failure (${e.message}); retry ${failures + 1}/${BACKOFF_MS.length}`);
+        logWarn(`[dl#${id}] transient failure (${e.message}); retry ${retryText(failures + 1)}`);
         job.retry = failures + 1;
         await sleep(BACKOFF_MS[Math.min(failures++, BACKOFF_MS.length - 1)], signal);
       }
@@ -1111,7 +1114,7 @@ function createDownloader({ db, remote, push, tmpDir, dataDir = defaultDataDir()
   // Which retry a running job is waiting on, or null once data flows again.
   function retryState(id) {
     const attempt = running.get(id)?.retry;
-    return attempt ? { attempt, max: BACKOFF_MS.length } : null;
+    return attempt ? { attempt, max: retryMax() } : null;
   }
 
   // What follows the download, with its own 0-100: the byte counters stay full during it.

@@ -57,7 +57,7 @@
         rows.innerHTML = downloads.map(d => {
             const speed = computeSpeed(d.id, d.downloaded_bytes);
             const label = d.retry
-                ? 'Connection lost — retrying (' + Number(d.retry.attempt) + '/' + Number(d.retry.max) + ')'
+                ? 'Connection lost — retrying (' + (d.retry.max ? Number(d.retry.attempt) + '/' + Number(d.retry.max) : 'attempt ' + Number(d.retry.attempt)) + ')'
                 : window.fumeEscape(d.phase || d.status);
             return '<div class="fume-download-item" data-id="' + d.id + '">' +
                 '<div class="fume-download-row">' +

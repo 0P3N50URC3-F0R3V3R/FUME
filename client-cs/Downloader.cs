@@ -341,6 +341,7 @@ public sealed class Downloader : IDisposable
     }
 
     bool KeepTrying() => db.Get("auto_resume", "1") == "1";
+    string RetryText(int n) => KeepTrying() ? $"attempt {n}" : $"{n}/{BackoffMs.Length}";
 
     // ── executing a row ──
 
@@ -457,7 +458,7 @@ public sealed class Downloader : IDisposable
                 if (state.Progressed) failures = 0;
                 state.Progressed = false;
                 if (failures >= BackoffMs.Length && !KeepTrying()) throw new IOException($"Download failed: {e.Message}");
-                Log.Warn($"[dl#{id}] transient failure ({e.Message}); retry {failures + 1}/{BackoffMs.Length}");
+                Log.Warn($"[dl#{id}] transient failure ({e.Message}); retry {RetryText(failures + 1)}");
                 job.Retry = failures + 1;
                 await Task.Delay(BackoffMs[Math.Min(failures++, BackoffMs.Length - 1)], job.Ctrl.Token);
             }
@@ -765,7 +766,7 @@ public sealed class Downloader : IDisposable
             {
                 if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
                 if (failures >= BackoffMs.Length && !KeepTrying()) throw new IOException($"Download failed: {e.Message}");
-                Log.Warn($"[dl#{id}] transient failure ({e.Message}); retry {failures + 1}/{BackoffMs.Length}");
+                Log.Warn($"[dl#{id}] transient failure ({e.Message}); retry {RetryText(failures + 1)}");
                 job.Retry = failures + 1;
                 await Task.Delay(BackoffMs[Math.Min(failures++, BackoffMs.Length - 1)], ct);
             }
@@ -941,7 +942,8 @@ public sealed class Downloader : IDisposable
         foreach (var g in gone) if (!db.Any("SELECT 1 FROM downloads WHERE appid = ?", g.S("appid"))) RmQuiet(PartPath(g.S("appid")));
     }
 
-    public (int attempt, int max)? RetryState(long id) { lock (gate) return running.TryGetValue(id, out var j) && j.Retry > 0 ? (j.Retry, BackoffMs.Length) : null; }
+    // With auto resume on the retries go on for good, so there is no maximum to show.
+    public (int attempt, int? max)? RetryState(long id) { lock (gate) return running.TryGetValue(id, out var j) && j.Retry > 0 ? (j.Retry, KeepTrying() ? null : BackoffMs.Length) : null; }
     public (string name, int pct)? PhaseState(long id) { lock (gate) return running.TryGetValue(id, out var j) ? j.Phase : null; }
 
     // How far the download in progress is, 0..1; -1 when there is none.
