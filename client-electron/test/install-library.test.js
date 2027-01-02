@@ -198,6 +198,22 @@ test('refresh leaves a game the server no longer has, and says so when the serve
   assert.deepEqual(await offline.refresh(), { status: 502, success: false, error: 'Cannot reach the server; nothing was refreshed' });
 });
 
+test('refresh keeps an installed game on a missing drive, and its cached art', async (t) => {
+  const e = library(t, { manifest: FRESH });
+  await e.refresh();
+  const before = e.game();
+  e.remote.getBuffer = async () => null; // what a 503 on the picture comes to
+  assert.equal((await e.refresh()).refreshed, 1);
+  assert.equal(e.game().cover_path, before.cover_path);
+  assert.equal(fs.readFileSync(before.cover_path, 'utf8'), 'png');
+
+  const get = e.remote.get;
+  e.remote.get = async (p, o) => (p === '/api.php?action=depot_list' ? { success: true, games: [], unavailable: ['1001'] } : get(p, o));
+  assert.deepEqual(await e.refresh(), { status: 200, success: true, refreshed: 0, missing: 0, failed: 0 });
+  assert.deepEqual(e.game(), before);
+  assert.equal(fs.readFileSync(before.cover_path, 'utf8'), 'png');
+});
+
 test('refresh does not write into the folder of a running game', async (t) => {
   const e = library(t, { manifest: FRESH, running: true });
   await e.refresh();

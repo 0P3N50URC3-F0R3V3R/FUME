@@ -1,4 +1,4 @@
-{"t":"start","v":1,"tool":"verify","total":2}
+{"t":"start","v":1,"tool":"verify","total":2,"locations":[{"id":"main","path":"C:\\fume-fixture\\data\\depots","available":true}]}
 {"t":"depot","i":1,"n":2,"appid":"2020860","name":"Rush Rally 3"}
 {"t":"progress","appid":"2020860","done":3,"total":3}
 {"t":"depot","i":2,"n":2,"appid":"4400","name":"Old Game"}

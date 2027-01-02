@@ -215,16 +215,18 @@ public static class GameSync
         return true;
     }
 
-    // null when the server cannot be reached.
+    // null when the server cannot be reached. A game on a missing drive is left as it is and not counted.
     public static async Task<Dictionary<string, object?>?> RefreshLibrary(Services s)
     {
         var body = await RemoteGet(s, "/api.php?action=depot_list", 10_000);
         if (body?["games"] is not JsonArray games) return null;
         var served = games.OfType<JsonObject>().Where(g => GameUtil.IsAppId(Str(g["appid"]))).Select(g => Str(g["appid"])).ToHashSet();
+        var unavailable = ((body["unavailable"] as JsonArray) ?? []).Select(Str).ToHashSet();
         int refreshed = 0, missing = 0, failed = 0;
         foreach (var row in s.Db.All("SELECT appid FROM games ORDER BY id"))
         {
             var id = row.S("appid");
+            if (unavailable.Contains(id)) continue;
             if (!served.Contains(id)) { missing++; continue; }
             var inPending = s.Db.All("SELECT status FROM downloads WHERE appid = ?", id).Any(r => Pending.Contains(r.S("status")));
             if (inPending) continue;

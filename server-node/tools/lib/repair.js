@@ -45,9 +45,10 @@ const ROW_KINDS = ['clear-archive', 'set-sizes', 'drop-image-row'];
 
 // results are ScanResults. Per game it makes the actions the findings call for, and answers a finding it cannot act on (no path,
 // or one that is no plain name inside the depot) with `skipped`. A path-less finding is only ever a database action. sizeOf(appid,
-// path) is how big a file to quarantine is; planRepair itself never touches the disk.
-function planRepair(results, { prune = false, sizeOf = () => 0 } = {}) {
-    const plan = { games: [], unused: [], skipped: [] };
+// path) is how big a file to quarantine is; planRepair itself never touches the disk. heldBy(appid) is the path of an extra
+// depot location nobody allowed a repair on, or null: its games are only named, in `held`.
+function planRepair(results, { prune = false, sizeOf = () => 0, heldBy = () => null } = {}) {
+    const plan = { games: [], unused: [], skipped: [], held: [] };
     for (const { game, findings } of results) {
         const { appid } = game;
         const files = new Map();
@@ -138,6 +139,11 @@ function planRepair(results, { prune = false, sizeOf = () => 0 } = {}) {
         // The metadata file holds the row, so any change of the row is written into it last. A game with no folder gets none: writing
         // it would make the folder.
         if ((willHide || rows.length || metaBad) && !noFolder) actions.push({ kind: 'rewrite-meta', path: `depot.${appid}.json` });
+        const location = heldBy(appid);
+        if (location !== null) {
+            if (actions.length || willHide) plan.held.push({ appid, name: game.name, location });
+            continue;
+        }
         if (actions.length || willHide) {
             let quarantined = 0;
             for (const action of actions) if (action.kind === 'quarantine') quarantined += action.bytes;
@@ -187,6 +193,12 @@ function describePlan(plan) {
             lines.push(u.prune ? `${u.appid}  ${u.name}: ${files} will be deleted (--prune)` : `${u.appid}  ${u.name}: ${files} kept (--prune deletes them)`);
         }
     }
+    for (const location of new Set(plan.held.map((h) => h.location))) {
+        const held = plan.held.filter((h) => h.location === location);
+        lines.push(`Nothing is changed on ${location} (${count(held.length, 'game', 'games')} to repair); --allow-location "${location}" repairs there too:`);
+        for (const h of held.slice(0, LISTED)) lines.push(`  ${h.appid}  ${h.name}`);
+        if (held.length > LISTED) lines.push(`  and ${held.length - LISTED} more`);
+    }
     for (const s of plan.skipped.slice(0, LISTED)) lines.push(`cannot act on ${s.code} of ${s.appid}${s.path === undefined ? '' : ` (${s.path})`}: ${s.why}`);
     if (plan.skipped.length > LISTED) lines.push(`and ${plan.skipped.length - LISTED} more findings it cannot act on`);
     return lines;
@@ -235,6 +247,8 @@ function depotFiles(depotDir, when) {
     };
 
     return {
+        isThere: (rel) => present(at(rel)),
+
         quarantine(rel) {
             const from = at(rel);
             const st = entry(from, rel);
@@ -306,6 +320,7 @@ async function applyRepair(ctx, db, plan, emit) {
         const files = depotFiles(ctx.depotDir(appid), when);
         const fixed = (kind, file) => emit.line('fixed', { appid, kind, ...(file !== undefined && { path: file }) });
         const failedMoves = new Set();
+        const notThere = [];
         const didHere = { moved: 0, bytes: 0, deleted: 0 };
         const attempt = (action, what) => {
             try { return what(); } catch (e) {
@@ -316,10 +331,21 @@ async function applyRepair(ctx, db, plan, emit) {
                 return undefined;
             }
         };
+        // On a drive that is gone every file looks moved already, and the row would be changed for a game nothing is wrong with.
+        const lost = () => {
+            if (ctx.locations.isAvailable(appid)) return false;
+            const message = 'the depot location is no longer available, so the repair of this game was stopped and its row is as it was';
+            out.failed.push({ appid, kind: 'storage', message });
+            emit.line('error', { appid, message });
+            emit.text(`${appid}: ${message}`);
+            return true;
+        };
+        if (lost()) continue;
 
         for (const action of game.actions) {
             if (action.kind === 'quarantine') {
                 const moved = attempt(action, () => files.quarantine(action.path));
+                if (moved === null) notThere.push(action);
                 if (!moved) continue;
                 didHere.moved++;
                 didHere.bytes += moved.size;
@@ -340,6 +366,11 @@ async function applyRepair(ctx, db, plan, emit) {
         // Test seam: stops the run where a crash or Ctrl+C would leave it, after the files and before the database.
         if (process.env.FUME_VERIFY_CRASH_AFTER === 'move') process.exit(9);
 
+        if (lost()) continue;
+        // Not there is a move done before, by an earlier run or by a game sharing the folder, unless the drive only dropped out.
+        for (const action of notThere) {
+            attempt(action, () => { if (files.isThere(action.path)) throw new Error('it was not there at first and is now, so it was not moved: run the repair again'); });
+        }
         const rows = game.actions.filter((a) => ROW_KINDS.includes(a.kind));
         const changed = [];
         if (rows.length || game.hide) {
@@ -381,11 +412,12 @@ async function applyRepair(ctx, db, plan, emit) {
 
 // After a repair a game is what the re-check says, plus what the re-check cannot see again. It does not hash, so a chunk or an
 // archive that is bad by its content or cannot be read is no longer found by it, and a file that was moved away is gone from it;
-// the game still needs a re-upload, or still has damage no repair fixes. What the repair fixed (a length file, the totals) is not kept.
+// the game still needs a re-upload, or still has damage no repair fixes, and a folder in the wrong
+// location is not looked for again. What the repair fixed (a length file, the totals) is not kept.
 const sameFinding = (f) => (f.hides ? `hide ${f.hash ?? f.path ?? f.code}` : `${f.code} ${f.hash ?? ''} ${f.path ?? ''}`);
 function settle(before, after) {
     const seen = new Set(after.findings.map(sameFinding));
-    const kept = before.findings.filter((f) => (f.hides || (f.fix === 'none' && isDamage(f))) && !seen.has(sameFinding(f)));
+    const kept = before.findings.filter((f) => (f.hides || (f.fix === 'none' && isDamage(f)) || f.code === 'folder-no-row') && !seen.has(sameFinding(f)));
     if (!kept.length) return after;
     return { ...after, findings: [...kept, ...after.findings], chunks: before.chunks, badChunks: before.badChunks, badBytes: before.badBytes, affected: before.affected };
 }

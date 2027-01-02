@@ -16,7 +16,7 @@ const games = (n) => `${n} ${n === 1 ? 'game' : 'games'}`;
 function block({ game, findings, chunks, badChunks, badBytes, affected }) {
     const hides = findings.some((f) => f.hides);
     // A scan changes nothing: the game is only hidden once repair has run (or if it already was).
-    const state = !hides ? 'PROBLEMS' : game.is_active ? 're-upload needed (repair hides it)' : 'HIDDEN, re-upload needed';
+    const state = findings.some((f) => f.code === 'storage-unavailable') ? 'unavailable' : !hides ? 'PROBLEMS' : game.is_active ? 're-upload needed (repair hides it)' : 'HIDDEN, re-upload needed';
     const lines = [`${game.appid}  ${game.name}   ${state}`];
     if (badChunks) {
         const more = affected.length - LISTED;

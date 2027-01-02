@@ -148,8 +148,12 @@
         el('ul', { className: 'text-muted-2 fume-save-variables' }, ...SAVE_VARIABLES.map((v) => el('li', { textContent: v }))));
     // Not a <label> either, for the same reason.
     const descriptionField = (editor) => el('div', { className: 'fume-form-row' }, el('span', { className: 'fume-label', textContent: 'Description' }), editor.node);
+    const importLines = (r) => [
+        ...r.imported.map((g) => `Imported ${g.appid} (${g.name})${g.notes.length ? ': ' + g.notes.join('; ') : ''}`),
+        ...r.skipped.map((s) => `Skipped ${s.folder}: ${s.reason}`),
+    ];
     const request = (method, path, body) => postJson('/api/admin.php', { method, path, body });
-    const h = { el, button, card, note, field, input, area, check, select, table, savePaths, savePathsField, descriptionField, request };
+    const h = { el, button, card, note, field, input, area, check, select, table, savePaths, savePathsField, descriptionField, request, api, own, size, importLines };
     const scanUi = window.fumeScanUi;
 
     // ── Views ─────────────────────────────────────────────────────────────────
@@ -327,10 +331,7 @@
     async function importDepots() {
         const r = await api('POST', 'depots/import');
         if (!r) return;
-        const lines = [
-            ...r.imported.map((g) => `Imported ${g.appid} (${g.name})${g.notes.length ? ': ' + g.notes.join('; ') : ''}`),
-            ...r.skipped.map((s) => `Skipped ${s.folder}: ${s.reason}`),
-        ];
+        const lines = importLines(r);
         importReport = lines.length ? lines : ['Nothing to import.'];
         games();
     }
@@ -439,7 +440,10 @@
                     };
                     const save = button('Save', async () => { if (await saveGames([g], repaint)) window.fumeToast('Game saved', 'success'); });
                     painters.push(() => { save.disabled = saving || !drafts.has(g.appid); });
-                    return [thumb, el('span', { className: 'fume-admin-id', textContent: g.appid }), cell('name', 'Name'), String(g.version || ''), size(g.build ? g.install_size : 0), size(g.file_size), cell('genre', 'Genre'), cell('collection', 'Collection'), g.is_active ? 'Yes' : 'Hidden', [
+                    return [thumb, el('span', { className: 'fume-admin-id', textContent: g.appid }), cell('name', 'Name'), String(g.version || ''), size(g.build ? g.install_size : 0), size(g.file_size), cell('genre', 'Genre'), cell('collection', 'Collection'), [
+                        g.is_active ? 'Yes' : 'Hidden',
+                        ...(g.available === false ? [el('div', { className: 'fume-admin-offline', textContent: 'Drive unavailable' })] : []),
+                    ], [
                         save,
                         button('Edit', () => editGame(g.appid)),
                         button(g.is_active ? 'Hide' : 'Show', async () => { if (await api('PUT', 'depots/' + g.appid, { is_active: g.is_active ? 0 : 1 })) games(); }),
@@ -542,8 +546,14 @@
     }
 
     function addGame() {
-        return show(() => all('depots'), ([d]) => window.fumeWizard.open(h, {
-            api, depots: d.depots, uploadProgress, imagesArea,
+        return show(async () => {
+            const [d, { status, data }] = await Promise.all([all('depots'), request('GET', 'storage')]);
+            if (!d) return null;
+            // A server from before locations has no such route; any other failure would hide the choice.
+            if (!data.success && status !== 404) { fail(data); return null; }
+            return { depots: d[0].depots, locations: data.success ? data.locations.filter((l) => l.available) : [] };
+        }, ({ depots, locations }) => window.fumeWizard.open(h, {
+            api, depots, locations, uploadProgress, imagesArea,
             listen(handlers) { onScan = handlers.scan; onUpload = handlers.upload; onLeave = handlers.leave; },
             done: games,
         }));
@@ -1273,8 +1283,10 @@
         });
     }
 
+    const storage = () => show(async () => true, () => window.fumeStorage.open(h));
+
     // ── Tabs ──────────────────────────────────────────────────────────────────
-    const tabs = { overview, games, collections, uploads, news, players, chat, rules };
+    const tabs = { overview, games, collections, uploads, news, players, chat, rules, storage };
     const tabButtons = [...document.querySelectorAll('#admin-tabs [data-tab]')];
     function openTab(name) {
         tabButtons.forEach((b) => b.classList.toggle('active', b.dataset.tab === name));

@@ -73,8 +73,10 @@ function normalise(stdout, scrub) {
     for (const row of stdout.split('\n').filter(Boolean)) {
         const line = JSON.parse(row);
         if (typeof line.report === 'string') {
-            line.report = scrub(line.report).replace(/verify-\d{8}-\d{6}\.txt$/, 'verify-20000101-000000.txt');
+            line.report = scrub(line.report).replace(/verify-\d{8}-\d{6}(-\d+)?\.txt$/, 'verify-20000101-000000.txt');
         }
+        if (line.folder) line.folder = scrub(line.folder);
+        for (const location of line.locations ?? []) location.path = scrub(location.path);
         if (line.t === 'progress' && out.at(-1)?.t === 'progress') out.pop();
         out.push(line);
     }

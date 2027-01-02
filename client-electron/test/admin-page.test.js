@@ -97,7 +97,7 @@ test('news, chat and game list actions call the matching admin endpoints', async
 
 test('the admin page loads the scan views and the wizard before the admin script', () => {
   const out = String(require('../pages/layout').layout({ title: 'Server', active: 'admin', body: '' }));
-  assert.match(out, /<script src="\/assets\/js\/admin-scan\.js"><\/script>\s*<script src="\/assets\/js\/admin-art\.js"><\/script>\s*<script src="\/assets\/js\/admin-ignore\.js"><\/script>\s*<script src="\/assets\/js\/admin-wizard\.js"><\/script>\s*<script src="\/assets\/js\/admin\.js"><\/script>/);
+  assert.match(out, /<script src="\/assets\/js\/admin-scan\.js"><\/script>\s*<script src="\/assets\/js\/admin-art\.js"><\/script>\s*<script src="\/assets\/js\/admin-ignore\.js"><\/script>\s*<script src="\/assets\/js\/admin-storage\.js"><\/script>\s*<script src="\/assets\/js\/admin-wizard\.js"><\/script>\s*<script src="\/assets\/js\/admin\.js"><\/script>/);
 });
 
 const FILES = () => ({ files: [{ path: 'Game/settings.ini', content: '\uFEFFa=1\r\n' }] });

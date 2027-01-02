@@ -32,6 +32,11 @@ const migrations = [
     },
     // Tools (dedicated servers, modding tools) are listed apart from games.
     db => addColumn(db, 'depots', 'kind', "TEXT DEFAULT 'game'"),
+    // Depot folders on other drives; a NULL location_id is the main folder.
+    db => {
+        db.exec('CREATE TABLE IF NOT EXISTS depot_locations (id TEXT PRIMARY KEY, path TEXT NOT NULL)');
+        addColumn(db, 'depots', 'location_id', 'TEXT');
+    },
 ];
 
 function runMigrations(db, { fresh = false } = {}) {

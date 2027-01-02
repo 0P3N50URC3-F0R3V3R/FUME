@@ -69,6 +69,27 @@ public class ScanBoardTests
     }
 
     [Fact]
+    public void A_game_on_a_missing_drive_is_unavailable_and_not_repairable()
+    {
+        var board = Listed();
+        board.Begin(["730"]);
+        board.Apply(new Depot(1, 1, "730", "Space Salvage"));
+        board.Apply(new FindingMsg("storage-unavailable", "730", "d", null, null, "none", false));
+        board.Apply(new Done(1, null));
+        Assert.Equal("unavailable", Status(board, "730"));
+        Assert.False(board.Row("730")!.Repairable);
+    }
+
+    [Fact]
+    public void Rows_know_their_folder_from_the_list_and_a_stray_folder_from_its_finding()
+    {
+        var board = Listed(g => g.Appid == "730" ? g with { Folder = "E:\\FUME-depots\\730", Location = "aabbccddeeff" } : g);
+        Run(board, "scan-damaged");
+        Assert.Equal(("E:\\FUME-depots\\730", "aabbccddeeff"), (board.Row("730")!.Folder, board.Row("730")!.Location));
+        Assert.EndsWith("\\data\\depots\\777", board.Row("777")!.Folder);
+    }
+
+    [Fact]
     public void A_game_that_is_hidden_already_says_hidden_not_that_repair_will_hide_it()
     {
         var board = Listed(g => g.Appid == "730" ? g with { Active = false } : g);

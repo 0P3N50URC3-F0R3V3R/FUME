@@ -1225,6 +1225,10 @@ body:has(> #fume-backdrop) {
 .fume-admin-savepath { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
 .fume-admin-savepath .fume-select { width: 220px; flex: none; }
 .fume-admin-savepath .fume-input { flex: 1; }
+.fume-admin-offline { color: var(--red); }
+.fume-storage-list { max-height: 320px; overflow-y: auto; }
+.fume-storage-entry { display: flex; gap: 8px; align-items: center; margin-bottom: 4px; }
+.fume-storage-entry > :first-child { flex: 1; min-width: 0; text-align: left; overflow-wrap: anywhere; }
 .fume-ignore-tree { max-height: 260px; overflow: auto; }
 .fume-ignore-tree:empty { display: none; }
 .fume-ignore-entry { display: flex; gap: 6px; align-items: center; }

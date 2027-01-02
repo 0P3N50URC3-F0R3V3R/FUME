@@ -215,6 +215,27 @@ public sealed class VerifyTab : TabPage
             return;
         }
 
+        // Their paths are absolute: a copied data folder still names the drives of the live server.
+        var allowed = new List<string>();
+        foreach (var location in main.Locations.Where(l => l.Id != DepotLocation.Main))
+        {
+            var there = targets.Count(r => r.Location == location.Id);
+            if (there == 0) continue;
+            if (MessageBox.Show(main, $"{there} {(there == 1 ? "game" : "games")} to repair {(there == 1 ? "is" : "are")} in another depot location:\r\n\r\n{location.Path}\r\n\r\nMay the repair change files there? If this data folder is a copy, they are still the files of the original server.",
+                Caption, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes) allowed.Add(location.Path);
+            else
+            {
+                targets.RemoveAll(r => r.Location == location.Id);
+                Log($"Nothing is changed on {location.Path}.");
+            }
+        }
+        if (targets.Count == 0)
+        {
+            Log("Repair not started.");
+            current.Text = "Repair not started.";
+            return;
+        }
+
         using (var dialog = new RepairDialog(targets, lastQuick))
         {
             if (dialog.ShowDialog(main) != DialogResult.OK)
@@ -226,7 +247,7 @@ public sealed class VerifyTab : TabPage
 
         var ids = targets.Select(r => r.Appid).ToList();
         Log($"Repair of {ids.Count} {(ids.Count == 1 ? "game" : "games")}: {string.Join(", ", ids)}");
-        var run = await Execute(["repair", "--yes", "--data", main.DataFolder, .. lastQuick ? ["--quick"] : Array.Empty<string>(), "--app", .. ids], ids, quiet: false, keepReport: true, ct);
+        var run = await Execute(["repair", "--yes", "--data", main.DataFolder, .. allowed.SelectMany(path => new[] { "--allow-location", path }), .. lastQuick ? ["--quick"] : Array.Empty<string>(), "--app", .. ids], ids, quiet: false, keepReport: true, ct);
         if (Refusal(run) is { } late)
         {
             Refuse(late);
@@ -393,7 +414,7 @@ public sealed class VerifyTab : TabPage
             Say("Select a game first.");
             return;
         }
-        var folder = Path.Combine(main.DataFolder, "depots", row.Appid, "quarantine");
+        var folder = row.Folder is null ? null : Path.Combine(row.Folder, "quarantine");
         var newest = Directory.Exists(folder) ? Directory.GetDirectories(folder).OrderBy(Path.GetFileName, StringComparer.Ordinal).LastOrDefault() : null;
         if (newest is null)
         {

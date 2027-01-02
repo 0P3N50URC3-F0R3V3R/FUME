@@ -8,6 +8,7 @@ const path = require('path');
 const { metaFile, writeTemp, verifyBuild } = require('./builds');
 const { MAX_FILES, fileError, dirError, listFiles } = require('./depotfiles');
 const { normalizeJsonField } = require('./manifest');
+const { depotPathIn, StorageUnavailable, MAIN_ID } = require('./storage');
 const log = require('./log');
 
 const VERSION = 1;
@@ -37,8 +38,9 @@ const COLUMNS = {
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const check = (ok, reason) => { if (!ok) throw new Error(reason); };
 
-function createDepotMeta({ db, depotPath, safeAppid, safeImageType, safeImageName }) {
-    const isFile = (...parts) => !!fs.statSync(depotPath(...parts), { throwIfNoEntry: false })?.isFile();
+function createDepotMeta({ db, depotPath, storage, safeAppid, safeImageType, safeImageName }) {
+    // A game being imported has no row yet, so its readers take the path function of the root being scanned.
+    const isFile = (at, ...parts) => !!fs.statSync(at(...parts), { throwIfNoEntry: false })?.isFile();
 
     // Never throws: the change it records has already happened.
     function write(appid) {
@@ -46,10 +48,10 @@ function createDepotMeta({ db, depotPath, safeAppid, safeImageType, safeImageNam
             const row = db.prepare('SELECT * FROM depots WHERE appid=?').get(appid);
             // A request that outlived a delete must not bring the file back.
             if (!row || !safeAppid(appid)) return;
-            const { id, ...game } = row;
+            const { id, location_id, ...game } = row;
             const images = db.prepare('SELECT type, filename FROM depot_images WHERE appid=? ORDER BY type').all(appid);
             const target = metaFile(depotPath, appid);
-            const temp = writeTemp(target, JSON.stringify({ v: VERSION, game, images, files: listFiles(db, appid) }, null, 2));
+            const temp = writeTemp(target, JSON.stringify({ v: VERSION, game, images, files: listFiles(db, appid) }, null, 2), () => storage.rootOf(appid));
             try { fs.renameSync(temp, target); }
             catch (e) { fs.rmSync(temp, { force: true }); throw e; }
         } catch (e) {
@@ -57,15 +59,18 @@ function createDepotMeta({ db, depotPath, safeAppid, safeImageType, safeImageNam
         }
     }
 
-    function writeAll() {
-        for (const { appid } of db.prepare('SELECT appid FROM depots').all()) write(appid);
+    function writeAll(location) {
+        const offline = new Set(storage.unavailableAppids());
+        for (const { appid, location_id } of db.prepare('SELECT appid, location_id FROM depots').all()) {
+            if (!offline.has(appid) && (location === undefined || location_id === location)) write(appid);
+        }
     }
 
-    function readMeta(folder) {
+    function readMeta(at, folder) {
         const wanted = `depot.${folder.toLowerCase()}.json`;
-        const name = fs.readdirSync(depotPath(folder)).find(n => n.toLowerCase() === wanted);
+        const name = fs.readdirSync(at(folder)).find(n => n.toLowerCase() === wanted);
         check(name, `no depot.${folder}.json`);
-        const file = depotPath(folder, name);
+        const file = at(folder, name);
         check(fs.statSync(file).size <= MAX_META_BYTES, `${name} is too large`);
         let meta;
         try { meta = JSON.parse(fs.readFileSync(file, 'utf8')); }
@@ -101,13 +106,13 @@ function createDepotMeta({ db, depotPath, safeAppid, safeImageType, safeImageNam
         return row;
     }
 
-    function readImages(folder, list, notes) {
+    function readImages(at, folder, list, notes) {
         const types = new Set();
         return list.filter((image) => {
             const { type, filename } = isObject(image) ? image : {};
             check(safeImageType(type) && safeImageName(filename) && !types.has(type), 'bad image entry');
             types.add(type);
-            const found = isFile(folder, 'images', filename);
+            const found = isFile(at, folder, 'images', filename);
             if (!found) notes.push(`the image ${filename} is missing`);
             return found;
         });
@@ -128,17 +133,17 @@ function createDepotMeta({ db, depotPath, safeAppid, safeImageType, safeImageNam
     }
 
     // A game whose files did not all arrive is added without them and out of the store.
-    function dropIncomplete(folder, row, notes) {
+    function dropIncomplete(at, folder, row, notes) {
         if (row.rar_filename) {
             const archive = row.rar_filename;
             check(path.basename(archive) === archive && !/[\\/:\0]/.test(archive), 'bad archive file name');
-            if (!isFile(folder, archive)) {
+            if (!isFile(at, folder, archive)) {
                 Object.assign(row, { rar_filename: '', sha256: null, file_size: 0, is_active: 0 });
                 notes.push(`the archive ${archive} is missing: imported hidden`);
             }
         }
         if (!row.build_id) return;
-        const { error, installSize, fileSize } = verifyBuild(depotPath, folder, row.build_id);
+        const { error, installSize, fileSize } = verifyBuild(at, folder, row.build_id);
         if (error) {
             Object.assign(row, { build_id: null, install_size: 0, file_size: 0, is_active: 0 });
             notes.push(`the build is incomplete (${error}): imported hidden, without a build`);
@@ -147,13 +152,17 @@ function createDepotMeta({ db, depotPath, safeAppid, safeImageType, safeImageNam
         }
     }
 
-    function importOne(folder) {
-        const meta = readMeta(folder);
+    function importOne(at, folder, location) {
+        const meta = readMeta(at, folder);
         const notes = [];
         const row = readGame(folder, meta.game, notes);
-        const images = readImages(folder, meta.images, notes);
+        const images = readImages(at, folder, meta.images, notes);
         const files = readFiles(meta.files);
-        dropIncomplete(folder, row, notes);
+        dropIncomplete(at, folder, row, notes);
+        row.location_id = location === MAIN_ID ? null : location;
+
+        // A drive that went away looks like missing files, which must not be recorded.
+        if (!storage.isAvailable(location)) throw new StorageUnavailable();
 
         const { appid } = row;
         const columns = Object.keys(row);
@@ -170,17 +179,27 @@ function createDepotMeta({ db, depotPath, safeAppid, safeImageType, safeImageNam
     function importAll() {
         const imported = [];
         const skipped = [];
-        for (const folder of fs.readdirSync(depotPath())) {
-            // Dot names are what a delete moved aside.
-            if (folder.startsWith('.')) continue;
-            try {
-                if (!fs.statSync(depotPath(folder), { throwIfNoEntry: false })?.isDirectory()) continue;
-                check(safeAppid(folder), 'not a valid App ID');
-                if (db.prepare('SELECT 1 FROM depots WHERE appid=? COLLATE NOCASE').get(folder)) continue;
-                imported.push(importOne(folder));
-            } catch (e) {
-                // A system error's message carries server paths.
-                skipped.push({ folder, reason: e.syscall ? `cannot be read (${e.code})` : e.message });
+        // A system error's message carries server paths.
+        const skip = (folder, e) => skipped.push({ folder, reason: e.syscall ? `cannot be read (${e.code})` : e.message });
+        for (const { id, path: root } of storage.availableRoots()) {
+            const at = (...parts) => depotPathIn(root, ...parts);
+            let folders;
+            try { folders = fs.readdirSync(root); }
+            catch (e) { skip(root, e); continue; }
+            for (const folder of folders) {
+                // Dot names are what a delete moved aside.
+                if (folder.startsWith('.')) continue;
+                try {
+                    if (!fs.statSync(at(folder), { throwIfNoEntry: false })?.isDirectory()) continue;
+                    check(safeAppid(folder), 'not a valid App ID');
+                    if (db.prepare('SELECT 1 FROM depots WHERE appid=? COLLATE NOCASE').get(folder)) {
+                        check(storage.locationOf(folder) === id, 'the game is in another depot location');
+                        continue;
+                    }
+                    imported.push(importOne(at, folder, id));
+                } catch (e) {
+                    skip(folder, e);
+                }
             }
         }
         for (const g of imported) log.info(`Game imported: ${g.appid} ${JSON.stringify(g.name)}${g.notes.map(n => `; ${n}`).join('')}`);

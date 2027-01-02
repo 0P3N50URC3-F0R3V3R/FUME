@@ -30,6 +30,7 @@ public sealed class ConsoleSession(Func<string, object?, Task<JsonNode>> call, F
         "  ping <player|ip>    - 4 ICMP echoes",
         "  netdiag             - addresses, server, LAN discovery",
         "  remote <command>    - run a server command (admin), try: remote help",
+        "  storage [add <path>|remove <id>|check] - depot locations of the server (admin)",
         "  version             - show client version",
         "  clear               - clear console",
     ];
@@ -350,6 +351,7 @@ public sealed class ConsoleSession(Func<string, object?, Task<JsonNode>> call, F
                     else Write("Save failed: " + (j["error"]?.ToString() ?? "unknown error"), "error");
                     return;
                 }
+                case "storage": await Remote(cmd.Trim()); return;
                 case "remote":
                     if (rest == "") { Write("Usage: remote <command>  (try: remote help)", "warn"); return; }
                     await Remote(rest);

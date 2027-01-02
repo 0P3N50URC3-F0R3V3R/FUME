@@ -349,17 +349,19 @@ public static class DepotFiles
 
 public sealed record ChunkInfo(string File, long Size, int Zstd, long? Length);
 
-public sealed class Depots
+public sealed class Depots(Storage storage)
 {
-    public readonly string Dir;
-    public Depots(string dir) { Dir = dir; }
-
-    public string Path(params string[] parts)
+    public static string PathIn(string root, params string[] parts)
     {
-        var p = System.IO.Path.GetFullPath(System.IO.Path.Combine([Dir, .. parts]));
-        if (p != Dir && !p.StartsWith(Dir + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Path escapes depots dir");
+        // Both sides expanded: GetFullPath turns a short name (USER~1) in the root into the long one.
+        var full = System.IO.Path.GetFullPath(root);
+        var p = System.IO.Path.GetFullPath(System.IO.Path.Combine([full, .. parts]));
+        if (p != full && !p.StartsWith(full + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Path escapes depots dir");
         return p;
     }
+
+    // The first part is the App ID: each game is in its own location.
+    public string Path(params string[] parts) => PathIn(storage.RootOf(parts[0]), parts);
 }
 
 public static class Builds
@@ -448,10 +450,10 @@ public static class Builds
     }
 
     static string ChunkName(string hash, int zstd) => $"{hash}.{(zstd == 1 ? 'z' : 'r')}";
-    static string ChunkFile(Depots d, string appid, string hash, int zstd) => d.Path(appid, "chunks", hash[..2], ChunkName(hash, zstd));
-    static string LengthFile(Depots d, string appid, string hash) => d.Path(appid, "chunks", hash[..2], $"{hash}.n");
-    static string ListFile(Depots d, string appid, string build) => d.Path(appid, $"build.{build}.json");
-    public static string MetaFile(Depots d, string appid) => d.Path(appid, $"depot.{appid}.json");
+    static string ChunkFile(string depotRoot, string appid, string hash, int zstd) => Depots.PathIn(depotRoot, appid, "chunks", hash[..2], ChunkName(hash, zstd));
+    static string LengthFile(string depotRoot, string appid, string hash) => Depots.PathIn(depotRoot, appid, "chunks", hash[..2], $"{hash}.n");
+    static string ListFile(string depotRoot, string appid, string build) => Depots.PathIn(depotRoot, appid, $"build.{build}.json");
+    public static string MetaFile(string depotRoot, string appid) => Depots.PathIn(depotRoot, appid, $"depot.{appid}.json");
 
     static long? RecordedLength(string file)
     {
@@ -464,40 +466,50 @@ public static class Builds
         catch (DirectoryNotFoundException) { return null; }
     }
 
-    public static ChunkInfo? FindChunk(Depots d, string appid, string hash)
+    public static ChunkInfo? FindChunk(string depotRoot, string appid, string hash)
     {
         foreach (var zstd in new[] { 1, 0 })
         {
-            var file = ChunkFile(d, appid, hash, zstd);
+            var file = ChunkFile(depotRoot, appid, hash, zstd);
             var fi = new FileInfo(file);
             if (fi.Exists && fi.Length > 0)
-                return new ChunkInfo(file, fi.Length, zstd, zstd == 1 ? RecordedLength(LengthFile(d, appid, hash)) : fi.Length);
+                return new ChunkInfo(file, fi.Length, zstd, zstd == 1 ? RecordedLength(LengthFile(depotRoot, appid, hash)) : fi.Length);
         }
         return null;
     }
 
-    public static byte[]? ReadBuild(Depots d, string appid, string build)
+    public static byte[]? ReadBuild(string depotRoot, string appid, string build)
     {
-        try { return File.ReadAllBytes(ListFile(d, appid, build)); }
+        try { return File.ReadAllBytes(ListFile(depotRoot, appid, build)); }
         catch (FileNotFoundException) { return null; }
         catch (DirectoryNotFoundException) { return null; }
     }
 
-    public static FileStream? OpenChunk(Depots d, string appid, string hash, out long length)
+    public static FileStream? OpenChunk(string depotRoot, string appid, string hash, out long length)
     {
         length = 0;
-        var found = FindChunk(d, appid, hash);
+        var found = FindChunk(depotRoot, appid, hash);
         if (found == null) return null;
         try
         {
             length = found.Size;
             return new FileStream(found.File, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 81920, true);
         }
-        catch (FileNotFoundException) { return null; }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return null; }
     }
 
-    public static string WriteTemp(string target, byte[] data)
+    // File.Delete refuses a read-only file, and a backup may come back with the attribute set.
+    public static void Delete(string file)
     {
+        var f = new FileInfo(file);
+        if (f is { Exists: true, IsReadOnly: true }) f.IsReadOnly = false;
+        try { f.Delete(); } catch (DirectoryNotFoundException) { }
+    }
+
+    // `there` throws when the game's drive is gone: making its folders anew would put them on the drive below it.
+    public static string WriteTemp(string target, byte[] data, Action there)
+    {
+        there();
         var temp = $"{target}.{Util.RandHex(6)}.tmp";
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(target)!);
         try { File.WriteAllBytes(temp, data); }
@@ -507,7 +519,7 @@ public static class Builds
 
     static void Discard(string file)
     {
-        try { File.Delete(file); } catch (Exception e) when (e is not FileNotFoundException) { Log.Error($"Could not delete {file} {e.Message}"); }
+        try { Delete(file); } catch (Exception e) when (e is not FileNotFoundException) { Log.Error($"Could not delete {file} {e.Message}"); }
     }
 
     static string[] Entries(string dir)
@@ -519,7 +531,7 @@ public static class Builds
 
     public sealed record CheckResult(Dictionary<string, ChunkInfo?> Used, HashSet<string> Missing, string? Uneven, long InstallSize, long FileSize);
 
-    public static CheckResult CheckList(Depots d, string appid, JsonElement list)
+    public static CheckResult CheckList(string depotRoot, string appid, JsonElement list)
     {
         var used = new Dictionary<string, ChunkInfo?>();
         var missing = new HashSet<string>();
@@ -534,7 +546,7 @@ public static class Builds
             {
                 var a = c.EnumerateArray().ToArray();
                 var hash = a[0].GetString()!; var stored = J.AsLong(a[1]); var zstd = (int)J.AsLong(a[2]);
-                if (!used.ContainsKey(hash)) used[hash] = FindChunk(d, appid, hash);
+                if (!used.ContainsKey(hash)) used[hash] = FindChunk(depotRoot, appid, hash);
                 var found = used[hash];
                 if (found == null || found.Size != stored || found.Zstd != zstd || found.Length == null) missing.Add(hash);
                 else if (found.Length != Math.Min(ChunkSize, size - (long)i * ChunkSize)) uneven = file.GetProperty("path").GetString();
@@ -545,12 +557,12 @@ public static class Builds
         return new CheckResult(used, missing, uneven, installSize, fileSize);
     }
 
-    public static (string? error, long installSize, long fileSize) VerifyBuild(Depots d, string appid, string build)
+    public static (string? error, long installSize, long fileSize) VerifyBuild(string depotRoot, string appid, string build)
     {
-        var fi = new FileInfo(ListFile(d, appid, build));
+        var fi = new FileInfo(ListFile(depotRoot, appid, build));
         if (!fi.Exists) return ("the file list is missing", 0, 0);
         if (fi.Length > MaxListBytes) return ("the file list is too large", 0, 0);
-        var data = ReadBuild(d, appid, build)!;
+        var data = ReadBuild(depotRoot, appid, build)!;
         if (Util.Sha256Hex(data) != build) return ("the file list does not match its name", 0, 0);
         JsonDocument doc;
         try { doc = JsonDocument.Parse(data); } catch { return ("the file list is not JSON", 0, 0); }
@@ -558,7 +570,7 @@ public static class Builds
         {
             var err = ListError(doc.RootElement);
             if (err != null) return ($"bad file list: {err}", 0, 0);
-            var r = CheckList(d, appid, doc.RootElement);
+            var r = CheckList(depotRoot, appid, doc.RootElement);
             if (r.Missing.Count > 0) return ($"{r.Missing.Count} chunk(s) are missing or have the wrong size", 0, 0);
             if (r.Uneven != null) return ($"chunk sizes do not add up: {r.Uneven}", 0, 0);
             return (null, r.InstallSize, r.FileSize);
@@ -567,17 +579,17 @@ public static class Builds
 
     sealed record Keep(HashSet<string> Chunks, HashSet<string> Lists);
 
-    static Keep? SharedFolder(Db db, Depots d, string appid)
+    static Keep? SharedFolder(Db db, string depotRoot, string appid)
     {
         var keep = new Keep([], []);
         foreach (var other in db.All("SELECT appid, build_id FROM depots WHERE appid=? COLLATE NOCASE AND appid!=?", appid, appid))
         {
             var bid = other.SN("build_id");
             if (string.IsNullOrEmpty(bid)) continue;
-            keep.Lists.Add(System.IO.Path.GetFileName(ListFile(d, other.S("appid"), bid)));
+            keep.Lists.Add(System.IO.Path.GetFileName(ListFile(depotRoot, other.S("appid"), bid)));
             try
             {
-                using var doc = JsonDocument.Parse(ReadBuild(d, other.S("appid"), bid)!);
+                using var doc = JsonDocument.Parse(ReadBuild(depotRoot, other.S("appid"), bid)!);
                 foreach (var file in doc.RootElement.GetProperty("files").EnumerateArray())
                     foreach (var c in file.GetProperty("chunks").EnumerateArray())
                     {
@@ -596,12 +608,12 @@ public static class Builds
         return keep;
     }
 
-    static void DropUnused(Depots d, string appid, string build, Dictionary<string, ChunkInfo?> used, Keep? shared)
+    static void DropUnused(string depotRoot, string appid, string build, Dictionary<string, ChunkInfo?> used, Keep? shared)
     {
         if (shared == null) return;
-        var current = System.IO.Path.GetFileName(ListFile(d, appid, build));
-        foreach (var name in Entries(d.Path(appid)))
-            if (name != current && OldList.IsMatch(name) && !shared.Lists.Contains(name)) Discard(d.Path(appid, name));
+        var current = System.IO.Path.GetFileName(ListFile(depotRoot, appid, build));
+        foreach (var name in Entries(Depots.PathIn(depotRoot, appid)))
+            if (name != current && OldList.IsMatch(name) && !shared.Lists.Contains(name)) Discard(Depots.PathIn(depotRoot, appid, name));
         var keep = new HashSet<string>(shared.Chunks);
         foreach (var (hash, info) in used)
         {
@@ -609,50 +621,66 @@ public static class Builds
             keep.Add(ChunkName(hash, info.Zstd));
             if (info.Zstd == 1) keep.Add($"{hash}.n");
         }
-        var root = d.Path(appid, "chunks");
+        var root = Depots.PathIn(depotRoot, appid, "chunks");
         foreach (var sub in Entries(root))
             foreach (var name in Entries(System.IO.Path.Combine(root, sub)))
                 if (!keep.Contains(name)) Discard(System.IO.Path.Combine(root, sub, name));
     }
 
-    public static async Task RemoveDepotFiles(Db db, Depots d, string appid)
+    public static async Task RemoveDepotFiles(Db db, string depotRoot, string appid)
     {
         if (db.Any("SELECT 1 FROM depots WHERE appid=? COLLATE NOCASE AND appid!=?", appid, appid))
         {
-            DropUnused(d, appid, "", new(), SharedFolder(db, d, appid));
+            DropUnused(depotRoot, appid, "", new(), SharedFolder(db, depotRoot, appid));
             return;
         }
-        var dir = d.Path(appid);
-        var aside = d.Path($"{Trash}{appid}-{Util.RandHex(6)}");
+        var dir = Depots.PathIn(depotRoot, appid);
+        var aside = Depots.PathIn(depotRoot, $"{Trash}{appid}-{Util.RandHex(6)}");
         try { Directory.Move(dir, aside); }
         catch (DirectoryNotFoundException) { return; }
         catch (IOException)
         {
-            await Task.Run(() => RmDir(dir, retry: true));
+            await Task.Run(() => RmDir(dir));
             return;
         }
         _ = Task.Run(() => EmptyTrash(aside));
     }
 
-    static void RmDir(string dir, bool retry)
+    static void RmDir(string dir)
     {
         for (int i = 0; ; i++)
         {
-            try { if (Directory.Exists(dir)) Directory.Delete(dir, true); return; }
-            catch when (retry && i < 3) { Thread.Sleep(100 * (i + 1)); }
+            try
+            {
+                if (!Directory.Exists(dir)) return;
+                if (i > 0) ClearReadOnly(dir);
+                Directory.Delete(dir, true);
+                return;
+            }
+            catch when (i < 3) { Thread.Sleep(100 * (i + 1)); }
         }
+    }
+
+    // Links are left alone: what they point to is not being deleted.
+    static void ClearReadOnly(string dir)
+    {
+        var top = new DirectoryInfo(dir);
+        var inside = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
+        var entries = top.Attributes.HasFlag(FileAttributes.ReparsePoint) ? [] : top.EnumerateFileSystemInfos("*", inside);
+        foreach (var entry in entries.Prepend(top))
+            if (entry.Attributes.HasFlag(FileAttributes.ReadOnly)) entry.Attributes &= ~FileAttributes.ReadOnly;
     }
 
     static void EmptyTrash(string dir)
     {
-        try { RmDir(dir, true); }
+        try { RmDir(dir); }
         catch (Exception e) { Log.Error($"Could not delete {dir} ({e.GetType().Name}); it is tried again at the next start"); }
     }
 
-    public static void SweepTrash(Depots d)
+    public static void SweepTrash(string depotRoot)
     {
-        foreach (var name in Entries(d.Dir))
-            if (name.StartsWith(Trash)) { var p = d.Path(name); _ = Task.Run(() => EmptyTrash(p)); }
+        foreach (var name in Entries(depotRoot))
+            if (name.StartsWith(Trash)) { var p = Depots.PathIn(depotRoot, name); _ = Task.Run(() => EmptyTrash(p)); }
     }
 
     public static byte[] Decompress(byte[] data, int maxLength)
@@ -670,16 +698,16 @@ public static class Builds
         return outp.ToArray();
     }
 
-    public static string ChunkPathFor(Depots d, string appid, string hash, bool zstd) => ChunkFile(d, appid, hash, zstd ? 1 : 0);
-    public static string LengthPathFor(Depots d, string appid, string hash) => LengthFile(d, appid, hash);
-    public static string ListPathFor(Depots d, string appid, string build) => ListFile(d, appid, build);
-    public static void DropUnusedPublic(Db db, Depots d, string appid, string build, Dictionary<string, ChunkInfo?> used) =>
-        DropUnused(d, appid, build, used, SharedFolder(db, d, appid));
+    public static string ChunkPathFor(string depotRoot, string appid, string hash, bool zstd) => ChunkFile(depotRoot, appid, hash, zstd ? 1 : 0);
+    public static string LengthPathFor(string depotRoot, string appid, string hash) => LengthFile(depotRoot, appid, hash);
+    public static string ListPathFor(string depotRoot, string appid, string build) => ListFile(depotRoot, appid, build);
+    public static void DropUnusedPublic(Db db, string depotRoot, string appid, string build, Dictionary<string, ChunkInfo?> used) =>
+        DropUnused(depotRoot, appid, build, used, SharedFolder(db, depotRoot, appid));
 }
 
 // ───────────────────────────── depot metadata ─────────────────────────────
 
-public sealed class DepotMeta(Db db, Depots depots)
+public sealed class DepotMeta(Db db, Storage storage)
 {
     const int Version = 1;
     const long MaxMetaBytes = 64L * 1024 * 1024;
@@ -706,38 +734,46 @@ public sealed class DepotMeta(Db db, Depots depots)
     sealed class Refuse(string m) : Exception(m);
     static void Check(bool ok, string reason) { if (!ok) throw new Refuse(reason); }
 
-    bool IsFile(params string[] parts) => File.Exists(depots.Path(parts));
+    // A game being imported has no row yet, so its readers take the root being scanned.
+    static bool IsFile(string root, params string[] parts) => File.Exists(Depots.PathIn(root, parts));
 
     public void Write(string appid)
     {
         try
         {
-            var row = db.One("SELECT * FROM depots WHERE appid=?", appid);
-            if (row == null || !Util.SafeAppid(appid)) return;
-            var game = new Dictionary<string, object?>();
-            foreach (var (k, v) in row) if (k != "id") game[k] = v;
-            var images = db.All("SELECT type, filename FROM depot_images WHERE appid=? ORDER BY type", appid);
-            var files = DepotFiles.List(db, appid);
-            var target = Builds.MetaFile(depots, appid);
-            var json = JsonSerializer.Serialize(new Dictionary<string, object?> { ["v"] = Version, ["game"] = game, ["images"] = images, ["files"] = files }, J.Pretty);
-            var temp = Builds.WriteTemp(target, Encoding.UTF8.GetBytes(json));
-            try { File.Move(temp, target, true); }
-            catch { try { File.Delete(temp); } catch { } throw; }
+            // One step: after a delete the game would count as one of the main folder.
+            lock (db.Gate)
+            {
+                var row = db.One("SELECT * FROM depots WHERE appid=?", appid);
+                if (row == null || !Util.SafeAppid(appid)) return;
+                var game = new Dictionary<string, object?>();
+                foreach (var (k, v) in row) if (k is not ("id" or "location_id")) game[k] = v;
+                var images = db.All("SELECT type, filename FROM depot_images WHERE appid=? ORDER BY type", appid);
+                var files = DepotFiles.List(db, appid);
+                var root = storage.RootFor(row.SN("location_id") ?? Storage.MainId);
+                var target = Builds.MetaFile(root, appid);
+                var json = JsonSerializer.Serialize(new Dictionary<string, object?> { ["v"] = Version, ["game"] = game, ["images"] = images, ["files"] = files }, J.Pretty);
+                var temp = Builds.WriteTemp(target, Encoding.UTF8.GetBytes(json), () => storage.RootOf(appid));
+                try { File.Move(temp, target, true); }
+                catch { try { File.Delete(temp); } catch { } throw; }
+            }
         }
         catch (Exception e) { Log.Warn($"Could not write the metadata file of {appid}: {e.Message}"); }
     }
 
-    public void WriteAll()
+    public void WriteAll(string? location = null)
     {
-        foreach (var r in db.All("SELECT appid FROM depots")) Write(r.S("appid"));
+        var offline = storage.UnavailableAppids().ToHashSet();
+        foreach (var r in db.All("SELECT appid, location_id FROM depots"))
+            if (!offline.Contains(r.S("appid")) && (location == null || r.SN("location_id") == location)) Write(r.S("appid"));
     }
 
-    JsonDocument ReadMeta(string folder)
+    static JsonDocument ReadMeta(string root, string folder)
     {
         var wanted = $"depot.{folder.ToLowerInvariant()}.json";
-        var name = Directory.GetFileSystemEntries(depots.Path(folder)).Select(Path.GetFileName).FirstOrDefault(n => n!.ToLowerInvariant() == wanted);
+        var name = Directory.GetFileSystemEntries(Depots.PathIn(root, folder)).Select(Path.GetFileName).FirstOrDefault(n => n!.ToLowerInvariant() == wanted);
         Check(name != null, $"no depot.{folder}.json");
-        var file = depots.Path(folder, name!);
+        var file = Depots.PathIn(root, folder, name!);
         Check(new FileInfo(file).Length <= MaxMetaBytes, $"{name} is too large");
         JsonDocument doc;
         try { doc = JsonDocument.Parse(File.ReadAllBytes(file)); }
@@ -784,7 +820,7 @@ public sealed class DepotMeta(Db db, Depots depots)
         return row;
     }
 
-    List<(string type, string filename)> ReadImages(string folder, JsonElement list, List<string> notes)
+    List<(string type, string filename)> ReadImages(string root, string folder, JsonElement list, List<string> notes)
     {
         var types = new HashSet<string>();
         var result = new List<(string, string)>();
@@ -793,7 +829,7 @@ public sealed class DepotMeta(Db db, Depots depots)
             var type = J.AsString(J.Get(image, "type")); var filename = J.AsString(J.Get(image, "filename"));
             Check(image.ValueKind == JsonValueKind.Object && Util.SafeImageType(type) && Util.SafeImageName(filename) && !types.Contains(type!), "bad image entry");
             types.Add(type!);
-            if (IsFile(folder, "images", filename!)) result.Add((type!, filename!));
+            if (IsFile(root, folder, "images", filename!)) result.Add((type!, filename!));
             else notes.Add($"the image {filename} is missing");
         }
         return result;
@@ -818,19 +854,19 @@ public sealed class DepotMeta(Db db, Depots depots)
         return result;
     }
 
-    void DropIncomplete(string folder, Dictionary<string, object?> row, List<string> notes)
+    void DropIncomplete(string root, string folder, Dictionary<string, object?> row, List<string> notes)
     {
         if (row.TryGetValue("rar_filename", out var rf) && rf is string { Length: > 0 } archive)
         {
             Check(Path.GetFileName(archive) == archive && archive.IndexOfAny(['\\', '/', ':', '\0']) < 0, "bad archive file name");
-            if (!IsFile(folder, archive))
+            if (!IsFile(root, folder, archive))
             {
                 row["rar_filename"] = ""; row["sha256"] = null; row["file_size"] = 0L; row["is_active"] = 0L;
                 notes.Add($"the archive {archive} is missing: imported hidden");
             }
         }
         if (!row.TryGetValue("build_id", out var bid) || bid is not string { Length: > 0 } build) return;
-        var (error, installSize, fileSize) = Builds.VerifyBuild(depots, folder, build);
+        var (error, installSize, fileSize) = Builds.VerifyBuild(root, folder, build);
         if (error != null)
         {
             row["build_id"] = null; row["install_size"] = 0L; row["file_size"] = 0L; row["is_active"] = 0L;
@@ -842,18 +878,28 @@ public sealed class DepotMeta(Db db, Depots depots)
     public sealed record Imported(string appid, string name, List<string> notes);
     public sealed record Skipped(string folder, string reason);
 
-    Imported ImportOne(string folder)
+    static string Code(Exception e) => e switch
     {
-        using var meta = ReadMeta(folder);
+        UnauthorizedAccessException => "EACCES",
+        FileNotFoundException or DirectoryNotFoundException => "ENOENT",
+        _ => "EIO",
+    };
+
+    Imported ImportOne(string root, string folder, string location)
+    {
+        using var meta = ReadMeta(root, folder);
         var notes = new List<string>();
         var row = ReadGame(folder, meta.RootElement.GetProperty("game"), notes);
-        var images = ReadImages(folder, meta.RootElement.GetProperty("images"), notes);
+        var images = ReadImages(root, folder, meta.RootElement.GetProperty("images"), notes);
         var files = ReadFiles(meta.RootElement.GetProperty("files"));
-        DropIncomplete(folder, row, notes);
+        DropIncomplete(root, folder, row, notes);
+        row["location_id"] = location == Storage.MainId ? null : location;
         var appid = (string)row["appid"]!;
         var cols = row.Keys.ToList();
         db.Tx(() =>
         {
+            // A drive that went away looks like missing files, which must not be recorded.
+            if (!storage.IsAvailable(location)) throw new StorageUnavailable();
             db.Run($"INSERT INTO depots ({string.Join(",", cols)}) VALUES ({string.Join(",", cols.Select(_ => "?"))})", cols.Select(c => row[c]).ToArray());
             db.Run("DELETE FROM depot_images WHERE appid=?", appid);
             db.Run("DELETE FROM depot_files WHERE appid=?", appid);
@@ -867,20 +913,30 @@ public sealed class DepotMeta(Db db, Depots depots)
     {
         var imported = new List<Imported>();
         var skipped = new List<Skipped>();
-        foreach (var path in Directory.GetDirectories(depots.Dir))
+        // A system error's message carries server paths.
+        void Skip(string folder, Exception e) => skipped.Add(new Skipped(folder, e is IOException or UnauthorizedAccessException ? $"cannot be read ({Code(e)})" : e.Message));
+        foreach (var (id, root) in storage.AvailableRoots())
         {
-            var folder = Path.GetFileName(path);
-            if (folder.StartsWith('.')) continue;
-            try
+            string[] folders;
+            try { folders = Directory.GetDirectories(root); }
+            catch (Exception e) { Skip(root, e); continue; }
+            foreach (var path in folders)
             {
-                Check(Util.SafeAppid(folder), "not a valid App ID");
-                if (db.Any("SELECT 1 FROM depots WHERE appid=? COLLATE NOCASE", folder)) continue;
-                imported.Add(ImportOne(folder));
+                var folder = Path.GetFileName(path);
+                // Dot names are what a delete moved aside.
+                if (folder.StartsWith('.')) continue;
+                try
+                {
+                    Check(Util.SafeAppid(folder), "not a valid App ID");
+                    if (db.Any("SELECT 1 FROM depots WHERE appid=? COLLATE NOCASE", folder))
+                    {
+                        Check(storage.LocationOf(folder) == id, "the game is in another depot location");
+                        continue;
+                    }
+                    imported.Add(ImportOne(root, folder, id));
+                }
+                catch (Exception e) { Skip(folder, e); }
             }
-            catch (Refuse e) { skipped.Add(new Skipped(folder, e.Message)); }
-            catch (IOException) { skipped.Add(new Skipped(folder, "cannot be read")); }
-            catch (UnauthorizedAccessException) { skipped.Add(new Skipped(folder, "cannot be read")); }
-            catch (Exception e) { skipped.Add(new Skipped(folder, e.Message)); }
         }
         foreach (var g in imported) Log.Info($"Game imported: {g.appid} {J.Str(g.name)}{string.Concat(g.notes.Select(n => "; " + n))}");
         foreach (var s in skipped) Log.Warn($"Not imported: {s.folder}: {s.reason}");

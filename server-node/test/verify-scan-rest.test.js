@@ -11,7 +11,7 @@ const { openDb } = require('../tools/lib/db');
 const { buildMeta } = require('../tools/lib/meta');
 const { scanFolders, scanResult, plainName } = require('../tools/lib/scan');
 const { adminHeaders } = require('./helpers/admin');
-const { startServer, makeGame, rewriteMeta, flipByte, runTool } = require('./helpers/depots');
+const { mainOnly, startServer, makeGame, rewriteMeta, flipByte, runTool } = require('./helpers/depots');
 
 const APPID = '2020860';
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
@@ -501,13 +501,14 @@ test('scanFolders skips the folders of rows in any case, dot names, files and li
         for (const name of ['Game_One', 'ghost', '.trash-x-0123456789ab', 'Other']) fs.mkdirSync(path.join(depots, name), { recursive: true });
         put(path.join(depots, 'file.txt'));
         try { fs.symlinkSync(path.join(depots, 'Other'), path.join(depots, 'link'), 'junction'); } catch {}
-        const ctx = { dataDir: root };
+        const ctx = { locations: mainOnly(root) };
+        const [main] = ctx.locations.roots;
         const games = [{ appid: 'game_one' }, { appid: 'OTHER' }];
-        const found = scanFolders(ctx, games, fs.readdirSync(depots));
+        const found = scanFolders(ctx, games, fs.readdirSync(depots), main);
         assert.deepStrictEqual(found.map((f) => f.appid), ['ghost']);
         assert.deepStrictEqual(found.map((f) => [f.code, f.fix, f.hides]), [['folder-no-row', 'none', false]]);
-        assert.deepStrictEqual(scanFolders(ctx, games, ['gone']), []);
-        assert.deepStrictEqual(scanFolders(ctx, games, []), []);
+        assert.deepStrictEqual(scanFolders(ctx, games, ['gone'], main), []);
+        assert.deepStrictEqual(scanFolders(ctx, games, [], main), []);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -577,7 +578,7 @@ async function scanWithListings(t, { chunks = 0, images = 0 }) {
         return real.readdir(dir, ...rest);
     });
     t.mock.method(fsp, 'stat', async (file, ...rest) => (String(file).startsWith(sub + path.sep) ? { size: 1 } : real.stat(file, ...rest)));
-    const ctx = { dataDir: root, depotDir: (appid) => path.join(root, 'depots', appid), shared: new Set(), images: new Map() };
+    const ctx = { dataDir: root, locations: mainOnly(root), depotDir: (appid) => path.join(root, 'depots', appid), shared: new Set(), images: new Map() };
     const game = { appid: APPID, name: 'Many', is_active: 1, build_id: null, rar_filename: '', sha256: null, file_size: 0, install_size: 0 };
     return scanResult(ctx, game);
 }

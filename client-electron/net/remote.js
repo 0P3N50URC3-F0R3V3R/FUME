@@ -3,6 +3,7 @@
 const { settingGet } = require('../core/db');
 const { phpInt, logWarn } = require('../core/functions');
 const { emitPush } = require('../core/push');
+const { rememberUnavailable } = require('../core/unavailable');
 const { deleteOwnChatMessage } = require('../core/chat');
 const { isServerUrl, tidyUrl } = require('../core/serverurl');
 const { isServerId, pinnedId, pinServer, clearPin } = require('../core/serveridentity');
@@ -265,6 +266,7 @@ function createRemote({ db, push, fetchImpl, WebSocketImpl, intervals } = {}) {
     const data = await get('/api.php?action=depot_list');
     if (stopped || g !== gen) return;
     if (data && data.success) {
+      rememberUnavailable(db, data.unavailable);
       storeCache = data.games || data.depots || [];
       lastOnline = true;
       emit('remote_url', baseUrl);
@@ -295,6 +297,7 @@ function createRemote({ db, push, fetchImpl, WebSocketImpl, intervals } = {}) {
     }
     if (!m || typeof m !== 'object') return;
     if (m.type === 'store') {
+      rememberUnavailable(db, m.unavailable);
       storeCache = Array.isArray(m.data) ? m.data : [];
       emit('remote_url', baseUrl);
       emit('store', storeCache);
@@ -449,6 +452,7 @@ function createRemote({ db, push, fetchImpl, WebSocketImpl, intervals } = {}) {
     if (next === baseUrl) return;
     baseUrl = next;
     clearPin(db);
+    rememberUnavailable(db, []);
     restart();
   }
 

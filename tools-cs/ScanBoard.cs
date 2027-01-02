@@ -22,6 +22,8 @@ public sealed class BoardRow
     public bool Active { get; internal set; }
     public long Size { get; internal set; }
     public bool Stray { get; }
+    public string? Folder { get; internal set; }
+    public string Location { get; internal set; } = DepotLocation.Main;
     public Phase Phase { get; internal set; }
     internal List<FindingMsg> Findings { get; } = [];
 
@@ -38,6 +40,7 @@ public sealed class BoardRow
 
     string Verdict()
     {
+        if (Findings.Any(f => f.Code == "storage-unavailable")) return "unavailable";
         var bad = Findings.Where(f => ChunkCodes.Contains(f.Code)).Select(f => f.Hash ?? f.Path ?? f.Detail).Distinct().Count();
         if (bad > 0) return $"{bad} {(bad == 1 ? "chunk" : "chunks")} bad - {(Active ? "repair hides it" : "hidden")}";
         return Findings.Count > 0 ? "needs attention" : "OK";
@@ -91,6 +94,8 @@ public sealed class ScanBoard
             row.Kind = g.Kind;
             row.Active = g.Active;
             row.Size = g.Size;
+            row.Folder = g.Folder;
+            row.Location = g.Location;
             rows.Add(row);
             byAppid[row.Appid] = row;
         }
@@ -147,6 +152,7 @@ public sealed class ScanBoard
                 var owner = Row(finding.Appid);
                 var found = owner ?? Stray(finding.Appid, "");
                 found.Findings.Add(finding);
+                if (found.Stray) found.Folder ??= finding.Folder;
                 if (owner is null) Added?.Invoke(found);
                 break;
             case Done:

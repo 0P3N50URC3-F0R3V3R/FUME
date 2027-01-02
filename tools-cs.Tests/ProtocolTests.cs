@@ -61,6 +61,33 @@ public class ProtocolTests
     }
 
     [Fact]
+    public void Games_and_start_carry_the_depot_locations()
+    {
+        Assert.Equal(new Game("730", "Space Salvage", "chunks", true, 5, "E:\\FUME-depots\\730", "aabbccddeeff", false),
+            Protocol.Parse("""{"t":"game","appid":"730","name":"Space Salvage","kind":"chunks","active":true,"size":5,"folder":"E:\\FUME-depots\\730","location":"aabbccddeeff","available":false}"""));
+        Assert.Null(((Game)Protocol.Parse("""{"t":"game","appid":"..","name":"x","kind":"none","active":true,"size":0,"folder":null,"location":"main","available":true}""")!).Folder);
+        const string line = """{"t":"start","v":1,"tool":"verify","total":1,"locations":[{"id":"main","path":"C:\\data\\depots","available":true},{"id":"aabbccddeeff","path":"E:\\FUME-depots","available":false}]}""";
+        var start = Assert.IsType<Start>(Protocol.Parse(line));
+        Assert.Equal([new DepotLocation("main", "C:\\data\\depots", true), new DepotLocation("aabbccddeeff", "E:\\FUME-depots", false)], start.Locations);
+        Assert.Equal(start, Protocol.Parse(line));
+        Assert.NotEqual(start, start with { Locations = null });
+    }
+
+    [Theory]
+    [InlineData("C:\\data\\depots", "main")]
+    [InlineData("c:\\DATA\\depots\\new\\", "main")]
+    [InlineData("E:\\FUME-depots\\730\\out", "aabbccddeeff")]
+    [InlineData("E:\\FUME-depots\\..\\FUME-depots", "aabbccddeeff")]
+    [InlineData("E:\\FUME-depots2", null)]
+    [InlineData("E:\\", null)]
+    [InlineData("C:\\data", null)]
+    public void A_folder_inside_any_location_is_found_to_be(string folder, string? id)
+    {
+        DepotLocation[] locations = [new("main", "C:\\data\\depots", true), new("aabbccddeeff", "E:\\FUME-depots", false)];
+        Assert.Equal(id, DepotLocation.Holding(locations, folder)?.Id);
+    }
+
+    [Fact]
     public void Verify_and_extract_progress_differ_in_appid_and_bytes()
     {
         Assert.Equal(new Progress("730", 3, 5, 0), Protocol.Parse("""{"t":"progress","appid":"730","done":3,"total":5}"""));
@@ -99,6 +126,8 @@ public class ProtocolTests
         Assert.Contains(games, g => g.Active);
         Assert.Contains(games, g => !g.Active);
         Assert.Contains(games, g => g.Size > 0);
+        Assert.All(games, g => Assert.EndsWith($"\\data\\depots\\{g.Appid}", g.Folder));
+        Assert.Equal("main", Assert.Single(all.OfType<Start>().Single().Locations!).Id);
         Assert.Equal(new Done(0, null), all[^1]);
     }
 

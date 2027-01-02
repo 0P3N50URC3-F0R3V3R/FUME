@@ -54,6 +54,8 @@ data\depots\<appid>\
     quarantine\<UTC yyyymmdd-hhmmss>\...   files moved aside by the depot tools
 ```
 
+A game on another depot location has the same folder at `<location>\<appid>\`, and the location's `.trash-*` folders are beside it ([Depot locations](../README.md#depot-locations)).
+
 A zstd frame need not state its content length, so the length measured on upload is kept in the `.n` file. Temporary files end in `.tmp`. A `.trash-*` folder under `data\depots` is a deletion in progress and is removed at the next start. The `<appid>` is a Steam App ID, or `PREFIX_number` (`noid_1`, `GOG_123`) for games without one.
 
 `depot.<appid>.json` holds everything the database knows about the game (name, version, launch commands, install steps, save paths, edited files, image list and the current build), so copying a depot folder is a complete backup. A folder with such a file but no database row is imported at server start, by the console command `import` or by **Import depot folders** in the admin page; the import re-checks every chunk of the build and treats the file as untrusted.

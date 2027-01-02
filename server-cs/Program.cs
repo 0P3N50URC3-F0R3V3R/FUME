@@ -22,7 +22,7 @@ public static class Program
         var dataDir = Environment.GetEnvironmentVariable("DATA_DIR");
         if (string.IsNullOrEmpty(dataDir))
             dataDir = Path.Combine(Path.GetDirectoryName(Environment.ProcessPath) is { } d && !Path.GetFileNameWithoutExtension(Environment.ProcessPath)!.Equals("dotnet", StringComparison.OrdinalIgnoreCase) ? d : AppContext.BaseDirectory, "data");
-        dataDir = Path.GetFullPath(dataDir);
+        dataDir = Storage.FullPath(dataDir);
 
         try
         {
@@ -179,6 +179,10 @@ public sealed class Commands(FumeApp srv, Action stop)
   admin <name> [password]   make an account an admin; a password sets it, or creates the account
   delete <appid> [yes]      delete a game and its files
   import                    add the games whose depot folder was copied in
+  storage                   depot locations and their free space
+  storage add <path>        add a depot folder on another drive
+  storage remove <id>       forget an unused location
+  storage check             check the drives now
   say <message>             send a message to every connected client
   loglevel [level]          show or set: {string.Join(", ", Log.Levels)}
   stop                      shut the server down (remote: stop yes)".ReplaceLineEndings("\n");
@@ -296,6 +300,39 @@ public sealed class Commands(FumeApp srv, Action stop)
         return srv.MakeDepth(parts[0] == "all" ? null : parts[0], parts.Length == 2);
     }
 
+    static IEnumerable<string> ImportLines(List<DepotMeta.Imported> imported, List<DepotMeta.Skipped> skipped) =>
+        imported.Select(g => $"Imported {g.appid} ({g.name}){(g.notes.Count > 0 ? ": " + string.Join("; ", g.notes) : "")}")
+            .Concat(skipped.Select(s => $"Skipped {s.folder}: {s.reason}"));
+
+    string LocationTable() => Table(srv.Locations.List().Select(l => new[] { l.id, l.path, l.free is { } free ? $"{Util.FmtBytes(free)} free" : "-",
+        l.available ? "available" : "unavailable", $"{l.games} game{(l.games == 1 ? "" : "s")}" }).ToList());
+
+    Func<Dictionary<string, object?>, Storage.Location> Locator()
+    {
+        var locations = srv.Locations.List().ToDictionary(l => l.id);
+        return g => locations[srv.Locations.LocationOf((string)g["appid"]!)];
+    }
+
+    string StorageCommand(string rest)
+    {
+        var m = Regex.Match(rest, @"^(\S*)(?:\s+(.*))?$");
+        var word = m.Groups[1].Value; var arg = m.Groups[2].Value;
+        if (word.Length == 0) return LocationTable();
+        if (word == "add" && arg.Length > 0)
+        {
+            var (error, location, imported, skipped) = srv.AddLocation(arg);
+            return error ?? string.Join("\n", ImportLines(imported, skipped).Prepend($"Added {location!.path} ({location.id})."));
+        }
+        if (word == "remove" && arg.Length > 0)
+            return !srv.Locations.Exists(arg) ? $"No such location: {arg}" : srv.RemoveLocation(arg) ?? $"Removed {arg}.";
+        if (word == "check" && arg.Length == 0)
+        {
+            srv.CheckStorage();
+            return LocationTable();
+        }
+        return "Usage: storage [add <path> | remove <id> | check]";
+    }
+
     string? Pending(Row u, Action<object> a)
     {
         if (u.SN("status") != "pending") return $"{u.S("username")} is not pending.";
@@ -336,6 +373,7 @@ public sealed class Commands(FumeApp srv, Action stop)
             }
             case "news": return News(rest);
             case "update": return await Update(rest, source);
+            case "storage": return StorageCommand(rest);
             case "netdiag": return NetDiag(srv);
             case "list":
                 return rest is "games" or "users" or "players" ? await Dispatch(rest, null) : "Usage: list games|users|players";
@@ -357,11 +395,21 @@ public sealed class Commands(FumeApp srv, Action stop)
             case "depots":
             {
                 var rows = srv.AllDepots();
-                return rows.Count > 0 ? Table(rows.Select(g => new[] { $"{g["appid"]}", $"{g["kind"]}", $"{g["size_formatted"]}", State(g) }).ToList()) : "No games.";
+                var locate = Locator();
+                return rows.Count > 0 ? Table(rows.Select(g =>
+                {
+                    var at = locate(g);
+                    return new[] { $"{g["appid"]}", $"{g["kind"]}", $"{g["size_formatted"]}", at.path, State(g), at.available ? "" : "unavailable" };
+                }).ToList()) : "No games.";
             }
             case "info":
-                return OnGame("info", rest, g => Table([["App ID", $"{g["appid"]}"], ["Name", $"{g["name"]}"], ["Version", $"{g["version"]}"],
-                    ["Kind", $"{g["kind"]}"], ["Size", $"{g["size_formatted"]}"], ["State", State(g)]]));
+                return OnGame("info", rest, g =>
+                {
+                    var at = Locator()(g);
+                    return Table([["App ID", $"{g["appid"]}"], ["Name", $"{g["name"]}"], ["Version", $"{g["version"]}"],
+                        ["Kind", $"{g["kind"]}"], ["Size", $"{g["size_formatted"]}"], ["Location", at.path],
+                        ["State", at.available ? State(g) : $"{State(g)}, unavailable"]]);
+                });
             case "hide": return Visibility("hide", rest, false);
             case "show": return Visibility("show", rest, true);
             case "passwd":
@@ -410,14 +458,13 @@ public sealed class Commands(FumeApp srv, Action stop)
                 var game = db.One("SELECT name FROM depots WHERE appid=?", parts[0]);
                 if (game == null) return $"No such game: {parts[0]}";
                 if (parts.Length < 2 || parts[1] != "yes") return $"This deletes {game.S("name")} and its files. To confirm: delete {parts[0]} yes";
-                return await srv.DeleteDepot(parts[0]) ?? $"Deleted {game.S("name")}.";
+                try { return await srv.DeleteDepot(parts[0]) ?? $"Deleted {game.S("name")}."; }
+                catch (StorageUnavailable e) { return e.Message; }
             }
             case "import":
             {
                 var (imported, skipped) = srv.ImportDepots();
-                var lines = imported.Select(g => $"Imported {g.appid} ({g.name}){(g.notes.Count > 0 ? ": " + string.Join("; ", g.notes) : "")}")
-                    .Concat(skipped.Select(s => $"Skipped {s.folder}: {s.reason}"));
-                var text = string.Join("\n", lines);
+                var text = string.Join("\n", ImportLines(imported, skipped));
                 return text.Length > 0 ? text : "Nothing to import.";
             }
             case "say":
@@ -487,6 +534,8 @@ public sealed class FumeApp
 
     readonly Config config;
     readonly LiveSettings settings = new();
+    readonly Storage storage;
+    public Storage Locations => storage;
     readonly Depots depots;
     readonly string attachmentsDir;
     readonly UserSaves saves;
@@ -496,6 +545,7 @@ public sealed class FumeApp
     readonly WebApplication web;
     readonly ConcurrentDictionary<WebSocket, SemaphoreSlim> sockets = new();
     readonly Timer sessionSweep;
+    Task storageWatch = Task.CompletedTask;
     UdpClient? udp;
     readonly CancellationTokenSource cts = new();
 
@@ -510,11 +560,9 @@ public sealed class FumeApp
     {
         DataDir = dataDir;
         config = cfg;
-        depots = new Depots(Path.Combine(dataDir, "depots"));
         attachmentsDir = Path.Combine(dataDir, "attachments");
-        Directory.CreateDirectory(depots.Dir);
+        Directory.CreateDirectory(Path.Combine(dataDir, "depots"));
         Directory.CreateDirectory(attachmentsDir);
-        Builds.SweepTrash(depots);
 
         var file = Path.Combine(dataDir, "fume.db");
         bool fresh = !File.Exists(file);
@@ -525,6 +573,10 @@ public sealed class FumeApp
         fresh = Db.One("SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('users','depots')") == null;
         Db.InitSchema(Db);
         Db.RunMigrations(Db, fresh);
+
+        storage = new Storage(Db, dataDir);
+        depots = new Depots(storage);
+        foreach (var location in storage.AvailableRoots()) Builds.SweepTrash(location.Path);
 
         settings.Registration = cfg.Registration;
         settings.LanChat = cfg.LanChat;
@@ -537,7 +589,7 @@ public sealed class FumeApp
             Db.Run("INSERT INTO news (title, body, created_at) VALUES (?,?,?)", "Welcome to FUME",
                 "FUME LAN gaming platform. Admins add games from the Server page of the FUME client.", Util.Now());
 
-        depotMeta = new DepotMeta(Db, depots);
+        depotMeta = new DepotMeta(Db, storage);
         depotMeta.WriteAll();
         ImportDepots();
 
@@ -709,8 +761,15 @@ public sealed class FumeApp
         return o;
     }
 
-    List<Dictionary<string, object?>> ActiveDepots(bool nocase = false) =>
-        Db.All(nocase ? "SELECT * FROM depots WHERE is_active=1 ORDER BY name COLLATE NOCASE" : "SELECT * FROM depots WHERE is_active=1 ORDER BY name").Select(DepotRow).ToList();
+    // Games on a missing drive are left out and listed, so clients can hide what they have not installed.
+    (List<Dictionary<string, object?>> Games, List<string> Unavailable) StoreList(bool nocase = false)
+    {
+        var unavailable = storage.UnavailableAppids();
+        var off = unavailable.ToHashSet();
+        var games = Db.All(nocase ? "SELECT * FROM depots WHERE is_active=1 ORDER BY name COLLATE NOCASE" : "SELECT * FROM depots WHERE is_active=1 ORDER BY name")
+            .Where(d => !off.Contains(d.S("appid"))).Select(DepotRow).ToList();
+        return (games, unavailable);
+    }
 
     public List<Dictionary<string, object?>> AllDepots() =>
         Db.All("SELECT * FROM depots ORDER BY name COLLATE NOCASE").Select(DepotRow).ToList();
@@ -737,8 +796,15 @@ public sealed class FumeApp
         foreach (var g in games)
         {
             var id = g.S("appid");
+            string root;
+            try { root = storage.RootOf(id); }
+            catch (StorageUnavailable e)
+            {
+                if (appid != null) return $"{g.S("name")}: {e.Message}.";
+                continue;
+            }
             var row = ImageRow(id, "cover");
-            var cover = row == null ? null : depots.Path(id, "images", System.IO.Path.GetFileName(row.S("filename")));
+            var cover = row == null ? null : Depots.PathIn(root, id, "images", System.IO.Path.GetFileName(row.S("filename")));
             if (cover == null || !File.Exists(cover))
             {
                 if (appid != null) return $"{g.S("name")} has no cover.";
@@ -747,28 +813,33 @@ public sealed class FumeApp
             {
                 if (appid != null) return $"{g.S("name")} already has a depth picture. To redo it: depth {appid} force";
             }
-            else jobs.Add(new DepthGame(id, g.S("name"), System.IO.Path.GetFullPath(cover), System.IO.Path.GetFullPath(depots.Path(id, "images", temp)), force));
+            else jobs.Add(new DepthGame(id, g.S("name"), cover, Depots.PathIn(root, id, "images", temp), force));
         }
         return jobs.Count > 0 ? Depth.Start(jobs) : "Nothing to do.";
     }
 
     bool StoreDepth(DepthGame job)
     {
-        if (!Db.Any("SELECT 1 FROM depots WHERE appid=?", job.AppId)) return false;
-        var old = ImageRow(job.AppId, "depth");
-        if (old != null && !job.Force) return false;
-        File.Move(job.Out, depots.Path(job.AppId, "images", "depth.png"), true);
-        if (old != null && old.S("filename") != "depth.png") File.Delete(depots.Path(job.AppId, "images", System.IO.Path.GetFileName(old.S("filename"))));
-        Db.Run("INSERT OR REPLACE INTO depot_images (appid,type,filename) VALUES (?,?,?)", job.AppId, "depth", "depth.png");
+        lock (Db.Gate)
+        {
+            if (!Db.Any("SELECT 1 FROM depots WHERE appid=?", job.AppId)) return false;
+            var old = ImageRow(job.AppId, "depth");
+            if (old != null && !job.Force) return false;
+            var root = storage.RootOf(job.AppId);
+            File.Move(job.Out, Depots.PathIn(root, job.AppId, "images", "depth.png"), true);
+            if (old != null && old.S("filename") != "depth.png") Builds.Delete(Depots.PathIn(root, job.AppId, "images", System.IO.Path.GetFileName(old.S("filename"))));
+            Db.Run("INSERT OR REPLACE INTO depot_images (appid,type,filename) VALUES (?,?,?)", job.AppId, "depth", "depth.png");
+        }
         depotMeta.Write(job.AppId);
         return true;
     }
 
     // ── websocket ──
 
-    static byte[] Msg(string type, object? data, bool ts = true)
+    static byte[] Msg(string type, object? data, bool ts = true, List<string>? unavailable = null)
     {
         var d = new Dictionary<string, object?> { ["type"] = type, ["data"] = data };
+        if (unavailable != null) d["unavailable"] = unavailable;
         if (ts) d["ts"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         return Encoding.UTF8.GetBytes(J.Str(d));
     }
@@ -793,7 +864,16 @@ public sealed class FumeApp
         return n;
     }
     void WsBroadcast(string type, object? data) => Send(Msg(type, data));
-    void PushStoreUpdate() => WsBroadcast("store", ActiveDepots());
+
+    // Requests and the storage check push at the same time: a list read earlier must not be sent later.
+    // Taken before the database lock, never inside it.
+    readonly object pushing = new();
+    byte[] StoreMsg()
+    {
+        var (games, unavailable) = StoreList();
+        return Msg("store", games, unavailable: unavailable);
+    }
+    void PushStoreUpdate() { lock (pushing) Send(StoreMsg()); }
     public void PushNews() => WsBroadcast("news", PublishedNews());
     List<Row> PublishedNews() => Db.All("SELECT * FROM news WHERE is_published=1 ORDER BY created_at DESC LIMIT 20");
 
@@ -836,7 +916,9 @@ public sealed class FumeApp
         {
             try
             {
-                await SendTo(ws, Msg("store", ActiveDepots()));
+                Task greeting;
+                lock (pushing) greeting = SendTo(ws, StoreMsg());
+                await greeting;
                 await SendTo(ws, Msg("news", PublishedNews()));
             }
             catch (Exception e) { Log.Error($"WebSocket greeting failed: {e}"); }
@@ -870,25 +952,105 @@ public sealed class FumeApp
 
     public async Task<string?> DeleteDepot(string appid)
     {
-        try { File.Delete(Builds.MetaFile(depots, appid)); } catch { }
-        Db.Tx(() =>
+        string location, root;
+        // One step, so that no change can write the metadata file again before the row is gone.
+        lock (Db.Gate)
         {
-            foreach (var t in new[] { "depot_images", "depot_files", "depots" }) Db.Run($"DELETE FROM {t} WHERE appid=?", appid);
-        });
+            // Another delete may have been first, and without the row the game would count as one of the main folder.
+            if (DepotOf(appid) == null) throw new HttpError(404, "Game not found");
+            location = storage.LocationOf(appid);
+            root = storage.RootFor(location);
+            // First, so that whatever else fails, an import cannot bring the game back.
+            Builds.Delete(Builds.MetaFile(root, appid));
+            Db.Tx(() =>
+            {
+                foreach (var t in new[] { "depot_images", "depot_files", "depots" }) Db.Run($"DELETE FROM {t} WHERE appid=?", appid);
+            });
+        }
         Log.Info($"Game deleted: {appid}");
         PushStoreUpdate();
-        try { await Builds.RemoveDepotFiles(Db, depots, appid); }
-        catch (Exception e)
+        string LeftBehind(string reason)
         {
-            var warning = $"The game is removed, but its files could not be deleted ({e.GetType().Name}). Delete {depots.Path(appid)} by hand.";
+            var warning = $"The game is removed, but its files could not be deleted ({reason}). Delete {Path.Join(root, appid)} by hand.";
             Log.Error(warning);
             return warning;
         }
+        try
+        {
+            await Builds.RemoveDepotFiles(Db, root, appid);
+            // A drive that went away looks like files already deleted.
+            if (!storage.IsAvailable(location)) return LeftBehind(new StorageUnavailable().Message);
+        }
+        catch (Exception e) { return LeftBehind(e.GetType().Name); }
         finally
         {
             foreach (var other in Db.All("SELECT appid FROM depots WHERE appid=? COLLATE NOCASE", appid)) depotMeta.Write(other.S("appid"));
         }
         return null;
+    }
+
+    // ── depot locations ──
+
+    // One check at a time; never entered while the database lock is held.
+    readonly object storageCheck = new();
+
+    public void CheckStorage()
+    {
+        lock (storageCheck)
+        {
+            var (gone, back) = storage.Check();
+            foreach (var (id, root) in back.Count > 0 ? storage.AvailableRoots() : [])
+            {
+                if (!back.Contains(id)) continue;
+                Builds.SweepTrash(root);
+                depotMeta.WriteAll(id);
+            }
+            if (gone.Count > 0 || back.Count > 0) PushStoreUpdate();
+        }
+    }
+
+    public (string? error, Storage.Location? location, List<DepotMeta.Imported> imported, List<DepotMeta.Skipped> skipped) AddLocation(string? path)
+    {
+        var (error, added) = storage.Add(path);
+        if (added == null) return (error, null, [], []);
+        // A repointed location is back: the same order as at start, backups written before the import.
+        CheckStorage();
+        // A repoint that no check saw leaves the new folder with the backups it was copied with.
+        depotMeta.WriteAll(added.id);
+        Log.Info($"Depot location set: {added.id} {J.Str(added.path)}");
+        var (imported, skipped) = ImportDepots();
+        return (null, storage.List().FirstOrDefault(l => l.id == added.id), imported, skipped);
+    }
+
+    public string? RemoveLocation(string id)
+    {
+        var known = storage.List().FirstOrDefault(l => l.id == id);
+        var error = storage.Remove(id);
+        if (error == null && known != null) Log.Info($"Depot location removed: {id} {J.Str(known.path)}");
+        return error;
+    }
+
+    async Task WatchStorage(TimeSpan every)
+    {
+        using var timer = new PeriodicTimer(every);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cts.Token))
+                try { CheckStorage(); } catch (Exception e) { Log.Error("Storage check failed:", e); }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    // A failed file call may only mean that the game's drive has just gone.
+    async Task OnGameFiles(HttpContext c, string appid, Func<Task> work)
+    {
+        try { await work(); }
+        catch (Exception e) when (e is IOException and not Microsoft.AspNetCore.Http.BadHttpRequestException or UnauthorizedAccessException
+            && !c.Response.HasStarted && Util.SafeAppid(appid))
+        {
+            storage.RootOf(appid);
+            throw;
+        }
     }
 
     // ── startup / shutdown ──
@@ -902,6 +1064,7 @@ public sealed class FumeApp
             foreach (var (ws, token) in socketTokens)
                 try { if (Users.SessionUserOf(token) == null) ws.Abort(); } catch { }
         }, null, beat, beat);
+        storageWatch = WatchStorage(TimeSpan.FromMilliseconds(int.TryParse(Environment.GetEnvironmentVariable("FUME_STORAGE_CHECK_MS"), out var check) && check > 0 ? check : 30_000));
         web.UseWebSockets(new WebSocketOptions { KeepAliveInterval = beat, KeepAliveTimeout = beat });
         web.Use(async (c, next) =>
         {
@@ -909,6 +1072,12 @@ public sealed class FumeApp
             var method = c.Request.Method; var url = c.Request.Path + c.Request.QueryString; var ip = Ip(c);
             try { await next(); }
             catch (HttpError e) when (!c.Response.HasStarted) { await Fail(c, e.Status, e.Message); }
+            catch (StorageUnavailable e) when (!c.Response.HasStarted)
+            {
+                // The headers may already describe the file that could not be sent.
+                c.Response.Clear();
+                await Reply(c, 503, new Dictionary<string, object?> { ["success"] = false, ["unavailable"] = true, ["error"] = e.Message });
+            }
             catch (Microsoft.AspNetCore.Http.BadHttpRequestException e) when (!c.Response.HasStarted) { await Fail(c, e.StatusCode, "Bad request"); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
@@ -983,6 +1152,7 @@ public sealed class FumeApp
         foreach (var ws in sockets.Keys) { try { ws.Abort(); } catch { } }
         sockets.Clear();
         try { await web.StopAsync(TimeSpan.FromSeconds(2)); } catch { }
+        await storageWatch;
         Db.Dispose();
     }
 
@@ -1004,27 +1174,27 @@ public sealed class FumeApp
             await HandleWs(c);
         });
 
-        web.MapGet("/data/depots/{appid}/images/{file}", async c =>
+        web.MapGet("/data/depots/{appid}/images/{file}", c => OnGameFiles(c, RV(c, "appid"), async () =>
         {
             if (!Trusted(c) && imageLimit.Take(Ip(c)) is var wait && wait != 0) { await TooMany(c, wait); return; }
             var appid = RV(c, "appid"); var file = RV(c, "file");
             if (!Util.SafeAppid(appid) || !Util.SafeImageName(file) || file.StartsWith('.')
                 || !Db.Any("SELECT 1 FROM depots WHERE appid=? AND is_active=1", appid)) { await NotFound(c); return; }
             var path = depots.Path(appid, "images", file);
-            if (!File.Exists(path)) { await NotFound(c); return; }
+            if (!File.Exists(path)) { storage.RootOf(appid); await NotFound(c); return; }
             foreach (var (k, v) in InertHeaders) c.Response.Headers[k] = v;
             c.Response.Headers["Access-Control-Allow-Origin"] = "*";
             c.Response.Headers.CacheControl = "public, max-age=300";
             Mime.TryGetContentType(path, out var ct);
             await Results.File(path, ct ?? "application/octet-stream", enableRangeProcessing: true, lastModified: File.GetLastWriteTimeUtc(path)).ExecuteAsync(c);
-        });
+        }));
         web.Map("/data/depots/{**rest}", async c => await NotFound(c));
         web.Map("/data/depots", async c => await NotFound(c));
 
-        Func<HttpContext, Task> api = async c => await HandleAction(c);
+        Func<HttpContext, Task> api = c => OnGameFiles(c, Q(c, "appid"), () => HandleAction(c));
         web.MapGet("/api.php", api.Invoke);
         web.MapPost("/api.php", api.Invoke);
-        web.MapGet("/api/{action}", async c => await HandleAction(c, RV(c, "action")));
+        web.MapGet("/api/{action}", c => OnGameFiles(c, Q(c, "appid"), () => HandleAction(c, RV(c, "action"))));
 
         MapSaves();
         MapProfiles();
@@ -1076,8 +1246,8 @@ public sealed class FumeApp
             case "store":
             case "depot_list":
             {
-                var depotsList = ActiveDepots(nocase: true);
-                await Reply(c, 200, new Dictionary<string, object?> { ["success"] = true, ["games"] = depotsList, ["depots"] = depotsList });
+                var (games, unavailable) = StoreList(nocase: true);
+                await Reply(c, 200, new Dictionary<string, object?> { ["success"] = true, ["games"] = games, ["depots"] = games, ["unavailable"] = unavailable });
                 return;
             }
 
@@ -1117,12 +1287,13 @@ public sealed class FumeApp
                 void Plain(int s, string m) { c.Response.StatusCode = s; c.Response.ContentType = "text/plain; charset=utf-8"; }
                 if (appid.Length == 0 || !Util.SafeAppid(appid)) { Plain(400, ""); await c.Response.WriteAsync("Invalid appid"); return; }
                 var d = Db.One("SELECT * FROM depots WHERE appid=? AND is_active=1", appid);
-                if (d == null || string.IsNullOrEmpty(d.SN("rar_filename"))) { Plain(404, ""); await c.Response.WriteAsync("Depot or file not found"); return; }
+                var root = d == null ? null : storage.RootOf(appid);
+                if (string.IsNullOrEmpty(d?.SN("rar_filename"))) { Plain(404, ""); await c.Response.WriteAsync("Depot or file not found"); return; }
                 string filePath;
-                try { filePath = depots.Path(appid, Path.GetFileName(d.S("rar_filename"))); }
+                try { filePath = Depots.PathIn(root!, appid, Path.GetFileName(d.S("rar_filename"))); }
                 catch { Plain(400, ""); await c.Response.WriteAsync("Invalid path"); return; }
                 var fi = new FileInfo(filePath);
-                if (!fi.Exists) { Plain(404, ""); await c.Response.WriteAsync("File not on disk"); return; }
+                if (!fi.Exists) { storage.RootOf(appid); Plain(404, ""); await c.Response.WriteAsync("File not on disk"); return; }
                 long total = fi.Length;
                 var h = c.Response.Headers;
                 h["Accept-Ranges"] = "bytes";
@@ -1141,7 +1312,12 @@ public sealed class FumeApp
                 }
                 c.Response.ContentLength = count;
                 archives[c] = 0;
-                try { await c.Response.SendFileAsync(filePath, start, count, c.RequestAborted); } catch { c.Abort(); }
+                try { await c.Response.SendFileAsync(filePath, start, count, c.RequestAborted); }
+                catch
+                {
+                    if (!c.Response.HasStarted) storage.RootOf(appid);
+                    c.Abort();
+                }
                 finally { archives.TryRemove(c, out _); }
                 return;
             }
@@ -1152,20 +1328,22 @@ public sealed class FumeApp
                 var appid = Q(c, "appid"); var hash = Q(c, "hash");
                 if (!Util.SafeAppid(appid) || (action == "chunk" && !Util.IsHash(hash))) { await Fail(c, 400, "Invalid appid or hash"); return; }
                 var d = Db.One("SELECT build_id FROM depots WHERE appid=? AND is_active=1", appid);
-                var build = d?.SN("build_id");
+                if (d == null) { await Fail(c, 404, "Not found"); return; }
+                var root = storage.RootOf(appid);
+                var build = d.SN("build_id");
                 if (string.IsNullOrEmpty(build)) { await Fail(c, 404, "Not found"); return; }
                 c.Response.Headers.CacheControl = "no-store";
                 if (action == "filelist")
                 {
-                    var data = Builds.ReadBuild(depots, appid, build);
-                    if (data == null) { await Fail(c, 404, "Not found"); return; }
+                    var data = Builds.ReadBuild(root, appid, build);
+                    if (data == null) { storage.RootOf(appid); await Fail(c, 404, "Not found"); return; }
                     c.Response.ContentType = "application/json";
                     c.Response.ContentLength = data.Length;
                     await c.Response.Body.WriteAsync(data);
                     return;
                 }
-                var fs = Builds.OpenChunk(depots, appid, hash, out var len);
-                if (fs == null) { await Fail(c, 404, "Not found"); return; }
+                var fs = Builds.OpenChunk(root, appid, hash, out var len);
+                if (fs == null) { storage.RootOf(appid); await Fail(c, 404, "Not found"); return; }
                 await using (fs)
                 {
                     c.Response.ContentType = "application/octet-stream";
@@ -1432,7 +1610,7 @@ public sealed class FumeApp
     sealed record Upload(string? FieldName, string? FileName, string? ContentType, string? TempPath, long Size, Dictionary<string, string> Fields, string? Error);
 
     // Streams the first file part to disk (never more than maxBytes); the text fields come with it.
-    static async Task<Upload> ReadMultipart(HttpContext c, string fileField, string dir, string suffix, long maxBytes, Func<string, string?> fileFilter)
+    static async Task<Upload> ReadMultipart(HttpContext c, string fileField, Func<string> dirOf, string suffix, long maxBytes, Func<string, string?> fileFilter)
     {
         var fields = new Dictionary<string, string>();
         string? ct = c.Request.ContentType;
@@ -1456,6 +1634,7 @@ public sealed class FumeApp
                 ftype = section.ContentType;
                 error = fileFilter(fname);
                 if (error != null) { await section.Body.CopyToAsync(Stream.Null); continue; }
+                var dir = dirOf();
                 Directory.CreateDirectory(dir);
                 temp = Path.Combine(dir, Util.RandHex(6) + suffix);
                 await using var fs = new FileStream(temp, FileMode.CreateNew, FileAccess.Write);
@@ -1482,7 +1661,7 @@ public sealed class FumeApp
     async Task Attachment(HttpContext c)
     {
         Upload up;
-        try { up = await ReadMultipart(c, "file", attachmentsDir, ".upload", 50L * 1024 * 1024, _ => null); }
+        try { up = await ReadMultipart(c, "file", () => attachmentsDir, ".upload", 50L * 1024 * 1024, _ => null); }
         catch (HttpError) { throw; }
         if (up.Error != null) { await Fail(c, 400, up.Error); return; }
         if (up.TempPath == null) { await Reply(c, 200, new Dictionary<string, object?> { ["success"] = false, ["error"] = "No file" }); return; }
@@ -1546,14 +1725,24 @@ public sealed class FumeApp
                 JsonElement? body = null;
                 if (limit > 0) body = await Body(c, limit);
                 if (!await Params(c)) return;
-                await h(c, body);
+                await OnGameFiles(c, RV(c, "appid"), () => h(c, body));
             };
             g.MapMethods(pattern, [method], d);
         }
         const int Json10 = 10 * 1024 * 1024;
 
         Route("GET", "/depots", Json10, async (c, b) =>
-            await Ok(c, new() { ["depots"] = Db.All("SELECT * FROM depots ORDER BY appid").Select(DepotRow).ToList() }));
+        {
+            var up = storage.AvailableRoots().Select(l => l.Id).ToHashSet();
+            await Ok(c, new()
+            {
+                ["depots"] = Db.All("SELECT * FROM depots ORDER BY appid").Select(d =>
+                {
+                    var location = d.SN("location_id") ?? Storage.MainId;
+                    return new Dictionary<string, object?>(DepotRow(d)) { ["location_id"] = location, ["available"] = up.Contains(location) };
+                }).ToList(),
+            });
+        });
 
         Route("POST", "/depots", Json10, async (c, b) =>
         {
@@ -1574,10 +1763,22 @@ public sealed class FumeApp
             object? Or(string k) => J.Truthy(J.Get(b, k)) ? J.Bind(J.Get(b, k)!.Value) : "";
             var ry = J.Get(b, "release_year");
             object? year = J.Truthy(ry) ? J.ParseInt(ry!.Value) : null;
-            Db.Run(@"INSERT INTO depots (appid,name,version,description,dev,genre,release_year,upload_date,is_active,kind) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                appidS, J.Bind(name!.Value), Or("version"), Or("description"), Or("dev"), Or("genre"), year, Util.Now(), active, kind);
-            Directory.CreateDirectory(depots.Path(appidS!, "images"));
-            Log.Info($"Game added: {appidS} {J.Str(J.Bind(name.Value))}");
+            var location = J.Get(b, "location_id") is { ValueKind: not JsonValueKind.Null } l ? J.AsString(l) : Storage.MainId;
+            string? root = null;
+            // One step, so that the location cannot be removed before the game is in it.
+            lock (Db.Gate)
+            {
+                if (storage.Exists(location))
+                {
+                    root = storage.RootFor(location!);
+                    Db.Run(@"INSERT INTO depots (appid,name,version,description,dev,genre,release_year,upload_date,is_active,kind,location_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                        appidS, J.Bind(name!.Value), Or("version"), Or("description"), Or("dev"), Or("genre"), year, Util.Now(), active, kind,
+                        location == Storage.MainId ? null : location);
+                }
+            }
+            if (root == null) { await Fail(c, 400, "Unknown depot location"); return; }
+            Directory.CreateDirectory(Depots.PathIn(root, appidS!, "images"));
+            Log.Info($"Game added: {appidS} {J.Str(J.Bind(name!.Value))}");
             GameChanged(appidS!);
             await Ok(c);
         });
@@ -1624,31 +1825,62 @@ public sealed class FumeApp
             await Ok(c, warning == null ? null : new() { ["warning"] = warning });
         });
 
+        Route("GET", "/storage", Json10, async (c, b) => await Ok(c, new() { ["locations"] = storage.List() }));
+        Route("POST", "/storage/browse", Json10, async (c, b) =>
+        {
+            var (error, path, entries) = storage.Browse(J.Get(b, "path")?.ToString());
+            if (error != null) { await Fail(c, 200, error); return; }
+            await Ok(c, new() { ["path"] = path, ["entries"] = entries });
+        });
+        Route("POST", "/storage", Json10, async (c, b) =>
+        {
+            var (error, location, imported, skipped) = AddLocation(J.Get(b, "path")?.ToString());
+            if (error != null) { await Fail(c, 200, error); return; }
+            await Ok(c, new() { ["location"] = location, ["imported"] = imported, ["skipped"] = skipped });
+        });
+        Route("DELETE", "/storage/{id}", Json10, async (c, b) =>
+        {
+            if (RemoveLocation(RV(c, "id")) is { } error) { await Fail(c, 200, error); return; }
+            await Ok(c);
+        });
+
         // upload ignore lists
+        // One step: once the row is gone, the folder would be one of the main location.
+        Task OnLists(HttpContext c, Func<string, string?> change)
+        {
+            var appid = RV(c, "appid");
+            var (status, error) = (404, (string?)"Depot not found");
+            lock (Db.Gate)
+            {
+                if (DepotOf(appid) != null)
+                {
+                    (status, error) = (400, change(depots.Path(appid, "ignorelist")));
+                    // Lists on a drive that just went look like none.
+                    storage.RootOf(appid);
+                }
+            }
+            return error == null ? Ok(c) : Fail(c, status, error);
+        }
         Route("GET", "/depots/{appid}/ignorelists", Json10, async (c, b) =>
         {
             var appid = RV(c, "appid");
             if (!Db.Any("SELECT 1 FROM depots WHERE appid=?", appid)) { await Fail(c, 404, "Depot not found"); return; }
-            await Ok(c, new() { ["lists"] = IgnoreLists.Read(depots.Path(appid, "ignorelist")) });
+            var lists = IgnoreLists.Read(depots.Path(appid, "ignorelist"));
+            storage.RootOf(appid);
+            await Ok(c, new() { ["lists"] = lists });
         });
-        Route("PUT", "/depots/{appid}/ignorelists", Json10, async (c, b) =>
+        Route("PUT", "/depots/{appid}/ignorelists", Json10, (c, b) => OnLists(c, folder =>
         {
-            var appid = RV(c, "appid");
-            if (!Db.Any("SELECT 1 FROM depots WHERE appid=?", appid)) { await Fail(c, 404, "Depot not found"); return; }
             var name = J.AsString(J.Get(b, "name")); var rules = IgnoreLists.Rules(J.Get(b, "rules"));
-            var error = !IgnoreLists.NameOk(name) ? "Bad list name" : rules == null ? IgnoreLists.RulesRefusal : IgnoreLists.Save(depots.Path(appid, "ignorelist"), name!, rules);
-            if (error != null) { await Fail(c, 400, error); return; }
-            await Ok(c);
-        });
-        Route("DELETE", "/depots/{appid}/ignorelists", Json10, async (c, b) =>
+            return !IgnoreLists.NameOk(name) ? "Bad list name" : rules == null ? IgnoreLists.RulesRefusal : IgnoreLists.Save(folder, name!, rules);
+        }));
+        Route("DELETE", "/depots/{appid}/ignorelists", Json10, (c, b) => OnLists(c, folder =>
         {
-            var appid = RV(c, "appid");
-            if (!Db.Any("SELECT 1 FROM depots WHERE appid=?", appid)) { await Fail(c, 404, "Depot not found"); return; }
             var name = J.AsString(J.Get(b, "name"));
-            if (!IgnoreLists.NameOk(name)) { await Fail(c, 400, "Bad list name"); return; }
-            IgnoreLists.Delete(depots.Path(appid, "ignorelist"), name!);
-            await Ok(c);
-        });
+            if (!IgnoreLists.NameOk(name)) return "Bad list name";
+            IgnoreLists.Delete(folder, name!);
+            return null;
+        }));
 
         // depot settings files
         Route("GET", "/depots/{appid}/files", Json10, async (c, b) =>
@@ -1696,21 +1928,29 @@ public sealed class FumeApp
         MapBuilds(Route);
 
         // images
+        bool Known(string appid) => Db.Any("SELECT 1 FROM depots WHERE appid=?", appid);
         Route("POST", "/depots/{appid}/images/{type}", 0, async (c, _) =>
         {
             var appid = RV(c, "appid"); var type = RV(c, "type");
-            var imgDir = depots.Path(appid, "images");
-            var up = await ReadMultipart(c, "image", imgDir, ".tmp", long.MaxValue,
+            var up = await ReadMultipart(c, "image", () => depots.Path(appid, "images"), ".tmp", long.MaxValue,
                 n => Util.VideoTypes.Contains(type) ? (Util.ImageExt(n) == ".mp4" ? null : "The video must be an .mp4 file")
                     : Util.ImageExts.Contains(Util.ImageExt(n)) ? null : "Image must be png, jpg, jpeg, gif, webp, bmp or ico");
             if (up.Error != null) { await Fail(c, 400, up.Error); return; }
             if (up.TempPath == null) { await Fail(c, 400, "No file"); return; }
             try
             {
-                if (!Db.Any("SELECT 1 FROM depots WHERE appid=?", appid)) { File.Delete(up.TempPath); TryRmdir(imgDir); TryRmdir(depots.Path(appid)); await Fail(c, 404, "Game not found"); return; }
+                var imgDir = Path.GetDirectoryName(up.TempPath)!;
                 var filename = type + Util.ImageExt(up.FileName!);
-                File.Move(up.TempPath, Path.Combine(imgDir, filename), true);
-                Db.Run("INSERT OR REPLACE INTO depot_images (appid,type,filename) VALUES (?,?,?)", appid, type, filename);
+                bool known;
+                lock (Db.Gate)
+                {
+                    if (known = Known(appid))
+                    {
+                        File.Move(up.TempPath, Path.Combine(imgDir, filename), true);
+                        Db.Run("INSERT OR REPLACE INTO depot_images (appid,type,filename) VALUES (?,?,?)", appid, type, filename);
+                    }
+                }
+                if (!known) { Builds.Delete(up.TempPath); TryRmdir(imgDir); TryRmdir(Path.GetDirectoryName(imgDir)!); await Fail(c, 404, "Game not found"); return; }
                 GameChanged(appid);
                 await Ok(c, new() { ["filename"] = filename, ["url"] = $"/data/depots/{appid}/images/{filename}" });
             }
@@ -1722,7 +1962,12 @@ public sealed class FumeApp
             var appid = RV(c, "appid");
             var row = Db.One("SELECT filename FROM depot_images WHERE appid=? AND type=?", appid, RV(c, "type"));
             var path = row == null ? null : depots.Path(appid, "images", Path.GetFileName(row.S("filename")));
-            if (path == null || !File.Exists(path)) { await Fail(c, 404, "No such file"); return; }
+            if (path == null || !File.Exists(path))
+            {
+                if (row != null) storage.RootOf(appid);
+                await Fail(c, 404, "No such file");
+                return;
+            }
             foreach (var (k, v) in InertHeaders) c.Response.Headers[k] = v;
             Mime.TryGetContentType(path, out var ct);
             await Results.File(path, ct ?? "application/octet-stream").ExecuteAsync(c);
@@ -1733,7 +1978,11 @@ public sealed class FumeApp
             var row = Db.One("SELECT filename FROM depot_images WHERE appid=? AND type=?", appid, type);
             if (row != null)
             {
-                try { File.Delete(depots.Path(appid, "images", Path.GetFileName(row.S("filename")))); } catch { }
+                var file = depots.Path(appid, "images", Path.GetFileName(row.S("filename")));
+                // A client may be reading it: then the file stays, but the game no longer has it.
+                try { Builds.Delete(file); } catch (IOException) { }
+                // A drive that just went looks like a file already removed.
+                storage.RootOf(appid);
                 Db.Run("DELETE FROM depot_images WHERE appid=? AND type=?", appid, type);
                 GameChanged(appid);
             }
@@ -1744,28 +1993,48 @@ public sealed class FumeApp
         {
             var appid = RV(c, "appid");
             Task Refuse(int status, string error) => Fail(c, status, error);
-            bool Known() => Db.Any("SELECT 1 FROM depots WHERE appid=?", appid);
-            if (!Known()) { await Refuse(404, "Game not found"); return; }
+            if (!Known(appid)) { await Refuse(404, "Game not found"); return; }
             var slot = J.Truthy(J.Get(b, "slot")) ? J.AsString(J.Get(b, "slot"))! : "trailer";
             if (!Util.VideoTypes.Contains(slot)) { await Refuse(400, "Invalid image type"); return; }
             if (!trailersBusy.TryAdd(appid, true)) { await Refuse(409, "A trailer for this game is already downloading"); return; }
-            var dir = depots.Path(appid, "images");
-            var temp = Path.Combine(dir, $"trailer.{Guid.NewGuid():N}.tmp");
+            string? temp = null;
             try
             {
-                Directory.CreateDirectory(dir);
+                var dir = "";
+                // One step: once the row is gone, the folder would be one of the main location.
+                lock (Db.Gate)
+                {
+                    if (Known(appid))
+                    {
+                        dir = depots.Path(appid, "images");
+                        Directory.CreateDirectory(dir);
+                        temp = Path.Combine(dir, $"trailer.{Guid.NewGuid():N}.tmp");
+                    }
+                }
+                if (temp == null) { await Refuse(404, "Game not found"); return; }
                 await Trailer.Save(J.Truthy(J.Get(b, "url")) ? J.AsString(J.Get(b, "url"))! : "", temp);
-                if (!Known()) { await Refuse(404, "Game not found"); return; }
-                File.Move(temp, Path.Combine(dir, slot + ".mp4"), true);
-                Db.Run("INSERT OR REPLACE INTO depot_images (appid,type,filename) VALUES (?,?,?)", appid, slot, slot + ".mp4");
+                bool known;
+                lock (Db.Gate)
+                {
+                    if (known = Known(appid))
+                    {
+                        File.Move(temp, Path.Combine(dir, slot + ".mp4"), true);
+                        Db.Run("INSERT OR REPLACE INTO depot_images (appid,type,filename) VALUES (?,?,?)", appid, slot, slot + ".mp4");
+                    }
+                }
+                if (!known) { await Refuse(404, "Game not found"); return; }
                 Log.Info($"Trailer saved: {appid}");
                 GameChanged(appid);
                 await Ok(c, new() { ["url"] = $"/data/depots/{appid}/images/{slot}.mp4" });
             }
-            catch (Trailer.Failure e) { await Refuse(e.Status, e.Message); }
+            catch (Trailer.Failure e)
+            {
+                if (e.Status >= 500) storage.RootOf(appid);
+                await Refuse(e.Status, e.Message);
+            }
             finally
             {
-                try { File.Delete(temp); } catch { }
+                if (temp != null) try { File.Delete(temp); } catch { }
                 trailersBusy.TryRemove(appid, out _);
             }
         });
@@ -1958,7 +2227,7 @@ public sealed class FumeApp
             g2.MapMethods(pattern, [method], async c =>
             {
                 if (!await ParamsOk(c)) return;
-                await h(c);
+                await OnGameFiles(c, RV(c, "appid"), () => h(c));
             });
         }
 
@@ -1970,13 +2239,16 @@ public sealed class FumeApp
                 || !arr.EnumerateArray().All(h => h.ValueKind == JsonValueKind.String && Util.IsHash(h.GetString())))
             { await Fail(c, 400, $"\"hashes\" must be at most {Builds.MaxHashes} chunk hashes"); return; }
             if (DepotOf(appid) == null) { await Fail(c, 404, "Depot not found"); return; }
+            var root = storage.RootOf(appid);
             var missing = new List<string>(); var have = new Dictionary<string, object?>();
             foreach (var hash in arr.EnumerateArray().Select(h => h.GetString()!).Distinct())
             {
-                var found = Builds.FindChunk(depots, appid, hash);
+                var found = Builds.FindChunk(root, appid, hash);
                 if (found is { Length: not null }) have[hash] = new object[] { found.Size, found.Zstd };
                 else missing.Add(hash);
             }
+            // Chunks of a drive that just went away are not missing.
+            if (missing.Count > 0) storage.RootOf(appid);
             await Ok(c, new() { ["missing"] = missing, ["have"] = have });
         });
 
@@ -1997,23 +2269,27 @@ public sealed class FumeApp
                 catch { await Fail(c, 422, "The chunk does not match its name"); return; }
             }
             if (Util.Sha256Hex(plain) != hash) { await Fail(c, 422, "The chunk does not match its name"); return; }
-            if (DepotOf(appid) == null) { await Fail(c, 404, "Depot not found"); return; }
-            ChunkInfo? found;
+            ChunkInfo? found = null;
             lock (Db.Gate)
             {
-                found = Builds.FindChunk(depots, appid, hash);
-                if (found == null)
+                if (DepotOf(appid) != null)
                 {
-                    var target = Builds.ChunkPathFor(depots, appid, hash, zstd == "1");
-                    File.Move(Builds.WriteTemp(target, data), target, true);
-                    found = new ChunkInfo(target, data.Length, int.Parse(zstd), zstd == "1" ? null : data.Length);
-                }
-                if (found.Length == null)
-                {
-                    var record = Builds.LengthPathFor(depots, appid, hash);
-                    File.Move(Builds.WriteTemp(record, Encoding.UTF8.GetBytes(plain.Length.ToString())), record, true);
+                    var root = storage.RootOf(appid);
+                    found = Builds.FindChunk(root, appid, hash);
+                    if (found == null)
+                    {
+                        var target = Builds.ChunkPathFor(root, appid, hash, zstd == "1");
+                        File.Move(Builds.WriteTemp(target, data, () => storage.RootOf(appid)), target, true);
+                        found = new ChunkInfo(target, data.Length, int.Parse(zstd), zstd == "1" ? null : data.Length);
+                    }
+                    if (found.Length == null)
+                    {
+                        var record = Builds.LengthPathFor(root, appid, hash);
+                        File.Move(Builds.WriteTemp(record, Encoding.UTF8.GetBytes(plain.Length.ToString()), () => storage.RootOf(appid)), record, true);
+                    }
                 }
             }
+            if (found == null) { await Fail(c, 404, "Depot not found"); return; }
             await Ok(c, new() { ["stored"] = new object[] { found.Size, found.Zstd } });
         });
 
@@ -2031,25 +2307,31 @@ public sealed class FumeApp
             {
                 var error = Builds.ListError(doc.RootElement);
                 if (error != null) { await Fail(c, 400, $"Bad file list: {error}"); return; }
-                string build;
-                Builds.CheckResult r;
+                string build = "";
+                Builds.CheckResult? r = null;
                 lock (Db.Gate)
                 {
-                    r = Builds.CheckList(depots, appid, doc.RootElement);
-                    if (r.Uneven != null || r.Missing.Count > 0) { build = ""; }
-                    else
+                    depot = DepotOf(appid);
+                    if (depot != null)
                     {
-                        build = Util.Sha256Hex(raw);
-                        var target = Builds.ListPathFor(depots, appid, build);
-                        File.Move(Builds.WriteTemp(target, raw), target, true);
-                        Db.Run("UPDATE depots SET build_id=?, install_size=?, file_size=?, rar_filename='', sha256=NULL, upload_date=? WHERE appid=?",
-                            build, r.InstallSize, r.FileSize, Util.Now(), appid);
-                        Log.Info($"New build of {appid}: {doc.RootElement.GetProperty("files").GetArrayLength()} files, {r.InstallSize} bytes ({r.FileSize} stored)");
-                        Builds.DropUnusedPublic(Db, depots, appid, build, r.Used);
-                        var oldArchive = depot.SN("rar_filename");
-                        if (!string.IsNullOrEmpty(oldArchive)) try { File.Delete(depots.Path(appid, Path.GetFileName(oldArchive))); } catch { }
+                        var root = storage.RootOf(appid);
+                        r = Builds.CheckList(root, appid, doc.RootElement);
+                        if (r.Uneven == null && r.Missing.Count == 0)
+                        {
+                            build = Util.Sha256Hex(raw);
+                            var target = Builds.ListPathFor(root, appid, build);
+                            File.Move(Builds.WriteTemp(target, raw, () => storage.RootOf(appid)), target, true);
+                            Db.Run("UPDATE depots SET build_id=?, install_size=?, file_size=?, rar_filename='', sha256=NULL, upload_date=? WHERE appid=?",
+                                build, r.InstallSize, r.FileSize, Util.Now(), appid);
+                            Log.Info($"New build of {appid}: {doc.RootElement.GetProperty("files").GetArrayLength()} files, {r.InstallSize} bytes ({r.FileSize} stored)");
+                            Builds.DropUnusedPublic(Db, root, appid, build, r.Used);
+                            var oldArchive = depot.SN("rar_filename");
+                            if (!string.IsNullOrEmpty(oldArchive)) try { Builds.Delete(Depots.PathIn(root, appid, Path.GetFileName(oldArchive))); } catch { }
+                        }
+                        else storage.RootOf(appid);
                     }
                 }
+                if (r == null) { await Fail(c, 404, "Depot not found"); return; }
                 if (r.Uneven != null) { await Fail(c, 400, $"Bad file list: chunk sizes do not add up: {r.Uneven}"); return; }
                 if (r.Missing.Count > 0)
                 {

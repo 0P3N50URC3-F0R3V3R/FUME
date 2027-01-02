@@ -61,11 +61,12 @@ test('list --ndjson is one parsable object per line and nothing else', async () 
     assert.strictEqual(r.status, 0, r.stderr);
     assert.ok(r.lines.length > 0, `stdout is not NDJSON: ${r.stdout}`);
     assert.strictEqual(r.stdout.split(/\r?\n/).filter(Boolean).length, r.lines.length);
+    const at = (appid) => ({ folder: path.join(s.dataDir, 'depots', appid), location: 'main', available: true });
     assert.deepStrictEqual(r.lines, [
-        { t: 'start', v: 1, tool: 'verify', total: 3 },
-        { t: 'game', appid: '2020860', name: 'Rush Rally 3', kind: 'chunks', active: true, size: 3002 },
-        { t: 'game', appid: '4400', name: 'Old Game', kind: 'archive', active: false, size: 13 },
-        { t: 'game', appid: '9100', name: 'Empty One', kind: 'none', active: true, size: 0 },
+        { t: 'start', v: 1, tool: 'verify', total: 3, locations: [{ id: 'main', path: path.join(s.dataDir, 'depots'), available: true }] },
+        { t: 'game', appid: '2020860', name: 'Rush Rally 3', kind: 'chunks', active: true, size: 3002, ...at('2020860') },
+        { t: 'game', appid: '4400', name: 'Old Game', kind: 'archive', active: false, size: 13, ...at('4400') },
+        { t: 'game', appid: '9100', name: 'Empty One', kind: 'none', active: true, size: 0, ...at('9100') },
         { t: 'done', code: 0 },
     ]);
     assert.doesNotMatch(r.stderr, /ExperimentalWarning/);

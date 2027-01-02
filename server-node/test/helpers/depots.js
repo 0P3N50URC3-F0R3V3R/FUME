@@ -39,7 +39,8 @@ const chunksOf = (data) => {
     return parts;
 };
 
-async function makeGame(s, appid, files) {
+// root is the depot location the game's row names.
+async function makeGame(s, appid, files, root = path.join(s.dataDir, 'depots')) {
     s.srv.db.prepare('INSERT OR IGNORE INTO depots (appid,name,version) VALUES (?,?,?)').run(appid, appid, '1');
     const admin = (tail) => `${s.base}/admin/api/depots/${appid}/${tail}`;
     const octet = () => adminHeaders(s.srv, { 'Content-Type': 'application/octet-stream' });
@@ -72,7 +73,7 @@ async function makeGame(s, appid, files) {
     assert.strictEqual(r.status, 200, `finishing the build of ${appid}: ${text}`);
     const done = JSON.parse(text);
 
-    const depot = path.join(s.dataDir, 'depots', appid);
+    const depot = path.join(root, appid);
     const unique = new Map();
     for (const f of list.files) {
         for (const [hash, , zstd] of f.chunks) {
@@ -113,4 +114,10 @@ function ndjson(stdout) {
     try { return rows.map((row) => JSON.parse(row)); } catch { return []; }
 }
 
-module.exports = { startServer, makeGame, rewriteMeta, flipByte, runTool };
+// What loadLocations answers for a data folder with no extra location.
+function mainOnly(dataDir) {
+    const root = path.join(dataDir, 'depots');
+    return { roots: [{ id: 'main', path: root, available: true }], idOf: () => 'main', rootOf: () => root, isAvailable: () => true };
+}
+
+module.exports = { mainOnly, startServer, makeGame, rewriteMeta, flipByte, runTool };

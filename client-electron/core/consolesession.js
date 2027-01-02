@@ -23,6 +23,7 @@ const HELP = [
   '  ping <player|ip>    - 4 ICMP echoes',
   '  netdiag             - addresses, server, LAN discovery',
   '  remote <command>    - run a server command (admin), try: remote help',
+  '  storage [add <path>|remove <id>|check] - depot locations of the server (admin)',
   '  version             - show client version',
   '  clear               - clear console',
 ];
@@ -263,6 +264,7 @@ function createConsoleSession({ call, user, server, version, delay = (ms) => new
           const j = await ask('/api/settings_save.php', { server_url: parts[0] });
           return write(j.success ? 'Server URL saved.' : 'Save failed: ' + (j.error || 'unknown error'), j.success ? 'info' : 'error');
         }
+        case 'storage': return remote(cmd.trim());
         case 'remote': {
           const line = cmd.trim().replace(/^\S+\s*/, '');
           if (!line) return write('Usage: remote <command>  (try: remote help)', 'warn');

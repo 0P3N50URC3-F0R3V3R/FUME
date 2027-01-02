@@ -25,6 +25,7 @@ const { runMigrations } = require('./migrations');
 const { buildManifest, parseJsonArray, normalizeJsonField } = require('./manifest');
 const { mountBuilds, readBuild, openChunk, removeDepotFiles, sweepTrash, metaFile } = require('./builds');
 const { createDepotMeta } = require('./depotmeta');
+const { createStorage, depotPathIn, StorageUnavailable, MAIN_ID } = require('./storage');
 const log = require('./log');
 const { dirError, listFiles, mountDepotFiles } = require('./depotfiles');
 const { startDiscovery } = require('./discovery');
@@ -93,6 +94,7 @@ CREATE TABLE IF NOT EXISTS news (
     is_published INTEGER DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS server_meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS depot_locations (id TEXT PRIMARY KEY, path TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS users (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     username      TEXT UNIQUE NOT NULL,
@@ -179,14 +181,6 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
     const ATTACHMENTS_DIR = path.join(dataDir, 'attachments');
     for (const d of [DEPOTS_DIR, ATTACHMENTS_DIR]) fs.mkdirSync(d, { recursive: true });
 
-    function depotPath(...parts) {
-        const p = path.resolve(DEPOTS_DIR, ...parts);
-        if (p !== DEPOTS_DIR && !p.startsWith(DEPOTS_DIR + path.sep)) throw new Error('Path escapes depots dir');
-        return p;
-    }
-
-    sweepTrash(depotPath);
-
     const db = new Database(path.join(dataDir, 'fume.db'));
     db.pragma('journal_mode = WAL');
     db.pragma('foreign_keys = ON');
@@ -194,6 +188,18 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
     const fresh = !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('users','depots')").get();
     initSchema(db);
     runMigrations(db, { fresh });
+
+    const storage = createStorage({ db, dataDir });
+    const depotPath = (appid, ...parts) => depotPathIn(storage.rootOf(appid), appid, ...parts);
+    // The game's drive looked up once, for an operation that touches many files.
+    const filesOf = (appid) => {
+        const root = storage.rootOf(appid);
+        return (...parts) => depotPathIn(root, ...parts);
+    };
+    const offline = (appid) => !storage.isAvailable(storage.locationOf(appid));
+    // A failed file call may only mean that the drive has just gone.
+    const lostDrive = (err, appid) => ((err.syscall || err.status >= 500) && offline(appid) ? new StorageUnavailable() : err);
+    for (const location of storage.availableRoots()) sweepTrash(location.path);
 
     const settings = { registration: config.registration, lanChat: config.lanChat, maintenance: config.maintenance };
     // Archives being sent: maintenance cuts them.
@@ -282,8 +288,8 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
 
     let wsClients = new Set();
 
-    function wsBroadcast(type, data) {
-        const msg = JSON.stringify({ type, data, ts: Date.now() });
+    function wsBroadcast(type, data, extra) {
+        const msg = JSON.stringify({ type, data, ...extra, ts: Date.now() });
         for (const ws of wsClients) {
             if (ws.readyState === 1) ws.send(msg);
         }
@@ -325,22 +331,31 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
 
         // Push current depot list and news on connect. A throw here would be uncaught and end the process.
         try {
-            const depots = db.prepare('SELECT * FROM depots WHERE is_active=1 ORDER BY name').all().map(depotRow);
+            const { games, unavailable } = storeList('name');
             const news   = db.prepare('SELECT * FROM news WHERE is_published=1 ORDER BY created_at DESC LIMIT 20').all();
-            ws.send(JSON.stringify({ type: 'store', data: depots, ts: Date.now() }));
+            ws.send(JSON.stringify({ type: 'store', data: games, unavailable, ts: Date.now() }));
             ws.send(JSON.stringify({ type: 'news',  data: news,   ts: Date.now() }));
         } catch (e) {
             log.error('WebSocket greeting failed:', e);
         }
     });
 
-    // Helper to push depot updates to all clients
-    function pushStoreUpdate() {
-        const depots = db.prepare('SELECT * FROM depots WHERE is_active=1 ORDER BY name').all().map(depotRow);
-        wsBroadcast('store', depots);
+    // Games on a missing drive are left out and listed, so clients can hide what they have not installed.
+    function storeList(order) {
+        const unavailable = storage.unavailableAppids();
+        const off = new Set(unavailable);
+        const games = db.prepare(`SELECT * FROM depots WHERE is_active=1 ORDER BY ${order}`).all()
+            .filter((d) => !off.has(d.appid)).map(depotRow);
+        return { games, unavailable };
     }
 
-    const depotMeta = createDepotMeta({ db, depotPath, safeAppid, safeImageType, safeImageName });
+    // Helper to push depot updates to all clients
+    function pushStoreUpdate() {
+        const { games, unavailable } = storeList('name');
+        wsBroadcast('store', games, { unavailable });
+    }
+
+    const depotMeta = createDepotMeta({ db, depotPath, storage, safeAppid, safeImageType, safeImageName });
     function gameChanged(appid) {
         depotMeta.write(appid);
         pushStoreUpdate();
@@ -354,6 +369,39 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
     depotMeta.writeAll();
     importDepots();
 
+    function checkStorage() {
+        const { gone, back } = storage.check();
+        for (const { id, path: root } of back.length ? storage.availableRoots() : []) {
+            if (!back.includes(id)) continue;
+            sweepTrash(root);
+            depotMeta.writeAll(id);
+        }
+        if (gone.length || back.length) pushStoreUpdate();
+    }
+    function addLocation(input) {
+        const added = storage.add(input);
+        if (!added.success) return added;
+        // A repointed location is back: the same order as at start, backups written before the import.
+        checkStorage();
+        const { id, path: root } = added.location;
+        // A repoint that no check saw leaves the new folder with the backups it was copied with.
+        depotMeta.writeAll(id);
+        log.info(`Depot location set: ${id} ${JSON.stringify(root)}`);
+        const report = importDepots();
+        return { success: true, location: storage.list().find((l) => l.id === id), ...report };
+    }
+    function removeLocation(id) {
+        const known = storage.list().find((l) => l.id === id);
+        const result = storage.remove(id);
+        if (result.success && known) log.info(`Depot location removed: ${id} ${JSON.stringify(known.path)}`);
+        return result;
+    }
+    const storageCheck = setInterval(() => {
+        try { checkStorage(); }
+        catch (e) { log.error('Storage check failed:', e); }
+    }, Number(process.env.FUME_STORAGE_CHECK_MS) || 30_000);
+    storageCheck.unref();
+
     app.use((req, res, next) => {
         // Read at the start: routers rewrite the url while they handle it.
         const { method, originalUrl, ip } = req;
@@ -366,7 +414,7 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
     // Images of active depots only; archives go through action=download.
     const trusted = (req) => isTrusted(req, config.anonymous);
     const imageLimit = perIp(createRateLimiter({ max: 600, windowMs: 60_000 }));
-    app.get('/data/depots/:appid/images/:file', (req, res, next) => (trusted(req) ? next() : imageLimit(req, res, next)), (req, res) => {
+    app.get('/data/depots/:appid/images/:file', (req, res, next) => (trusted(req) ? next() : imageLimit(req, res, next)), (req, res, next) => {
         const { appid, file } = req.params;
         const notFound = () => res.status(404).send('Not found');
         if (!safeAppid(appid) || !safeImageName(file)
@@ -374,7 +422,9 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
         // root keeps send's dotfile check off the data directory's own path.
         // CORS: the launcher's cover effect reads the pixels, which a page on another origin otherwise may not.
         res.sendFile(file, { root: depotPath(appid, 'images'), dotfiles: 'deny', maxAge: 300000, headers: { ...INERT_HEADERS, 'Access-Control-Allow-Origin': '*' } }, (err) => {
-            if (err && !res.headersSent) notFound();
+            if (!err || res.headersSent) return;
+            if (offline(appid)) return next(new StorageUnavailable());
+            notFound();
         });
     });
     app.use('/data/depots', (req, res) => res.status(404).send('Not found'));
@@ -410,7 +460,9 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
     userSaves.mount(app, { sessionOf, safeAppid, limit: perIp(perMinute(120)) });
     profiles.mount(app, { sessionOf, limit: perIp(perMinute(600)) });
 
-    const api = (req, res, next) => { handleAction(req, res).catch(next); };
+    const api = (req, res, next) => {
+        handleAction(req, res).catch((e) => next(safeAppid(req.query.appid) ? lostDrive(e, req.query.appid) : e));
+    };
     app.get('/api.php', api);
     app.post('/api.php', publicBody, api);
     app.get('/api/:action', (req, res, next) => { req.query.action = req.params.action; api(req, res, next); });
@@ -432,8 +484,8 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
 
             case 'store':
             case 'depot_list': {
-                const depots = db.prepare('SELECT * FROM depots WHERE is_active=1 ORDER BY name COLLATE NOCASE').all().map(depotRow);
-                return res.json({ success: true, games: depots, depots });
+                const { games, unavailable } = storeList('name COLLATE NOCASE');
+                return res.json({ success: true, games, depots: games, unavailable });
             }
 
             case 'depot_info': {
@@ -478,15 +530,20 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
                     return res.status(400).set('Content-Type','text/plain').send('Invalid appid');
 
                 const d = db.prepare('SELECT * FROM depots WHERE appid=? AND is_active=1').get(appid);
-                if (!d || !d.rar_filename)
-                    return res.status(404).set('Content-Type','text/plain').send('Depot or file not found');
+                const missing = () => res.status(404).set('Content-Type','text/plain').send('Depot or file not found');
+                if (!d) return missing();
+                const at = filesOf(appid);
+                if (!d.rar_filename) return missing();
 
                 let filePath;
-                try { filePath = depotPath(appid, path.basename(d.rar_filename)); }
+                try { filePath = at(appid, path.basename(d.rar_filename)); }
                 catch { return res.status(400).set('Content-Type','text/plain').send('Invalid path'); }
                 let stat;
                 try { stat = fs.statSync(filePath); }
-                catch { return res.status(404).set('Content-Type','text/plain').send('File not on disk'); }
+                catch {
+                    filesOf(appid);
+                    return res.status(404).set('Content-Type','text/plain').send('File not on disk');
+                }
                 const total = stat.size;
 
                 res.set('Accept-Ranges', 'bytes');
@@ -512,7 +569,12 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
                 const stream = fs.createReadStream(filePath, opts);
                 archives.add(res);
                 res.on('close', () => archives.delete(res));
-                stream.on('error', () => res.destroy());
+                stream.on('error', () => {
+                    if (res.headersSent || !offline(appid)) return res.destroy();
+                    for (const name of ['Accept-Ranges', 'Content-Type', 'Content-Disposition', 'Content-Length', 'Content-Range', 'ETag']) res.removeHeader(name);
+                    const gone = new StorageUnavailable();
+                    res.status(gone.status).json({ success: false, unavailable: true, error: gone.message });
+                });
                 res.on('close', () => stream.destroy());
                 stream.pipe(res);
                 return;
@@ -524,8 +586,12 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
                 if (!safeAppid(appid) || (action === 'chunk' && (typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash))))
                     return res.status(400).json({ success: false, error: 'Invalid appid or hash' });
                 const d = db.prepare('SELECT build_id FROM depots WHERE appid=? AND is_active=1').get(appid);
-                const data = d?.build_id ? await (action === 'chunk' ? openChunk(depotPath, appid, hash) : readBuild(depotPath, appid, d.build_id)) : null;
-                if (!data) return res.status(404).json({ success: false, error: 'Not found' });
+                const at = d && filesOf(appid);
+                const data = d?.build_id ? await (action === 'chunk' ? openChunk(at, appid, hash) : readBuild(at, appid, d.build_id)) : null;
+                if (!data) {
+                    if (d) filesOf(appid);
+                    return res.status(404).json({ success: false, error: 'Not found' });
+                }
                 res.set({ 'Content-Type': action === 'chunk' ? 'application/octet-stream' : 'application/json',
                           'Content-Length': String(data.length), 'Cache-Control': 'no-store' });
                 if (action !== 'chunk') return res.end(data);
@@ -639,7 +705,7 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
     adminRouter.use(adminAuth, bodyParsers('10mb'));
 
     // Upload storage
-    const storage = multer.diskStorage({
+    const imageStorage = multer.diskStorage({
         destination: (req, file, cb) => {
             const { appid, type } = req.params;
             if (!safeAppid(appid) || !safeImageType(type)) return cb(new Error('Invalid appid or type'));
@@ -652,7 +718,7 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
         filename: (req, file, cb) => cb(null, `${req.params.type}.${crypto.randomBytes(6).toString('hex')}.tmp`),
     });
     // fileFilter runs before destination, so a rejected upload creates nothing.
-    const upload = multer({ storage, limits: { fileSize: Infinity }, fileFilter: (req, file, cb) => {
+    const upload = multer({ storage: imageStorage, limits: { fileSize: Infinity }, fileFilter: (req, file, cb) => {
         const trailer = VIDEO_TYPES.includes(req.params.type);
         if (trailer ? imageExt(file.originalname) === '.mp4' : IMAGE_EXT.test(imageExt(file.originalname))) cb(null, true);
         else cb(new Error(trailer ? 'The video must be an .mp4 file' : 'Image must be png, jpg, jpeg, gif, webp, bmp or ico'));
@@ -668,7 +734,11 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
     });
 
     adminRouter.get('/depots', (req, res) => {
-        const depots = db.prepare('SELECT * FROM depots ORDER BY appid').all().map(depotRow);
+        const up = new Set(storage.availableRoots().map((l) => l.id));
+        const depots = db.prepare('SELECT * FROM depots ORDER BY appid').all().map((d) => {
+            const location = d.location_id ?? MAIN_ID;
+            return { ...depotRow(d), location_id: location, available: up.has(location) };
+        });
         res.json({ success: true, depots });
     });
 
@@ -684,11 +754,15 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
         const taken = db.prepare('SELECT appid FROM depots WHERE appid=? COLLATE NOCASE').get(appid);
         if (taken)
             return res.json({ success: false, error: taken.appid === appid ? 'appid exists' : `appid exists as ${taken.appid}` });
-        db.prepare(`INSERT INTO depots (appid,name,version,description,dev,genre,release_year,upload_date,is_active,kind)
-                    VALUES (?,?,?,?,?,?,?,?,?,?)`)
+        const location = req.body.location_id ?? MAIN_ID;
+        if (location !== MAIN_ID && !storage.list().some((l) => l.id === location))
+            return res.status(400).json({ success: false, error: 'Unknown depot location' });
+        const root = storage.rootFor(location);
+        db.prepare(`INSERT INTO depots (appid,name,version,description,dev,genre,release_year,upload_date,is_active,kind,location_id)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
           .run(appid, name, version||'', description||'', dev||'', genre||'',
-               release_year ? parseInt(release_year) : null, Date.now()/1000|0, is_active, kind);
-        fs.mkdirSync(depotPath(appid, 'images'), { recursive: true });
+               release_year ? parseInt(release_year) : null, Date.now()/1000|0, is_active, kind, location === MAIN_ID ? null : location);
+        fs.mkdirSync(depotPathIn(root, appid, 'images'), { recursive: true });
         log.info(`Game added: ${appid} ${JSON.stringify(name)}`);
         gameChanged(appid);
         res.json({ success: true });
@@ -724,6 +798,9 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
 
     // Returns a warning when the rows are gone but the files could not be.
     async function deleteDepot(appid) {
+        // Read while the row still says where the game is.
+        const location = storage.locationOf(appid);
+        const root = storage.rootFor(location);
         // First, so that whatever else fails, an import cannot bring the game back.
         fs.rmSync(metaFile(depotPath, appid), { force: true });
         db.transaction(() => {
@@ -731,12 +808,17 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
         })();
         log.info(`Game deleted: ${appid}`);
         pushStoreUpdate();
-        try {
-            await removeDepotFiles(db, depotPath, appid);
-        } catch (e) {
-            const warning = `The game is removed, but its files could not be deleted (${e.code}). Delete ${depotPath(appid)} by hand.`;
+        const leftBehind = (reason) => {
+            const warning = `The game is removed, but its files could not be deleted (${reason}). Delete ${depotPathIn(root, appid)} by hand.`;
             log.error(warning);
             return warning;
+        };
+        try {
+            await removeDepotFiles(db, root, appid);
+            // A drive that went away looks like files already deleted.
+            if (!storage.isAvailable(location)) return leftBehind(new StorageUnavailable().message);
+        } catch (e) {
+            return leftBehind(e.code);
         } finally {
             // On Windows a game differing only in case had its metadata in the file just removed.
             for (const other of db.prepare('SELECT appid FROM depots WHERE appid=? COLLATE NOCASE').all(appid)) depotMeta.write(other.appid);
@@ -752,8 +834,13 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
         deleteDepot(req.params.appid).then((warning) => res.json({ success: true, ...(warning && { warning }) }), next);
     });
 
+    adminRouter.get('/storage', (req, res) => res.json({ success: true, locations: storage.list() }));
+    adminRouter.post('/storage/browse', (req, res) => res.json(storage.browse(req.body?.path)));
+    adminRouter.post('/storage', (req, res) => res.json(addLocation(req.body?.path)));
+    adminRouter.delete('/storage/:id', (req, res) => res.json(removeLocation(req.params.id)));
+
     mountDepotFiles(adminRouter, { db, onChange: gameChanged });
-    mountBuilds(adminRouter, { db, depotPath, onChange: gameChanged });
+    mountBuilds(adminRouter, { db, filesOf, onChange: gameChanged });
 
     // Image upload
     adminRouter.post('/depots/:appid/images/:type', upload.single('image'), (req, res) => {
@@ -762,7 +849,7 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
         if (!db.prepare('SELECT 1 FROM depots WHERE appid=?').get(appid)) {
             fs.rmSync(req.file.path, { force: true });
             // The folder multer made for it, unless something else is in it.
-            for (const dir of [req.file.destination, depotPath(appid)]) try { fs.rmdirSync(dir); } catch {}
+            for (const dir of [req.file.destination, path.dirname(req.file.destination)]) try { fs.rmdirSync(dir); } catch {}
             return res.status(404).json({ success: false, error: 'Game not found' });
         }
         // Named only now, so a broken upload leaves the current image alone.
@@ -775,13 +862,15 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
     });
 
     // For saving a copy: also serves a hidden game's files, which /data does not.
-    adminRouter.get('/depots/:appid/images/:type', (req, res) => {
+    adminRouter.get('/depots/:appid/images/:type', (req, res, next) => {
         const { appid, type } = req.params;
         const row = db.prepare('SELECT filename FROM depot_images WHERE appid=? AND type=?').get(appid, type);
         const notFound = () => res.status(404).json({ success: false, error: 'No such file' });
         if (!row) return notFound();
         res.sendFile(path.basename(row.filename), { root: depotPath(appid, 'images'), dotfiles: 'deny', headers: INERT_HEADERS }, (err) => {
-            if (err && !res.headersSent) notFound();
+            if (!err || res.headersSent) return;
+            if (offline(appid)) return next(new StorageUnavailable());
+            notFound();
         });
     });
 
@@ -790,6 +879,8 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
         const row = db.prepare('SELECT filename FROM depot_images WHERE appid=? AND type=?').get(appid, type);
         if (row) {
             fs.rmSync(depotPath(appid, 'images', path.basename(row.filename)), { force: true });
+            // A drive that just went looks like a file already removed.
+            filesOf(appid);
             db.prepare('DELETE FROM depot_images WHERE appid=? AND type=?').run(appid, type);
             gameChanged(appid);
         }
@@ -805,8 +896,8 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
         const slot = req.body?.slot || 'trailer';
         if (!VIDEO_TYPES.includes(slot)) return refuse(400, 'Invalid image type');
         if (trailersBusy.has(appid)) return refuse(409, 'A trailer for this game is already downloading');
-        trailersBusy.add(appid);
         const dir = depotPath(appid, 'images');
+        trailersBusy.add(appid);
         const temp = path.join(dir, `trailer.${crypto.randomBytes(6).toString('hex')}.tmp`);
         (async () => {
             fs.mkdirSync(dir, { recursive: true });
@@ -818,8 +909,9 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
             gameChanged(appid);
             res.json({ success: true, url: `/data/depots/${appid}/images/${slot}.mp4` });
         })().catch(next).finally(() => {
-            fs.rmSync(temp, { force: true });
             trailersBusy.delete(appid);
+            // On a drive that went away this can fail, and nothing catches it here.
+            try { fs.rmSync(temp, { force: true }); } catch {}
         });
     });
 
@@ -950,6 +1042,9 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
         runCommand(line, source).then((output) => res.json({ success: true, output }), next);
     });
 
+    // Last, so that it sees what every game route passes on.
+    adminRouter.use('/depots/:appid', (err, req, res, next) => next(safeAppid(req.params.appid) ? lostDrive(err, req.params.appid) : err));
+
     app.use('/admin/api', adminRouter);
 
     app.get('/', (req, res) => {
@@ -965,7 +1060,7 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
             log.error(err);
             return res.status(500).json({ success: false, error: `Server error (${err.code})` });
         }
-        res.status(err.status || 400).json({ success: false, error: err.message || 'Bad request' });
+        res.status(err.status || 400).json({ success: false, ...(err instanceof StorageUnavailable && { unavailable: true }), error: err.message || 'Bad request' });
     });
 
     const sessionSweep = setInterval(() => {
@@ -999,8 +1094,9 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
         store: ({ appid, out, force }) => {
             if (!knownGame(appid) || (!force && imageRow(appid, 'depth'))) return false;
             const old = imageRow(appid, 'depth');
-            fs.renameSync(out, depotPath(appid, 'images', 'depth.png'));
-            if (old && old.filename !== 'depth.png') fs.rmSync(depotPath(appid, 'images', path.basename(old.filename)), { force: true });
+            const at = filesOf(appid);
+            fs.renameSync(out, at(appid, 'images', 'depth.png'));
+            if (old && old.filename !== 'depth.png') fs.rmSync(at(appid, 'images', path.basename(old.filename)), { force: true });
             db.prepare('INSERT OR REPLACE INTO depot_images (appid,type,filename) VALUES (?,?,?)').run(appid, 'depth', 'depth.png');
             depotMeta.write(appid);
             return true;
@@ -1014,14 +1110,26 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
         const jobs = [];
         // Its own name each run: a stopped run cleans up after the next one has started.
         const temp = `depth.${Date.now().toString(36)}.tmp.png`;
+        const off = new Set(storage.unavailableAppids());
         for (const g of games) {
+            if (off.has(g.appid)) {
+                if (appid) return `${g.name}: Game storage is unavailable.`;
+                continue;
+            }
+            let at;
+            try { at = filesOf(g.appid); }
+            catch (e) {
+                if (!(e instanceof StorageUnavailable)) throw e;
+                if (appid) return `${g.name}: ${e.message}.`;
+                continue;
+            }
             const row = imageRow(g.appid, 'cover');
-            const cover = row && depotPath(g.appid, 'images', path.basename(row.filename));
+            const cover = row && at(g.appid, 'images', path.basename(row.filename));
             if (!cover || !fs.existsSync(cover)) {
                 if (appid) return `${g.name} has no cover.`;
             } else if (!force && imageRow(g.appid, 'depth')) {
                 if (appid) return `${g.name} already has a depth picture. To redo it: depth ${appid} force`;
-            } else jobs.push({ appid: g.appid, name: g.name, cover, out: depotPath(g.appid, 'images', temp), force });
+            } else jobs.push({ appid: g.appid, name: g.name, cover, out: at(g.appid, 'images', temp), force });
         }
         return jobs.length ? depth.start(jobs) : 'Nothing to do.';
     };
@@ -1031,6 +1139,7 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
         depth.kill();
         clearInterval(beat);
         clearInterval(sessionSweep);
+        clearInterval(storageCheck);
         await discovery?.close();
         for (const c of wss.clients) c.terminate();
         await new Promise(r => wss.close(r));
@@ -1062,6 +1171,7 @@ async function createApp({ dataDir, port = 0, discoveryPort, trailer, updater } 
             return theirs.length;
         },
         updater, pushNews,
+        storage, addLocation, removeLocation, checkStorage, formatBytes: fmtBytes,
         depots: () => db.prepare('SELECT * FROM depots ORDER BY name COLLATE NOCASE').all().map(depotRow),
         setActive: (appid, on) => {
             db.prepare('UPDATE depots SET is_active=? WHERE appid=?').run(on ? 1 : 0, appid);

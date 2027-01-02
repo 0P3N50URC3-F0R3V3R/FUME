@@ -65,14 +65,14 @@ public static class IgnoreLists
         Directory.CreateDirectory(folder);
         var file = Path.Combine(folder, name + Suffix);
         File.WriteAllText(file + ".tmp", JsonSerializer.Serialize(new Dictionary<string, object> { ["v"] = 1, ["rules"] = rules }, J.Opts));
-        foreach (var n in old) File.Delete(Path.Combine(folder, n + Suffix));
+        foreach (var n in old) Builds.Delete(Path.Combine(folder, n + Suffix));
         File.Move(file + ".tmp", file, true);
         return null;
     }
 
     public static void Delete(string folder, string name)
     {
-        foreach (var n in SameName(folder, name)) File.Delete(Path.Combine(folder, n + Suffix));
+        foreach (var n in SameName(folder, name)) Builds.Delete(Path.Combine(folder, n + Suffix));
     }
 
     public static string RulesRefusal => $"At most {MaxRules} rules of up to {MaxLength} characters";

@@ -8,6 +8,7 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 const { isDeepStrictEqual, promisify } = require('node:util');
 const { CHUNK_SIZE, MAX_LIST_BYTES, OLD_LIST, sha256, isHash, safeAppid, listError, chunkPath, lengthPath, listPath, metaPath } = require('./format');
+const { MAIN_ID } = require('./locations');
 
 const unzstd = promisify(zlib.zstdDecompress);
 
@@ -21,6 +22,7 @@ const isBadFrame = (e) => typeof e?.code === 'string' && !MACHINE_FAILURE.has(e.
 // code -> [fix, hides]. A game is hidden for what the server cannot serve from; a length file or a total is only wrong.
 const CODES = {
     'appid-bad': ['none', false],
+    'storage-unavailable': ['none', false],
     'list-missing': ['hide', true],
     'list-bad': ['quarantine', true],
     'chunk-missing': ['hide', true],
@@ -187,12 +189,14 @@ async function entriesOf(dir) {
 function peersOf(ctx, game) {
     const lower = game.appid.toLowerCase();
     if (!ctx.shared?.has(lower)) return [];
-    return (ctx.all ?? []).filter((g) => g.appid !== game.appid && g.appid.toLowerCase() === lower);
+    return (ctx.all ?? []).filter((g) => g.appid !== game.appid && g.appid.toLowerCase() === lower && ctx.locations.idOf(g.appid) === ctx.locations.idOf(game.appid));
 }
 
-const folderProblem = async (depotDir, appid) => {
-    try { return (await fs.stat(depotDir)).isDirectory() ? null : `depots/${appid} is not a folder`; }
-    catch (e) { return gone(e) ? `the folder depots/${appid} is missing` : null; }
+const folderName = (location, root, appid) => (location === MAIN_ID ? `depots/${appid}` : path.join(root, appid));
+
+const folderProblem = async (depotDir, name) => {
+    try { return (await fs.stat(depotDir)).isDirectory() ? null : `${name} is not a folder`; }
+    catch (e) { return gone(e) ? `the folder ${name} is missing` : null; }
 };
 
 // The chunked build: returns its chunks by hash, or null when there is no build or it cannot be read (reported then).
@@ -404,17 +408,51 @@ async function sweepChunks(ctx, game, depotDir, keep, workers) {
     return rows.flat();
 }
 
+// A drive can also be back by the end of a scan. On an extra location what looks missing is looked at twice, as a repair would
+// clear the row of an archive that is there.
+const ABSENT = new Set(['row-no-folder', 'list-missing', 'list-bad', 'chunk-missing', 'archive-missing', 'image-missing', 'meta-bad']);
+const absentKey = (f) => `${f.code} ${f.path ?? ''} ${f.type ?? ''}`;
+
+async function stillAbsent(ctx, game, opts, result) {
+    // Once the list was read, list-bad is about the sizes in the chunks, which a quick look does not see.
+    const absent = result.findings.filter((f) => ABSENT.has(f.code) && !(f.code === 'list-bad' && result.chunks));
+    if (!absent.length) return true;
+    const again = new Set((await scanDepot(ctx, game, { ...opts, quick: true, onProgress: undefined })).findings.map(absentKey));
+    return absent.every((f) => again.has(absentKey(f)));
+}
+
 // The findings plus what the report needs: how many chunks the build has, how many are bad, and which game files they are in.
 // ctx.images and ctx.meta hold what the database says (read before it was closed); a ctx without them skips those checks, and
-// ctx.all, the rows of every game, tells which depots share a folder.
-async function scanResult(ctx, game, { quick = false, workers = 1, onProgress = () => {}, unpack = unzstd } = {}) {
+// ctx.all, the rows of every game, tells which depots share a folder. A drive that is lost on the way makes everything on it look
+// missing or unreadable, so what was found counts only if the location is still there at the end.
+async function scanResult(ctx, game, opts) {
+    const lost = () => safeAppid(game.appid) && !ctx.locations.isAvailable(game.appid);
+    let back = false;
+    if (!lost()) {
+        const result = await scanDepot(ctx, game, opts);
+        if (ctx.locations.idOf(game.appid) === MAIN_ID) return result;
+        if (!lost()) {
+            const still = await stillAbsent(ctx, game, opts, result);
+            back = !lost();
+            if (still && back) return result;
+        }
+    }
+    const root = ctx.locations.rootOf(game.appid);
+    const detail = back ? `files on ${root} were missing or unreadable at first and there a moment later, so nothing found counts: scan again`
+        : root === null ? 'the depot location of the game is not in the database, so nothing was checked'
+        : `the depot location ${root} is not available (its drive is not connected, or its marker file is missing), so nothing was checked`;
+    return { game, findings: [finding('storage-unavailable', game.appid, detail)], chunks: 0, badChunks: 0, badBytes: 0, affected: [] };
+}
+
+async function scanDepot(ctx, game, { quick = false, workers = 1, onProgress = () => {}, unpack = unzstd } = {}) {
     const result = { game, findings: [], chunks: 0, badChunks: 0, badBytes: 0, affected: [] };
     const report = (code, detail, extra) => { result.findings.push(finding(code, game.appid, detail, extra)); return result; };
 
     // A name from the database is not a path until it passes this.
     if (!safeAppid(game.appid)) return report('appid-bad', 'the App ID is not one the server accepts, so no folder is looked at');
     const depotDir = ctx.depotDir(game.appid);
-    const missing = await folderProblem(depotDir, game.appid);
+    const location = ctx.locations.idOf(game.appid);
+    const missing = await folderProblem(depotDir, folderName(location, path.dirname(depotDir), game.appid));
     if (missing) return report('row-no-folder', missing);
 
     const chunks = await scanBuild(game, depotDir, result, report, { quick, workers, onProgress, unpack });
@@ -430,16 +468,22 @@ async function scanResult(ctx, game, { quick = false, workers = 1, onProgress = 
 
 const scanGame = async (ctx, game, opts) => (await scanResult(ctx, game, opts)).findings;
 
-// dirEntries are the names directly under depots/. A name starting with a dot is what a delete moved aside (importAll skips
+// dirEntries are the names directly under the folder of a location. A game's folder in a location other than its own is a finding of
+// that game: the server never looks there. A name starting with a dot is what a delete moved aside (importAll skips
 // them too); a file is no depot folder, and a link is neither looked into nor reported.
-function scanFolders(ctx, games, dirEntries) {
-    const rows = new Set(games.map((g) => g.appid.toLowerCase()));
+function scanFolders(ctx, games, dirEntries, location) {
+    const rows = new Map(games.map((g) => [g.appid.toLowerCase(), g.appid]));
+    const here = new Set(games.filter((g) => ctx.locations.idOf(g.appid) === location.id).map((g) => g.appid.toLowerCase()));
     const found = [];
     for (const name of [...dirEntries].sort()) {
-        if (name.startsWith('.') || /[\\/]/.test(name) || rows.has(name.toLowerCase())) continue;
+        if (name.startsWith('.') || /[\\/]/.test(name) || here.has(name.toLowerCase())) continue;
         let stat;
-        try { stat = fsSync.lstatSync(path.join(ctx.dataDir, 'depots', name)); } catch { continue; }
-        if (stat.isDirectory()) found.push(finding('folder-no-row', name, `the folder depots/${name} has no game in the database`));
+        const folder = path.join(location.path, name);
+        try { stat = fsSync.lstatSync(folder); } catch { continue; }
+        if (!stat.isDirectory()) continue;
+        const owner = rows.get(name.toLowerCase());
+        const what = owner === undefined ? 'has no game in the database' : 'is not used: the game is recorded in another depot location';
+        found.push(finding('folder-no-row', owner ?? name, `the folder ${folderName(location.id, location.path, name)} ${what}`, { folder }));
     }
     return found;
 }

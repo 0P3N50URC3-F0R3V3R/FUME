@@ -78,7 +78,7 @@ public sealed class ExtractTab : TabPage
         main.GamesChanged += OnGamesChanged;
         main.FormClosing += OnMainClosing;
         games.FormattingEnabled = true;
-        games.Format += (_, e) => e.Value = e.ListItem is Game g ? $"{g.Appid}  {g.Name}  ({g.Kind}, {Format.Bytes(g.Size)})" : "";
+        games.Format += (_, e) => e.Value = e.ListItem is Game g ? $"{g.Appid}  {g.Name}  ({(g.Available ? g.Kind : "unavailable")}, {Format.Bytes(g.Size)})" : "";
         games.SelectedIndexChanged += (_, _) => ShowSelected();
         checkOnly.CheckedChanged += (_, _) => target.Enabled = browse.Enabled = !checkOnly.Checked && cts is null;
         browse.Click += (_, _) => Browse();
@@ -166,12 +166,16 @@ public sealed class ExtractTab : TabPage
             Say("Pick the data folder of the server first.", warn: true);
             return;
         }
-        var depot = Path.Combine(main.DataFolder, "depots", game.Appid);
+        if (game is not { Available: true, Folder: { } depot })
+        {
+            Say($"The depot folder of {game.Name} is not available: {(game.Available ? "its App ID is not valid" : "its drive is not connected, or it is no longer a depot location")}.", warn: true);
+            return;
+        }
         var check = checkOnly.Checked;
         string? folder = null;
         if (!check)
         {
-            if (Validate(depot) is not { } valid) return;
+            if (Validate() is not { } valid) return;
             folder = valid;
         }
 
@@ -235,8 +239,8 @@ public sealed class ExtractTab : TabPage
         }
     }
 
-    // A target inside the depots tree would put the game files into the depot folders the server serves from.
-    string? Validate(string depot)
+    // A target inside a depot location would put the game files into the depot folders the server serves from.
+    string? Validate()
     {
         var text = target.Text.Trim().Trim('"');
         target.Text = text;
@@ -252,10 +256,10 @@ public sealed class ExtractTab : TabPage
             Say($"The target folder is not a valid path: {e.Message}", warn: true);
             return null;
         }
-        var depots = Path.GetFullPath(Path.Combine(main.DataFolder, "depots"));
-        if (IsInside(full, depots))
+        if (DepotLocation.Holding(main.Locations, full) is { } location)
         {
-            Say("The target folder is inside the depots folder of the server. Pick a folder outside the data folder.", warn: true);
+            Say(location.Id == DepotLocation.Main ? "The target folder is inside the depots folder of the server. Pick a folder outside the data folder."
+                : $"The target folder is inside the depot location {location.Path}. Pick another folder.", warn: true);
             return null;
         }
         if (File.Exists(full))
@@ -270,13 +274,6 @@ public sealed class ExtractTab : TabPage
             return null;
         }
         return full;
-    }
-
-    static bool IsInside(string path, string folder)
-    {
-        var a = Path.TrimEndingDirectorySeparator(path) + Path.DirectorySeparatorChar;
-        var b = Path.TrimEndingDirectorySeparator(folder) + Path.DirectorySeparatorChar;
-        return a.StartsWith(b, StringComparison.OrdinalIgnoreCase);
     }
 
     // An old exe does not know --ndjson and prints text. A depot that is not there is refused before the tool reads or writes anything.
@@ -315,7 +312,7 @@ public sealed class ExtractTab : TabPage
     void OpenArchive()
     {
         if (Selected is not { } game) return;
-        var folder = Path.Combine(main.DataFolder, "depots", game.Appid);
+        var folder = game.Folder;
         if (!Directory.Exists(folder))
         {
             Say($"{folder} does not exist.", warn: true);

@@ -284,6 +284,7 @@ CREATE TABLE IF NOT EXISTS news (
     is_published INTEGER DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS server_meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS depot_locations (id TEXT PRIMARY KEY, path TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS users (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     username      TEXT UNIQUE NOT NULL,
@@ -372,6 +373,12 @@ CREATE TABLE IF NOT EXISTS chat_messages (
             },
             // Tools (dedicated servers, modding tools) are listed apart from games.
             () => AddColumn(db, "depots", "kind", "TEXT DEFAULT 'game'"),
+            // Depot folders on other drives; a NULL location_id is the main folder.
+            () =>
+            {
+                db.Exec("CREATE TABLE IF NOT EXISTS depot_locations (id TEXT PRIMARY KEY, path TEXT NOT NULL)");
+                AddColumn(db, "depots", "location_id", "TEXT");
+            },
         };
         var v = db.UserVersion();
         while (v < migrations.Count)

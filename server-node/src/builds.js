@@ -7,6 +7,7 @@ const crypto  = require('crypto');
 const zlib    = require('zlib');
 const { promisify } = require('util');
 const { badSegments } = require('./depotfiles');
+const { depotPathIn } = require('./storage');
 const log = require('./log');
 
 // The format and its list rules belong to client-electron/game/chunks.js; the server package has no client code.
@@ -121,7 +122,9 @@ async function openChunk(depotPath, appid, hash) {
     return handle && { length: found.size, stream: handle.createReadStream() };
 }
 
-function writeTemp(target, data) {
+// `there` throws when the game's drive is gone: making its folders anew would put them on the drive below it.
+function writeTemp(target, data, there) {
+    there();
     const temp = `${target}.${crypto.randomBytes(6).toString('hex')}.tmp`;
     fs.mkdirSync(path.dirname(target), { recursive: true });
     try { fs.writeFileSync(temp, data); }
@@ -223,7 +226,9 @@ function dropUnused(depotPath, appid, build, used, shared) {
 }
 
 // Depots differing only in case share a folder, so then only what the others do not use goes.
-function removeDepotFiles(db, depotPath, appid) {
+function removeDepotFiles(db, root, appid) {
+    // The row may be gone by now, and with it the record of where the game is.
+    const depotPath = (...parts) => depotPathIn(root, ...parts);
     const sibling = db.prepare('SELECT 1 FROM depots WHERE appid=? COLLATE NOCASE AND appid!=?').get(appid, appid);
     if (sibling) return dropUnused(depotPath, appid, '', new Map(), sharedFolder(db, depotPath, appid));
     const dir = depotPath(appid);
@@ -241,13 +246,13 @@ function emptyTrash(dir) {
         .catch((e) => log.error(`Could not delete ${dir} (${e.code}); it is tried again at the next start`));
 }
 
-function sweepTrash(depotPath) {
-    for (const name of entries(depotPath())) {
-        if (name.startsWith(TRASH)) emptyTrash(depotPath(name));
+function sweepTrash(root) {
+    for (const name of entries(root)) {
+        if (name.startsWith(TRASH)) emptyTrash(path.join(root, name));
     }
 }
 
-function mountBuilds(router, { db, depotPath, onChange }) {
+function mountBuilds(router, { db, filesOf, onChange }) {
     const fail = (res, error, code = 400, extra) => res.status(code).json({ success: false, error, ...extra });
     const depotOf = appid => db.prepare('SELECT * FROM depots WHERE appid=?').get(appid);
     const rawBody = limit => express.raw({ type: () => true, limit });
@@ -258,6 +263,7 @@ function mountBuilds(router, { db, depotPath, onChange }) {
         if (!Array.isArray(hashes) || hashes.length > MAX_HASHES || !hashes.every(isHash))
             return fail(res, `"hashes" must be at most ${MAX_HASHES} chunk hashes`);
         if (!depotOf(appid)) return fail(res, 'Depot not found', 404);
+        const depotPath = filesOf(appid);
         const missing = [];
         const have = {};
         for (const hash of new Set(hashes)) {
@@ -265,6 +271,8 @@ function mountBuilds(router, { db, depotPath, onChange }) {
             if (found && found.length !== null) have[hash] = [found.size, found.zstd];
             else missing.push(hash);
         }
+        // Chunks of a drive that just went away are not missing.
+        if (missing.length) filesOf(appid);
         res.json({ success: true, missing, have });
     });
 
@@ -288,15 +296,17 @@ function mountBuilds(router, { db, depotPath, onChange }) {
             if (!depotOf(appid)) return fail(res, 'Depot not found', 404);
 
             // No await from here on, so two uploads of one chunk cannot store both encodings.
+            const there = () => filesOf(appid);
+            const depotPath = there();
             let found = findChunk(depotPath, appid, hash);
             if (!found) {
                 const target = chunkFile(depotPath, appid, hash, zstd === '1');
-                fs.renameSync(writeTemp(target, data), target);
+                fs.renameSync(writeTemp(target, data, there), target);
                 found = { size: data.length, zstd: Number(zstd), length: zstd === '1' ? null : data.length };
             }
             if (found.length === null) {
                 const record = lengthFile(depotPath, appid, hash);
-                fs.renameSync(writeTemp(record, String(plain.length)), record);
+                fs.renameSync(writeTemp(record, String(plain.length), there), record);
             }
             res.json({ success: true, stored: [found.size, found.zstd] });
         } catch (e) { next(e); }
@@ -314,14 +324,16 @@ function mountBuilds(router, { db, depotPath, onChange }) {
         const error = listError(list);
         if (error) return fail(res, `Bad file list: ${error}`);
 
+        const depotPath = filesOf(appid);
         const { used, missing, uneven, installSize, fileSize } = checkList(depotPath, appid, list);
+        if (uneven !== undefined || missing.size) filesOf(appid);
         if (uneven !== undefined) return fail(res, `Bad file list: chunk sizes do not add up: ${uneven}`);
         if (missing.size) return fail(res, 'Chunks are missing', 409, { missing: [...missing] });
 
         const build = sha256(req.body);
         // Each build has its own list and the row picks it, so a failed update leaves the previous one served.
         const target = listFile(depotPath, appid, build);
-        fs.renameSync(writeTemp(target, req.body), target);
+        fs.renameSync(writeTemp(target, req.body, () => filesOf(appid)), target);
         db.prepare("UPDATE depots SET build_id=?, install_size=?, file_size=?, rar_filename='', sha256=NULL, upload_date=? WHERE appid=?")
           .run(build, installSize, fileSize, Date.now() / 1000 | 0, appid);
         log.info(`New build of ${appid}: ${list.files.length} files, ${installSize} bytes (${fileSize} stored)`);

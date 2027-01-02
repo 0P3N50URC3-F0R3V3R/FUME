@@ -11,6 +11,7 @@ async function startFakeServer({ port = 0, games = [{ id: 1, name: 'G1' }], news
     wsEnabled: true,
     depotDelay: 0,
     games,
+    unavailable: undefined, // as from an old server
     news,
     hits: [],
     uploads: [],
@@ -40,7 +41,7 @@ async function startFakeServer({ port = 0, games = [{ id: 1, name: 'G1' }], news
         const a = u.searchParams.get('action');
         if (a === 'depot_list') {
           if (st.depotDelay) await new Promise((r) => setTimeout(r, st.depotDelay));
-          return json({ success: true, games: st.games });
+          return json({ success: true, games: st.games, unavailable: st.unavailable });
         }
         if (a === 'news') return json({ success: true, news: st.news });
         if (a === 'ping') return json({ success: true, version: '2.2.0', ...(st.serverId ? { server_id: st.serverId } : {}), ...(st.signIn ? { sign_in: true } : {}) });
@@ -86,15 +87,15 @@ async function startFakeServer({ port = 0, games = [{ id: 1, name: 'G1' }], news
       st.wsAuth.push(req.headers.authorization || '');
       st.clients.add(ws);
       ws.on('close', () => st.clients.delete(ws));
-      ws.send(JSON.stringify({ type: 'store', data: st.games }));
+      ws.send(JSON.stringify({ type: 'store', data: st.games, unavailable: st.unavailable }));
       ws.send(JSON.stringify({ type: 'news', data: st.news }));
     });
   });
   await new Promise((r) => server.listen(port, '127.0.0.1', r));
   st.port = server.address().port;
   st.url = `http://127.0.0.1:${st.port}`;
-  st.send = (type, data) => {
-    for (const c of st.clients) c.send(JSON.stringify({ type, data }));
+  st.send = (type, data, extra) => {
+    for (const c of st.clients) c.send(JSON.stringify({ type, data, ...extra }));
   };
   st.dropWs = () => {
     for (const c of st.clients) c.terminate();

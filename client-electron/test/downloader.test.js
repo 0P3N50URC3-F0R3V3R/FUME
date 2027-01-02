@@ -1871,6 +1871,45 @@ for (const [name, depot, only] of [
   });
 }
 
+for (const [name, depot, only] of [
+  ['file list', { b1: { name: 'B', tree: { 'a.bin': 'A' } } }, 'filelist'],
+  ['chunk', { b1: { name: 'B', tree: { 'a.bin': 'A' } } }, 'chunk'],
+]) {
+  test(`a missing drive on the ${name}: fails at once with the server's message, and retry completes`, async (t) => {
+    const e = await mkEnv(t, depot);
+    e.srv.maintenance = { unavailable: true, only: [only] };
+    const { id } = await e.dl.enqueue('b1');
+    await e.dl.onIdle();
+    assert.equal(e.row(id).status, 'error');
+    assert.match(e.row(id).error_msg, /Game storage is unavailable/);
+    assert.equal(e.srv.requests.filter((r) => r.action === only).length, 1);
+    e.srv.maintenance = null;
+    e.dl.retry(id);
+    await e.dl.onIdle();
+    assert.equal(e.row(id).status, 'complete', e.row(id).error_msg);
+  });
+}
+
+test('a drive that goes missing halfway: the partial file is kept and retry continues it', async (t) => {
+  const file = bytes(300_000);
+  let e;
+  const sleep = async () => { e.srv.maintenance = { unavailable: true, only: ['download'] }; };
+  e = await mkEnv(t, { g1: { name: 'G', file, dropAfter: 100_000 } }, { sleep });
+  const { id } = await e.dl.enqueue('g1');
+  await e.dl.onIdle();
+  assert.equal(e.row(id).status, 'error');
+  assert.match(e.row(id).error_msg, /Game storage is unavailable/);
+  assert.equal(e.srv.downloads().length, 2);
+  const kept = fs.statSync(e.part('g1')).size;
+  assert.ok(kept > 0 && kept < file.length);
+  e.srv.maintenance = null;
+  e.dl.retry(id);
+  await e.dl.onIdle();
+  assert.equal(e.row(id).status, 'complete', e.row(id).error_msg);
+  assert.equal(e.srv.downloads().at(-1).range, `bytes=${kept}-`);
+  assert.equal(e.extracted[0].sha, sha256(file));
+});
+
 test('a plain 503 is still retried', async (t) => {
   const e = await mkEnv(t, { b1: { name: 'B', file: bytes(5000) } });
   e.srv.maintenance = { only: ['download'] };

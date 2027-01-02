@@ -17,7 +17,7 @@ Base URL `http://<server>:7070`. A caller outside the LAN (or any caller when `a
 | Action | Method | Params | Result |
 | --- | --- | --- | --- |
 | `ping` | GET | | `{success, status:"ok", app:"FUME", version, time, node, server_id, lan_chat}` |
-| `store`, `depot_list` | GET | | `{success, games:[...], depots:[...]}`: active games |
+| `store`, `depot_list` | GET | | `{success, games:[...], depots:[...], unavailable:[appid, ...]}`: active games, without those on a missing drive; `unavailable` lists the App IDs of all games there |
 | `depot_info` | GET | `appid` | `{success, depot}`; 404 if unknown |
 | `depot_settings` | GET | `appid` | launch commands, emulator settings, creators, collection, engine, images |
 | `manifest` | GET | `appid` | the game's launch manifest with images and edited files; active games only |
@@ -29,6 +29,8 @@ Base URL `http://<server>:7070`. A caller outside the LAN (or any caller when `a
 | `login` | POST | `username`, `password` | `{success, token, user:{id, username, role}}` |
 | `session` | GET | bearer | `{success, user:{username, role}}`; 401 if not signed in |
 | `logout` | POST | bearer | `{success}` |
+
+While the drive of a game's depot location is missing, `filelist`, `chunk`, `download` and the game's images answer 503 `{success:false, unavailable:true, error:"Game storage is unavailable"}`; `manifest` keeps working.
 
 Login and registration are rate limited per address; repeated failed logins for a name are delayed (HTTP 429 with a retry hint).
 
@@ -52,7 +54,7 @@ Same origin only. The server sends `{type, data, ts}` messages:
 
 | Type | Data |
 | --- | --- |
-| `store` | active games (sent on connect and after every change) |
+| `store` | active games, without those on a missing drive (sent on connect and after every change); the message also has `unavailable:[appid, ...]` beside `data`, as in `depot_list` |
 | `news` | latest 20 published news items (on connect and on change) |
 | `chat_delete` | `{client_id, from_steam_id}` when an admin deletes a message |
 | `server_broadcast` | `{message, timestamp}` from the admin broadcast |
@@ -77,8 +79,8 @@ While the server is in maintenance (`maintenance on`), the `manifest`, `filelist
 
 | Method and path | Params | Result |
 | --- | --- | --- |
-| `GET /depots` | | `{success, depots:[...]}` all games including hidden |
-| `POST /depots` | `appid`, `name`, optional `version`, `description`, `dev`, `genre`, `release_year`, `is_active` (0 or 1) | `{success}`. `appid` is a number or `PREFIX_number`; two ids differing only in case are refused |
+| `GET /depots` | | `{success, depots:[...]}` all games including hidden, each with `location_id` (`main` or the id of a depot location) and `available` |
+| `POST /depots` | `appid`, `name`, optional `version`, `description`, `dev`, `genre`, `release_year`, `is_active` (0 or 1), `location_id` (default `main`) | `{success}`; 400 for an unknown location, 503 for an unavailable one. `appid` is a number or `PREFIX_number`; two ids differing only in case are refused |
 | `PUT /depots/:appid` | any of `name`, `version`, `description`, `dev`, `genre`, `release_year`, `launch_commands_json`, `gbe_settings_path`, `gbe_listen_port`, `gbe_offline`, `multiplayer`, `multiplayer_type`, `creators`, `collection`, `engine`, `is_active`, `install_steps_json`, `save_paths_json`, `nemir_settings_path` | `{success}`; JSON fields are validated |
 | `DELETE /depots/:appid` | | `{success, warning?}`: removes the row and the depot files |
 | `POST /depots/import` | | `{success, imported:[...], skipped:[{folder, reason}]}`: imports copied depot folders |
@@ -97,6 +99,19 @@ While the server is in maintenance (`maintenance on`), the `manifest`, `filelist
 | `POST /depots/:appid/trailer` | `url` | `{success, url}`: the server fetches a Steam trailer (steamstatic.com HLS stream only) with `ffmpeg.exe` and stores it as `trailer.mp4`; 409 while one is running |
 
 Image `:type` is one of `icon`, `cover`, `background`, `logo`, `banner`, `depth`, `screenshot1` to `screenshot6`, `trailer`.
+
+While the drive of a game is missing, every request that needs its files answers the same 503 with `unavailable:true` as the public API. That includes `DELETE /depots/:appid`; `PUT /depots/:appid` still works.
+
+### Depot locations
+
+| Method and path | Params | Result |
+| --- | --- | --- |
+| `GET /storage` | | `{success, locations:[{id, path, available, free, total, games}]}`; `main` comes first, `free` and `total` are bytes, or null while unavailable |
+| `POST /storage/browse` | `path` (empty for the drives) | `{success, path, entries:[{name, path, blocked, taken}]}`: the folders in `path`. `blocked`: cannot hold depots; `taken`: on a drive that has a location |
+| `POST /storage` | `path` | `{success, location, imported:[...], skipped:[{folder, reason}]}`: adds a location, or points a known one that is unavailable to its new path, and imports the depot folders in it |
+| `DELETE /storage/:id` | | `{success}`; refused for `main` and while games use the location. Only the marker file is deleted |
+
+Refusals answer HTTP 200 with `success:false` and `error`.
 
 ### News
 

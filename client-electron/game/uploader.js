@@ -123,7 +123,7 @@ function createUploader({ account, push = null, unrarPath, tmpDir, parallel = 3,
     emitPush(push, 'upload', { ...job.state });
   }
 
-  // One request with retries. Network failures, 429 and 5xx are worth retrying; other refusals are final.
+  // One request with retries. Network failures, 429 and 5xx are worth retrying; a missing drive and other refusals are final.
   async function attempt(job, url, options, { signal = job.ctrl.signal, allow } = {}) {
     let error = 'Server is not reachable';
     for (let i = 0; i < attempts; i++) {
@@ -132,7 +132,7 @@ function createUploader({ account, push = null, unrarPath, tmpDir, parallel = 3,
       signal.throwIfAborted();
       if (r && ((r.status === 200 && r.data.success) || r.status === allow)) return r.data;
       if (r) error = r.data.error || `Server error ${r.status}`;
-      if (r && r.status < 500 && r.status !== 429) {
+      if (r && ((r.status < 500 && r.status !== 429) || r.data.unavailable)) {
         if (r.status === 401) error = 'Sign in to the server again, then upload the same folder or archive to continue';
         throw new Error(error);
       }

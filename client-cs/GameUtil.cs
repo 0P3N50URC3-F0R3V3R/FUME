@@ -6,7 +6,7 @@ namespace Fume;
 
 public static class GameUtil
 {
-    // The server's words when it refuses a request for maintenance or for want of a sign-in; "" for any other answer.
+    // The server's words when it refuses a request for maintenance, a missing drive or want of a sign-in; "" for any other answer.
     public static async Task<string> RefusalMessage(HttpResponseMessage res)
     {
         var status = (int)res.StatusCode;
@@ -14,10 +14,15 @@ public static class GameUtil
         try
         {
             var body = System.Text.Json.Nodes.JsonNode.Parse(await res.Content.ReadAsStringAsync());
-            return status == 401 || body?["maintenance"]?.GetValue<bool>() == true ? body["error"]?.ToString() ?? "" : "";
+            return status == 401 || Truthy(body?["maintenance"]) || Truthy(body?["unavailable"]) ? body?["error"]?.ToString() ?? "" : "";
         }
         catch { return ""; }
     }
+
+    // The games on a missing drive of the server, as its last reply named them. An old server names none.
+    public static void RememberUnavailable(Db db, JsonNode? list) =>
+        db.Set("unavailable_appids", JsonSerializer.Serialize(((list as JsonArray) ?? []).Select(Str)));
+    public static HashSet<string> UnavailableSet(Db db) => JsonSerializer.Deserialize<HashSet<string>>(db.Get("unavailable_appids", "[]"))!;
 
     public static readonly string[] Screenshots = ["screenshot1", "screenshot2", "screenshot3", "screenshot4", "screenshot5", "screenshot6"];
     public static readonly string[] Videos = ["trailer", "trailer2", "trailer3", "trailer4", "trailer5"];

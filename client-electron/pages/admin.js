@@ -11,6 +11,7 @@ const TABS = [
   ['players', 'Players', 'bi-people'],
   ['chat', 'Chat', 'bi-chat-dots'],
   ['rules', 'Upload rules', 'bi-shield-x'],
+  ['storage', 'Storage', 'bi-hdd'],
 ];
 
 const header = (title, extra = '') => html`<div class="fume-page-header">

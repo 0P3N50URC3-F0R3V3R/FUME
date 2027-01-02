@@ -2,6 +2,7 @@
 const os = require('os');
 const log = require('./log');
 const { saveSettings } = require('./config');
+const { StorageUnavailable } = require('./storage');
 
 const HELP = `Commands:
   help                      this list
@@ -31,6 +32,10 @@ const HELP = `Commands:
   admin <name> [password]   make an account an admin; a password sets it, or creates the account
   delete <appid> [yes]      delete a game and its files
   import                    add the games whose depot folder was copied in
+  storage                   depot locations and their free space
+  storage add <path>        add a depot folder on another drive
+  storage remove <id>       forget an unused location
+  storage check             check the drives now
   say <message>             send a message to every connected client
   loglevel [level]          show or set: ${log.LEVELS.join(', ')}
   stop                      shut the server down (remote: stop yes)`;
@@ -65,6 +70,10 @@ function createCommands(srv, { stop }) {
         return found ? action(found) : `No such game: ${appid}`;
     };
     const state = (g) => (g.is_active ? 'active' : 'hidden');
+    const locator = () => {
+        const locations = new Map(srv.storage.list().map((l) => [l.id, l]));
+        return (appid) => locations.get(srv.storage.locationOf(appid));
+    };
     const visibility = (word, on) => onGame(word, (g) => {
         srv.setActive(g.appid, on);
         return `${g.name} is ${on ? 'shown' : 'hidden'}.`;
@@ -95,6 +104,35 @@ function createCommands(srv, { stop }) {
         }
         return NEWS_USAGE;
     };
+    const importLines = ({ imported, skipped }) => [
+        ...imported.map((g) => `Imported ${g.appid} (${g.name})${g.notes.length ? ': ' + g.notes.join('; ') : ''}`),
+        ...skipped.map((s) => `Skipped ${s.folder}: ${s.reason}`),
+    ];
+
+    const locationTable = () => table(srv.storage.list().map((l) => [
+        l.id, l.path, l.free === null ? '-' : `${srv.formatBytes(l.free)} free`,
+        l.available ? 'available' : 'unavailable', `${l.games} game${l.games === 1 ? '' : 's'}`,
+    ]));
+    const storage = (rest) => {
+        const [, word = '', arg = ''] = /^(\S*)(?:\s+(.*))?$/.exec(rest);
+        if (!word) return locationTable();
+        if (word === 'add' && arg) {
+            const result = srv.addLocation(arg);
+            if (!result.success) return result.error;
+            return [`Added ${result.location.path} (${result.location.id}).`, ...importLines(result)].join('\n');
+        }
+        if (word === 'remove' && arg) {
+            if (!srv.storage.list().some((l) => l.id === arg)) return `No such location: ${arg}`;
+            const result = srv.removeLocation(arg);
+            return result.success ? `Removed ${arg}.` : result.error;
+        }
+        if (word === 'check' && !arg) {
+            srv.checkStorage();
+            return locationTable();
+        }
+        return 'Usage: storage [add <path> | remove <id> | check]';
+    };
+
     const version = () => {
         const s = srv.updater.status();
         return `Version ${s.current}. Available: ${s.available?.version ?? 'none'}.${s.error ? `\nLast error: ${s.error}` : ''}`;
@@ -148,6 +186,7 @@ function createCommands(srv, { stop }) {
         maintenance,
         news,
         update,
+        storage,
         netdiag: () => table([
             ['HTTP', `0.0.0.0:${srv.port}`],
             ['Addresses', Object.values(os.networkInterfaces()).flat().filter((a) => a.family === 'IPv4' && !a.internal).map((a) => a.address).join(', ') || 'none'],
@@ -171,11 +210,21 @@ function createCommands(srv, { stop }) {
         },
         depots: () => {
             const rows = srv.depots();
-            return rows.length ? table(rows.map((g) => [g.appid, g.kind, g.size_formatted, state(g)])) : 'No games.';
+            const locate = locator();
+            return rows.length
+                ? table(rows.map((g) => {
+                    const { path, available } = locate(g.appid);
+                    return [g.appid, g.kind, g.size_formatted, path, state(g), available ? '' : 'unavailable'];
+                }))
+                : 'No games.';
         },
-        info: onGame('info', (g) => table([
-            ['App ID', g.appid], ['Name', g.name], ['Version', g.version], ['Kind', g.kind], ['Size', g.size_formatted], ['State', state(g)],
-        ])),
+        info: onGame('info', (g) => {
+            const { path, available } = locator()(g.appid);
+            return table([
+                ['App ID', g.appid], ['Name', g.name], ['Version', g.version], ['Kind', g.kind], ['Size', g.size_formatted],
+                ['Location', path], ['State', available ? state(g) : `${state(g)}, unavailable`],
+            ]);
+        }),
         hide: visibility('hide', false),
         show: visibility('show', true),
         passwd: async (rest) => {
@@ -217,14 +266,15 @@ function createCommands(srv, { stop }) {
             const game = db.prepare('SELECT name FROM depots WHERE appid=?').get(appid);
             if (!game) return `No such game: ${appid}`;
             if (confirmed !== 'yes') return `This deletes ${game.name} and its files. To confirm: delete ${appid} yes`;
-            return await srv.deleteDepot(appid) || `Deleted ${game.name}.`;
+            try {
+                return await srv.deleteDepot(appid) || `Deleted ${game.name}.`;
+            } catch (e) {
+                if (e instanceof StorageUnavailable) return e.message;
+                throw e;
+            }
         },
         import: () => {
-            const { imported, skipped } = srv.importDepots();
-            return [
-                ...imported.map((g) => `Imported ${g.appid} (${g.name})${g.notes.length ? ': ' + g.notes.join('; ') : ''}`),
-                ...skipped.map((s) => `Skipped ${s.folder}: ${s.reason}`),
-            ].join('\n') || 'Nothing to import.';
+            return importLines(srv.importDepots()).join('\n') || 'Nothing to import.';
         },
         say: (message) => {
             if (!message) return 'Usage: say <message>';

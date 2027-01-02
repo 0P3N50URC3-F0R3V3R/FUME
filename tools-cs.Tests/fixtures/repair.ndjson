@@ -1,4 +1,4 @@
-{"t":"start","v":1,"tool":"verify","total":5}
+{"t":"start","v":1,"tool":"verify","total":5,"locations":[{"id":"main","path":"C:\\fume-fixture\\data\\depots","available":true}]}
 {"t":"depot","i":1,"n":5,"appid":"2020860","name":"Rush Rally 3"}
 {"t":"progress","appid":"2020860","done":3,"total":3}
 {"t":"depot","i":2,"n":5,"appid":"4400","name":"Old Game"}
@@ -11,7 +11,7 @@
 {"t":"depot","i":4,"n":5,"appid":"9100","name":"Empty One"}
 {"t":"finding","code":"row-no-folder","appid":"9100","detail":"the folder depots/9100 is missing","fix":"hide","hides":true}
 {"t":"depot","i":5,"n":5,"appid":"777","name":"(no game in the database)"}
-{"t":"finding","code":"folder-no-row","appid":"777","detail":"the folder depots/777 has no game in the database","fix":"none","hides":false}
+{"t":"finding","code":"folder-no-row","appid":"777","detail":"the folder depots/777 has no game in the database","folder":"C:\\fume-fixture\\data\\depots\\777","fix":"none","hides":false}
 {"t":"plan","appid":"730","name":"Space Salvage","actions":2,"bytes":19,"hide":true}
 {"t":"plan","appid":"9100","name":"Empty One","actions":0,"bytes":0,"hide":true}
 {"t":"fixed","appid":"730","kind":"quarantine","path":"chunks/82/82396ec9191a22922e88923ef14b5d225e26e7fc2d1571d0d6cd51920f83880b.z"}

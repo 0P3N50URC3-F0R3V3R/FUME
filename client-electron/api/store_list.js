@@ -2,11 +2,13 @@
 
 const { settingGet, settingSet } = require('../core/db');
 const { refusalMessage, phpInt, isObject, validDepots } = require('../core/functions');
+const { rememberUnavailable, unavailableSet } = require('../core/unavailable');
 const { NOT_AUTH, remoteGet, serverUrl } = require('./_util');
 
-function decodeCache(data) {
+function decodeCache(db, data) {
   try {
-    return validDepots(JSON.parse(data));
+    const off = unavailableSet(db);
+    return validDepots(JSON.parse(data)).filter((g) => !off.has(g.appid));
   } catch {
     return [];
   }
@@ -37,14 +39,14 @@ async function storeList(ctx) {
     const cacheAge = Math.floor(Date.now() / 1000) - cacheTs;
 
     if (cacheData !== '' && cacheAge < 60) {
-      return { json: { success: true, online: true, games: mark(decodeCache(cacheData)) } };
+      return { json: { success: true, online: true, games: mark(decodeCache(db, cacheData)) } };
     }
 
     const body = await remoteGet(ctx, '/api.php?action=depot_list', 3);
     if (body === null) {
       const stale = cachedFor(serverUrl(ctx));
       if (stale !== '') {
-        return { json: { success: true, online: false, stale: true, games: mark(decodeCache(stale)) } };
+        return { json: { success: true, online: false, stale: true, games: mark(decodeCache(db, stale)) } };
       }
       const res = await ctx.services?.remote?.request?.('/api.php?action=depot_list');
       return { json: { success: false, online: false, error: (res && (await refusalMessage(res))) || 'Server unreachable' } };
@@ -55,6 +57,7 @@ async function storeList(ctx) {
 
     const games = mark(validDepots(isObject(body) ? body.games : undefined));
 
+    rememberUnavailable(db, isObject(body) ? body.unavailable : undefined);
     settingSet(db, 'store_cache_url', url);
     settingSet(db, 'store_cache_data', JSON.stringify(games));
     settingSet(db, 'store_cache_ts', String(Math.floor(Date.now() / 1000)));

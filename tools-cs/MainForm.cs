@@ -58,6 +58,7 @@ public sealed class MainForm : Form
 
     public string DataFolder { get; private set; }
     public IReadOnlyList<Game> Games => games;
+    public IReadOnlyList<DepotLocation> Locations { get; private set; } = [];
     public string? GamesError { get; private set; }
 
     // Raised on the window's thread after every attempt to read the list, a failed one included (then Games is empty and GamesError says why).
@@ -88,6 +89,7 @@ public sealed class MainForm : Form
             if (DataFolder.Length == 0) return Publish([], "Pick the data folder of the server: the one that holds fume.db.");
 
             var found = new List<Game>();
+            IReadOnlyList<DepotLocation>? locations = null;
             var started = false;
             var finished = false;
             string? said = null;
@@ -96,7 +98,10 @@ public sealed class MainForm : Form
             {
                 switch (message)
                 {
-                    case Start: started = true; break;
+                    case Start start:
+                        started = true;
+                        locations = start.Locations;
+                        break;
                     case Game game: found.Add(game); break;
                     case ErrorMsg error: said = error.Message; break;
                     case Done: finished = true; break;
@@ -109,14 +114,17 @@ public sealed class MainForm : Form
             // --ndjson prints no protocol line at all.
             if (!started && !finished) return Publish([], "exe is outdated, update fume-verify.exe/fume-extract.exe (it does not answer --ndjson).");
             if (result.Code != 0 || !started) return Publish([], said ?? Last(errors) ?? $"fume-verify list failed (exit code {result.Code}).");
-            return Publish(found, null);
+            // One from before depot locations would call every game on another drive missing, and a repair would hide them.
+            if (locations is null) return Publish([], "exe is outdated, update fume-verify.exe/fume-extract.exe (it does not know depot locations).");
+            return Publish(found, null, locations);
         }
         finally { listing.Release(); }
     }
 
-    string? Publish(List<Game> list, string? error)
+    string? Publish(List<Game> list, string? error, IReadOnlyList<DepotLocation>? locations = null)
     {
         games = list;
+        Locations = locations ?? [];
         GamesError = error;
         GamesChanged?.Invoke();
         return error;

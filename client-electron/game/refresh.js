@@ -62,16 +62,18 @@ async function refreshGame(ctx, appid) {
 }
 
 // -> null when the server cannot be reached, else {refreshed, missing, failed}. A game the server no longer has is
-// left as it is; one with a download pending is left to that download.
+// left as it is, and so is one on a missing drive, which is not counted; one with a download pending is left to that download.
 async function refreshLibrary(ctx) {
   const body = await remoteGet(ctx, '/api.php?action=depot_list', 10);
   if (!isObject(body) || !Array.isArray(body.games)) return null;
   const served = new Set(validDepots(body.games).map((g) => String(g.appid)));
+  const unavailable = new Set(Array.isArray(body.unavailable) ? body.unavailable.map(String) : []);
   const pending = ctx.db.prepare(`SELECT 1 FROM downloads WHERE appid = ? AND status IN ${PENDING}`);
   const result = { refreshed: 0, missing: 0, failed: 0 };
   for (const { appid } of ctx.db.prepare('SELECT appid FROM games ORDER BY id').all()) {
     const id = String(appid);
-    if (!served.has(id)) result.missing++;
+    if (unavailable.has(id)) continue;
+    else if (!served.has(id)) result.missing++;
     else if (pending.get(id)) continue;
     else {
       try {

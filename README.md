@@ -14,6 +14,7 @@ FUME is a tool for managing and sharing game files you already own. It contains 
 - **Read-only mode.** A player can download games with only a local profile and connect to a server account later.
 - **Server accounts and administration.** Registration that is open, approved by an admin or closed; roles; bans; news; chat moderation; broadcasts; game, image and build management, all from the client's **Admin** page.
 - **Optional emulator integration.** If you supply the files of a compatible Steam-API LAN emulator, FUME writes per-game settings, copies the files next to a game that uses them and routes the emulator's chat, invites and presence into FUME. The emulator is a component you provide; the rest of FUME does not need it.
+- **Depot locations.** Keep games on several drives of the server; a drive that is missing hides its games and loses nothing ([below](#depot-locations)).
 - **Depot tools.** Verify and repair the server's depot collection, and extract a game from a depot folder, on the command line or in a window ([docs/depot-tools.md](docs/depot-tools.md)).
 - **Updates.** Each program can check GitHub Releases at startup and update itself (modes Auto, Ask, Ignore, Off) ([docs/updates.md](docs/updates.md)).
 
@@ -63,7 +64,7 @@ Everything a program writes besides game files is in its `data\` folder beside i
 | `discovery_port`, `log_level`, `server_name`, `save_max_*_mb` | server `data\config.json` | edit with the server stopped |
 | `PORT`, `DATA_DIR`, `DISCOVERY_PORT` | server environment | override the defaults |
 
-**Server window.** The server logs to its window and to `data\logs\server.log`. Type commands into the window: `help` lists them (`status`, `games`, `users`, `approve`, `reject`, `ban`, `unban`, `admin`, `delete`, `import`, `say`, `loglevel`, `stop`).
+**Server window.** The server logs to its window and to `data\logs\server.log`. Type commands into the window: `help` lists them (`status`, `games`, `users`, `approve`, `reject`, `ban`, `unban`, `admin`, `delete`, `import`, `storage`, `say`, `loglevel`, `stop`).
 
 **Locked out?** On the server PC, in the server folder (works while the server runs; creates the account if it does not exist; with a password of at least 8 characters it also signs the account out everywhere):
 
@@ -98,7 +99,7 @@ A VPN (Tailscale, Radmin, Hamachi, WireGuard) is the safe way: the server treats
 
 ## Administration
 
-Everything is in the client's **Admin** page: Overview, Games, News, Players and Chat. Publishing a newer version of a game, and backing up and restoring depots: [docs/UPDATING-GAMES.md](docs/UPDATING-GAMES.md).
+Everything is in the client's **Admin** page: Overview, Games, News, Players, Chat and Storage. Publishing a newer version of a game, and backing up and restoring depots: [docs/UPDATING-GAMES.md](docs/UPDATING-GAMES.md).
 
 **Games.** **Add game** takes a game folder or a `.rar`, `.zip` or `.7z` file; an existing game gets new files in its editor. The admin PC splits the game into 8 MiB chunks, compresses them and sends only those the server lacks; an archive is first unpacked into the client's data folder, which needs room for it. Uploads run in the background, retry after connection problems and continue if you pick the same folder or file again after cancelling or restarting FUME. A new build flags an update on clients that installed the game from a build; clients that installed it from an archive are flagged only when the game's **Version** changes. Deleting a game removes its files from the server. A depot folder (`data\depots\<appid>\`) copied to a server is imported at start, by the console command `import` or by **Import depot folders**.
 
@@ -130,7 +131,44 @@ Everything is in the client's **Admin** page: Overview, Games, News, Players and
 
 **Depth pictures (optional).** Covers tilt with a depth effect guessed from their colours. For a much better one, made by the Depth Anything V2 Small model (Apache-2.0) that comes with both servers, type `depth all` in the console or `remote depth all` in the client. It runs in the background on the CPU, about 1.5 s per game; `depth status` shows how far it is (the client's console follows it by itself while you stay on that page). Games that have a depth picture are skipped, also after their cover is replaced; `depth <appid> force` redoes one.
 
-**Checking and repairing depots.** `fume-verify` (`list`, `scan`, `repair`), `fume-extract` and the window `FumeDepotTools.exe` sit in `tools\` of the server folders. See [docs/depot-tools.md](docs/depot-tools.md).
+**Checking and repairing depots.** `fume-verify` (`list`, `scan`, `repair`), `fume-extract` and the window `FumeDepotTools.exe` sit in `tools\` of the server folders. `fume-verify repair` changes nothing on an extra depot location unless it is named with `--allow-location <path>`; the window asks instead. See [docs/depot-tools.md](docs/depot-tools.md).
+
+### Depot locations
+
+Games are stored in `data\depots` (location `main`). **Admin > Storage** adds folders on other drives of the server, and the server serves from all of them. **Add location** browses the server's drives or takes a typed path; a folder that does not exist is created if its drive exists, and a whole drive `E:\` becomes `E:\FUME-depots`. Depot folders already in it are imported. When two or more locations are available, **Add game** asks which one to use. A game stays there with all its later builds and images; there is no moving.
+
+- One location per drive (two partitions count as two), and the drive of `data\depots` is taken.
+- Refused: network drives and UNC paths; `Windows`, `Program Files`, `Program Files (x86)`, `ProgramData`, `Users`, `$Recycle.Bin` and `System Volume Information` on any drive, and everything inside them (Linux: the system folders and `/home`).
+- `main` cannot be removed. Another location can be removed only when no game uses it; only its marker file is deleted.
+- Each location holds a marker, `.fume-depot.json`, so another disk that takes the same drive letter is not mistaken for it. If a drive letter changed, add the folder again under its new path; the folder browser may show that drive as already taken, but typing the path works. If a disk was replaced, type the recorded path: the folder browser shows that drive as already taken. Its games are then listed again without their files: run `fume-verify scan`, and upload them again or restore the files.
+- A folder with the marker of a server that is not this one (for example after a reinstall) can be added. Do not add a folder that another running server uses: that server loses it until it is added there again.
+
+The server checks the drives every 30 seconds (`storage check` does it at once). While a drive is missing:
+
+| Where | Its games |
+| --- | --- |
+| Black Market, and the Library of a player who has not installed them | hidden |
+| Library, installed | listed and launch as usual |
+| Admin game list | marked **Drive unavailable** |
+| Download, verify, update | stop with "Game storage is unavailable"; downloaded data is kept and **Retry** continues |
+| Upload, image change | refused with the same message; upload again once the drive is back |
+| Delete game | refused, or an import would bring the game back with the drive |
+| Metadata edit | saved to the database; `depot.<appid>.json` is rewritten when the drive returns |
+
+Back up the extra locations together with `data\`.
+
+Console commands, at the server window or with `remote` from the client (in the client's console `storage ...` is short for `remote storage ...`):
+
+| Command | Does |
+| --- | --- |
+| `storage` | the locations with id, path, free space, state and number of games |
+| `storage add <path>` | add a location; the rest of the line is the path, quotes optional |
+| `storage remove <id>` | forget an unused location |
+| `storage check` | check the drives now |
+
+`depots` and `info` show the location of a game and whether it is unavailable, `delete` refuses an unavailable game and `depth` skips it.
+
+**Upgrading.** Back up `data\fume.db` before upgrading to a server with depot locations. Never run an older `fume-verify`, `fume-extract` or `FumeDepotTools.exe` against an upgraded server: it looks for every game in `data\depots`, and its repair would hide the games on other drives. Never start a server on a copy of `data\` while its extra drives are connected: it would change the game files of the original server there.
 
 ## Updating FUME itself
 

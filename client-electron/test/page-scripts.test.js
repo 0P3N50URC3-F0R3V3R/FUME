@@ -116,6 +116,13 @@ test('console: remote shows the error when refused or signed out', async () => {
   assert.deepEqual(printed.slice(1), ['Admin rights required']);
 });
 
+test('console: storage is short for remote storage and keeps the path as typed', async () => {
+  const { calls, printed } = await consoleLine('storage add E:\\x  y');
+  assert.deepEqual(calls, [{ url: '/api/admin.php', body: { method: 'POST', path: 'console', body: { line: 'storage add E:\\x  y' } } }]);
+  assert.deepEqual(printed, ['> storage add E:\\x  y', 'ok']);
+  assert.ok((await consoleLine('help')).printed.some((l) => l.startsWith('  storage ')));
+});
+
 test('console: bare remote prints usage and calls nothing', async () => {
   const { calls, printed } = await consoleLine('remote');
   assert.equal(calls.length, 0);

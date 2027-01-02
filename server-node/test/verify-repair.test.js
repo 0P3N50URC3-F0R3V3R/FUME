@@ -16,7 +16,7 @@ const { spawn, spawnSync } = require('node:child_process');
 const { openDb } = require('../tools/lib/db');
 const { buildMeta } = require('../tools/lib/meta');
 const { adminHeaders } = require('./helpers/admin');
-const { startServer, makeGame, rewriteMeta, flipByte, runTool } = require('./helpers/depots');
+const { mainOnly, startServer, makeGame, rewriteMeta, flipByte, runTool } = require('./helpers/depots');
 
 const APPID = '2020860';
 const CHUNK_SIZE = 8 * 1024 * 1024;
@@ -881,7 +881,7 @@ test('planRepair copes with 200,000 findings in one game', () => {
 
 test('the scan context is built in one place and refuses a part that is missing', () => {
     const { makeContext, readContext } = require('../tools/lib/context');
-    const part = { dataDir: 'd', all: [], games: [], images: new Map(), meta: new Map() };
+    const part = { dataDir: 'd', locations: mainOnly('d'), all: [], games: [], images: new Map(), meta: new Map() };
     assert.strictEqual(typeof makeContext(part).depotDir, 'function');
     for (const key of Object.keys(part)) assert.throws(() => makeContext({ ...part, [key]: undefined }), new RegExp(key), key);
     assert.throws(() => makeContext({ ...part, images: [] }), /images/);
@@ -954,7 +954,7 @@ test('the report block of a repaired game, a stray folder and a clean game, and 
     assert.strictEqual(r.status, 0, r.stderr);
     const end = done(r);
     assert.deepStrictEqual([end.checked, end.clean, end.repaired, end.problems, end.code], [2, 0, 1, 1, 0]);
-    assert.deepStrictEqual(r.lines[0], { t: 'start', v: 1, tool: 'verify', total: 2 });
+    assert.deepStrictEqual(r.lines[0], { t: 'start', v: 1, tool: 'verify', total: 2, locations: [{ id: 'main', path: path.join(d.dir, 'depots'), available: true }] });
     const text = fs.readFileSync(end.report, 'utf8');
     assert.match(text, /^4400 .*PROBLEMS\n {2}folder-no-row: /m);
     assert.match(text, /Checked 2 games: 0 clean, 1 repaired, 1 with problems\./);

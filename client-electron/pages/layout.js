@@ -22,7 +22,7 @@ const PAGE_SCRIPTS = {
   game: ['gamelist.js', 'gamelist-resize.js', 'description.js', 'game.js'],
   settings: ['description.js', 'profile.js', 'updates.js', 'settings-tabs.js'],
   players: ['description.js', 'players.js'],
-  admin: ['description.js', 'admin-scan.js', 'admin-art.js', 'admin-ignore.js', 'admin-wizard.js', 'admin.js'],
+  admin: ['description.js', 'admin-scan.js', 'admin-art.js', 'admin-ignore.js', 'admin-storage.js', 'admin-wizard.js', 'admin.js'],
 };
 
 const POPUP_SCRIPTS = { chat: 'chat.js', friends: 'friends-window.js', notifications: 'notifications.js' };

@@ -1,6 +1,7 @@
 'use strict';
 
 const { logError, formatMinutes, phpUrlencode, phpTrim, phpInt, SCREENSHOTS } = require('../core/functions');
+const { unavailableSet } = require('../core/unavailable');
 const { gameImage } = require('../core/dataroute');
 const { NOT_AUTH, err } = require('./_util');
 const { exeMissing } = require('../game/launcher');
@@ -24,7 +25,11 @@ async function games(ctx) {
     }
     if (where.length) sql += ' WHERE ' + where.join(' AND ');
     sql += ' ORDER BY last_played DESC NULLS LAST, name COLLATE NOCASE';
-    const rows = ctx.db.prepare(sql).all(...params);
+    let rows = ctx.db.prepare(sql).all(...params);
+    if (filterAppid === '') {
+      const off = unavailableSet(ctx.db);
+      rows = rows.filter((g) => g.install_path || !off.has(g.appid));
+    }
     const missing = await Promise.all(rows.map((g) => exeMissing(ctx.db, g.appid)));
     for (const [i, g] of rows.entries()) {
       g.exe_missing = missing[i];

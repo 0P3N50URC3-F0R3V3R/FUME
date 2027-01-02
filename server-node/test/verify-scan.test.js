@@ -12,7 +12,7 @@ const { safeAppid } = require('../src/app');
 const { openDb, listGames } = require('../tools/lib/db');
 const { scanResult, isBadFrame } = require('../tools/lib/scan');
 const { verifyBuild } = require('../src/builds');
-const { startServer, makeGame, rewriteMeta, flipByte, runTool } = require('./helpers/depots');
+const { mainOnly, startServer, makeGame, rewriteMeta, flipByte, runTool } = require('./helpers/depots');
 
 const APPID = '2020860';
 const CHUNK_SIZE = 8 * 1024 * 1024;
@@ -69,7 +69,7 @@ test('a clean depot: exit 0, no findings, nothing under data changed, a report i
     const r = scan(d.dir);
     assert.strictEqual(r.status, 0, r.stderr);
     assert.ok(r.lines.length > 0, `stdout is not NDJSON: ${r.stdout}`);
-    assert.deepStrictEqual(r.lines[0], { t: 'start', v: 1, tool: 'verify', total: 1 });
+    assert.deepStrictEqual(r.lines[0], { t: 'start', v: 1, tool: 'verify', total: 1, locations: [{ id: 'main', path: path.join(d.dir, 'depots'), available: true }] });
     assert.deepStrictEqual(r.lines[1], { t: 'depot', i: 1, n: 1, appid: APPID, name: 'Rush Rally 3' });
     assert.deepStrictEqual(findings(r), []);
     const end = done(r);
@@ -307,7 +307,7 @@ test('only a bad frame makes a chunk corrupt: any other unpack error leaves the 
     const db = openDb(d.dir, { write: false });
     let row;
     try { [row] = listGames(db); } finally { db.close(); }
-    const ctx = { dataDir: d.dir, depotDir: (appid) => path.join(d.dir, 'depots', appid), shared: new Set() };
+    const ctx = { dataDir: d.dir, locations: mainOnly(d.dir), depotDir: (appid) => path.join(d.dir, 'depots', appid), shared: new Set() };
     const failing = (code) => async () => { throw Object.assign(new Error('boom'), { code }); };
     for (const code of ['ERR_MEMORY_ALLOCATION_FAILED', 'ZSTD_error_memory_allocation', undefined]) {
         const r = await scanResult(ctx, row, { unpack: failing(code) });

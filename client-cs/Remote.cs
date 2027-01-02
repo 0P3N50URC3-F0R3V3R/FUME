@@ -295,6 +295,7 @@ public sealed class Remote : IDisposable
         if (stopped || g != gen) return;
         if (data?["success"]?.GetValue<bool>() == true)
         {
+            GameUtil.RememberUnavailable(db, data["unavailable"]);
             storeCache = (data["games"] ?? data["depots"]) as JsonArray ?? [];
             lastOnline = true;
             Emit("remote_url", baseUrl);
@@ -322,7 +323,12 @@ public sealed class Remote : IDisposable
         if (m == null) return;
         switch (m["type"]?.GetValue<string>())
         {
-            case "store": storeCache = m["data"] as JsonArray ?? []; Emit("remote_url", baseUrl); Emit("store", storeCache); break;
+            case "store":
+                GameUtil.RememberUnavailable(db, m["unavailable"]);
+                storeCache = m["data"] as JsonArray ?? [];
+                Emit("remote_url", baseUrl);
+                Emit("store", storeCache);
+                break;
             case "news": newsCache = m["data"] as JsonArray ?? []; Emit("news", newsCache); break;
             case "status":
                 lastOnline = (m["data"] as JsonObject)?["online"]?.GetValue<bool>() ?? true;
@@ -438,6 +444,7 @@ public sealed class Remote : IDisposable
         if (next == baseUrl) return true;
         baseUrl = next;
         ClearPin();
+        GameUtil.RememberUnavailable(db, null);
         Restart();
         return true;
     }

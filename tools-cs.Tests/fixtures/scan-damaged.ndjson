@@ -1,4 +1,4 @@
-{"t":"start","v":1,"tool":"verify","total":5}
+{"t":"start","v":1,"tool":"verify","total":5,"locations":[{"id":"main","path":"C:\\fume-fixture\\data\\depots","available":true}]}
 {"t":"depot","i":1,"n":5,"appid":"2020860","name":"Rush Rally 3"}
 {"t":"progress","appid":"2020860","done":3,"total":3}
 {"t":"depot","i":2,"n":5,"appid":"4400","name":"Old Game"}
@@ -11,5 +11,5 @@
 {"t":"depot","i":4,"n":5,"appid":"9100","name":"Empty One"}
 {"t":"finding","code":"row-no-folder","appid":"9100","detail":"the folder depots/9100 is missing","fix":"hide","hides":true}
 {"t":"depot","i":5,"n":5,"appid":"777","name":"(no game in the database)"}
-{"t":"finding","code":"folder-no-row","appid":"777","detail":"the folder depots/777 has no game in the database","fix":"none","hides":false}
+{"t":"finding","code":"folder-no-row","appid":"777","detail":"the folder depots/777 has no game in the database","folder":"C:\\fume-fixture\\data\\depots\\777","fix":"none","hides":false}
 {"t":"done","code":1,"checked":5,"clean":2,"problems":3,"report":"C:\\fume-fixture\\data\\logs\\verify-20000101-000000.txt"}

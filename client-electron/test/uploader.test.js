@@ -347,6 +347,13 @@ test('gives up after repeated failures and reports a refusal at once', async () 
   assert.equal(out.end.error, 'Sign in to the server again, then upload the same folder or archive to continue');
 });
 
+test('a game on a missing drive stops the upload on the first answer', async () => {
+  const s = spy((kind) => (kind === 'missing' ? { status: 503, data: { success: false, unavailable: true, error: 'Game storage is unavailable' } } : undefined));
+  const { end, events } = await upload(folder(small(1)), { a: s.account });
+  assert.deepEqual([end.status, end.error, s.queries.length], ['error', 'Game storage is unavailable', 1]);
+  assert.ok(!events.some((e) => e.status === 'retrying'));
+});
+
 test('a malformed answer about stored chunks is reported as such', async () => {
   const source = folder(small(1));
   const hashOf = (opts) => opts.json.hashes[0];

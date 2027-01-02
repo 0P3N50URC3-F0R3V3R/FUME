@@ -179,6 +179,8 @@
             kind.disabled = env.depots.length > 0 && env.depots.every((d) => d.kind === undefined);
             const multiplayer = check('multiplayer', 'Has multiplayer', false);
             const saves = h.savePaths([]);
+            const place = env.locations.length < 2 ? null
+                : h.select('location_id', env.locations.map((l) => [l.id, `${l.path} (${window.fumeStorage.space(h, l.free)} free)`]), 'main');
             const archiveAppid = note('');
             const compare = () => {
                 const found = s.scan && s.scan.appid;
@@ -186,7 +188,8 @@
             };
             appid.oninput = compare;
             const node = el('div', null,
-                el('div', { className: 'fume-admin-grid' }, field('Source', platform, 'Sets the numbering; the App ID can still be changed'), field('App ID', appid, 'A number, or PREFIX_number: noid_1, GOG_1207658930, UBI_1'), field('Type', kind, kind.disabled ? 'Update the server to use this' : 'Tools: dedicated servers, modding tools'), ...TEXT_FIELDS.map(([n, label, , hint]) => field(label, controls[n], hint))),
+                el('div', { className: 'fume-admin-grid' }, field('Source', platform, 'Sets the numbering; the App ID can still be changed'), field('App ID', appid, 'A number, or PREFIX_number: noid_1, GOG_1207658930, UBI_1'), field('Type', kind, kind.disabled ? 'Update the server to use this' : 'Tools: dedicated servers, modding tools'), ...TEXT_FIELDS.map(([n, label, , hint]) => field(label, controls[n], hint)),
+                    place && field('Depot location', place, 'The drive of the server that holds the game; it cannot be changed later')),
                 note('The App ID is written as the game\'s Steam App ID for GBE.'),
                 archiveAppid,
                 h.descriptionField(description),
@@ -195,7 +198,7 @@
                 multiplayer,
                 h.savePathsField(saves));
             s.details = {
-                node, appid, platform, compare,
+                node, appid, platform, place, compare,
                 read: () => ({
                     ...Object.fromEntries(TEXT_FIELDS.map(([n]) => [n, controls[n].value])),
                     kind: kind.value,
@@ -213,6 +216,7 @@
             s.autoPublish ??= check('auto-publish', 'Publish automatically when the upload is done', false);
             d.appid.disabled = !!s.appid;
             d.platform.disabled = !!s.appid;
+            if (d.place) d.place.disabled = !!s.appid;
             d.compare();
             return [
                 d.node,
@@ -237,7 +241,8 @@
             if (edits.length > MAX_FILES) return toast(`At most ${MAX_FILES} edited files per game; this has ${edits.length}.`);
             if (!s.appid) {
                 if (isTaken(env.depots, appid)) return toast(`App ID ${appid} is already used by another game.`);
-                if (!(await env.api('POST', 'depots', { appid, name: d.name, is_active: 0 }))) return;
+                const { place } = details();
+                if (!(await env.api('POST', 'depots', { appid, name: d.name, is_active: 0, ...(place && { location_id: place.value }) }))) return;
                 s.appid = appid;
                 draw();
             }

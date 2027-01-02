@@ -149,7 +149,7 @@ public sealed class Uploader : IDisposable
         if (fi.Length != file.Size || new DateTimeOffset(fi.LastWriteTimeUtc).ToUnixTimeMilliseconds() != file.MtimeMs) throw new IOException(Changed);
     }
 
-    // One request with retries. Network failures, 429 and 5xx are worth retrying; other refusals are final.
+    // One request with retries. Network failures, 429 and 5xx are worth retrying; a missing drive and other refusals are final.
     async Task<JsonObject> Attempt(Job job, string url, HttpMethod method, object? json = null, Func<HttpContent>? body = null, int? allow = null, CancellationToken? signal = null)
     {
         var ct = signal ?? job.Ctrl.Token;
@@ -161,7 +161,7 @@ public sealed class Uploader : IDisposable
             ct.ThrowIfCancellationRequested();
             if (r != null && ((r.Status == 200 && GameUtil.Truthy(r.Data["success"])) || r.Status == allow)) return r.Data;
             if (r != null) error = GameUtil.Str(r.Data["error"]) is { Length: > 0 } e ? e : $"Server error {r.Status}";
-            if (r != null && r.Status < 500 && r.Status != 429)
+            if (r != null && ((r.Status < 500 && r.Status != 429) || GameUtil.Truthy(r.Data["unavailable"])))
             {
                 if (r.Status == 401) error = "Sign in to the server again, then upload the same folder or archive to continue";
                 throw new IOException(error);

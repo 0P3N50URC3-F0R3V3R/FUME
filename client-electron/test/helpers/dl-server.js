@@ -54,9 +54,10 @@ async function startDlServer(depots) {
       return res.end();
     }
     if (st.signIn) return json({ success: false, error: 'Sign in required' }, 401);
-    // { message?, only?: [actions] }: what those actions answer while it is set; no message = a bare 503.
+    // { message?, unavailable?, only?: [actions] }: what those actions answer while it is set; no message = a bare 503.
     if (st.maintenance && (st.maintenance.only || ['manifest', 'filelist', 'chunk', 'download']).includes(rec.action)) {
-      const { message } = st.maintenance;
+      const { message, unavailable } = st.maintenance;
+      if (unavailable) return json({ success: false, unavailable: true, error: 'Game storage is unavailable' }, 503);
       return json(message ? { success: false, maintenance: true, error: message } : { success: false }, 503);
     }
     if (rec.action === 'depot_list') return json({ success: true, games: Object.entries(depots).map(([id, x]) => ({ appid: id, name: x.name })) });

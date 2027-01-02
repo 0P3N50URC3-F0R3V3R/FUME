@@ -2,6 +2,17 @@
 
 All four programs (Electron client, C# client, Node server, C# server) share one version number.
 
+## 0.18.0 - 2027-01-02
+
+Back up the server's `data\fume.db` before upgrading. Never run a `fume-verify`, `fume-extract` or `FumeDepotTools.exe` older than this release against an upgraded server: it looks for every game in the main depot folder, and its repair would hide the games on other drives.
+
+### Added
+
+- Depot locations: game depots can be kept on other drives of the server. Admin, Storage tab lists, adds (with a browser of the server's drives) and removes them; Add game asks for the location when two or more are available. Both servers and both clients.
+- A game on a missing drive is hidden from the Black Market, and from the Library unless it is installed; downloads of it stop with "Game storage is unavailable" and continue with Retry once the drive is back; uploads and image changes are refused.
+- Console: `storage`, `storage add`, `storage remove`, `storage check`.
+- Depot tools work across the locations. `fume-verify repair` changes an extra location only with `--allow-location` (the window asks); new finding `storage-unavailable`.
+
 ## 0.17.9 - 2026-12-30
 
 ### Added

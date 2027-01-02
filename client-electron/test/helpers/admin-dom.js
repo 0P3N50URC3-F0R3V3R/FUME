@@ -60,7 +60,7 @@ function adminDom() {
 }
 
 const script = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'www', 'assets', 'js', name), 'utf8');
-const ADMIN_SCRIPTS = ['admin-scan.js', 'admin-art.js', 'admin-ignore.js', 'admin-wizard.js', 'admin.js'];
+const ADMIN_SCRIPTS = ['admin-scan.js', 'admin-art.js', 'admin-ignore.js', 'admin-storage.js', 'admin-wizard.js', 'admin.js'];
 
 // Runs the admin page scripts together, in page order, against the minimal DOM.
 function adminScript(responses, fume = {}, localStorage = undefined, { sessionStorage, server = 'http://s', search = '' } = {}) {
@@ -71,7 +71,7 @@ function adminScript(responses, fume = {}, localStorage = undefined, { sessionSt
   const dom = adminDom();
   const { element, walk } = dom;
   const view = Object.assign(element('div'), { dataset: { server } });
-  const tabs = ['overview', 'games', 'collections', 'uploads', 'news', 'players', 'chat', 'rules'].map((tab) => Object.assign(element('button'), { dataset: { tab } }));
+  const tabs = ['overview', 'games', 'collections', 'uploads', 'news', 'players', 'chat', 'rules', 'storage'].map((tab) => Object.assign(element('button'), { dataset: { tab } }));
   const pushes = {};
   const sent = [];
   const refuse = new Set();
@@ -113,6 +113,8 @@ function adminScript(responses, fume = {}, localStorage = undefined, { sessionSt
       if (req.method === 'GET' && failGet.has(req.path)) return { status: 400, json: async () => ({ success: false, error: 'Refused read' }) };
       if (req.method !== 'GET' && refuse.has(++writes)) return { status: 400, json: async () => ({ success: false, error: 'Refused write ' + writes }) };
       const answer = responses[req.method === 'GET' ? req.path : `${req.method} ${req.path}`];
+      // A server from before depot locations, unless the test gives some.
+      if (req.path === 'storage' && req.method === 'GET' && !answer) return { status: 404, json: async () => ({}) };
       if (answer?.httpStatus) return { status: answer.httpStatus, json: async () => ({}) };
       // With persist set, a game write changes what the next read says, as on a server.
       const written = req.method !== 'GET' && result.persist && req.method === 'PUT' && responses.depots?.depots.find((d) => req.path === 'depots/' + d.appid);
@@ -136,7 +138,7 @@ function adminScript(responses, fume = {}, localStorage = undefined, { sessionSt
   const find = (test) => dom.find(view, test);
   const open = async (name) => { tabs.find((t) => t.dataset.tab === name).listeners.click(); await settle(); };
   const changes = () => requests.filter((r) => r.method !== 'GET').map((r) => [r.method, r.path, JSON.parse(JSON.stringify(r.body ?? null))]);
-  const result = { artwork: () => ({}), refuse, failGet, requests, toasts, uploadPosts, downloads, pushes, sent, all: dom.all, walk, view, shown, buttons, find, open, settle, changes };
+  const result = { responses, artwork: () => ({}), refuse, failGet, requests, toasts, uploadPosts, downloads, pushes, sent, all: dom.all, walk, view, shown, buttons, find, open, settle, changes };
   return result;
 }
 

@@ -23,7 +23,7 @@ Until the upload has finished, players get the previous build.
 
 ## Back up and restore depots
 
-Each game is one folder, `data\depots\<appid>\` beside the server (`DATA_DIR` moves `data`). It holds the files, the images and `depot.<appid>.json`: name, version and the other details, launch commands, install steps, save paths, edited files and the current build. The server keeps that file current and writes it at start for games that have none.
+Each game is one folder, `data\depots\<appid>\` beside the server (`DATA_DIR` moves `data`). It holds the files, the images and `depot.<appid>.json`: name, version and the other details, launch commands, install steps, save paths, edited files and the current build. The server keeps that file current and writes it at start for games that have none. A game on another depot location is in `<location>\<appid>\` instead: back up those folders too ([Depot locations](../README.md#depot-locations)).
 
 **Back up:** copy the game folders you want. Do not copy while a build of that game is being uploaded. Not included: accounts, news, chat and players' server saves (`data\fume.db`, `data\attachments\`, `data\saves\`) and the server's settings and identity (`data\config.json`). To back up those too, stop the server and copy all of `data`.
 

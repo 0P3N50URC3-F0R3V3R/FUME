@@ -173,7 +173,15 @@ public static class Api
                 return games;
             }
             string CachedFor(string u) => u != "" && db.Get("store_cache_url", "") == u ? db.Get("store_cache_data", "") : "";
-            JsonArray Decode(string data) { try { return ValidDepots(JsonNode.Parse(data)); } catch { return []; } }
+            JsonArray Decode(string data)
+            {
+                try
+                {
+                    var off = GameUtil.UnavailableSet(db);
+                    return new(ValidDepots(JsonNode.Parse(data)).Where(g => !off.Contains(Str(g!["appid"]))).Select(g => g!.DeepClone()).ToArray());
+                }
+                catch { return []; }
+            }
             var url = c.Svc.Remote?.Url ?? db.Get("server_url", "").TrimEnd('/');
             long.TryParse(db.Get("store_cache_ts", "0"), out var cacheTs);
             var cacheData = CachedFor(url);
@@ -189,6 +197,7 @@ public static class Api
                 return Result.OfJson(D(("success", false), ("online", false), ("error", refusal.Length > 0 ? refusal : "Server unreachable")));
             }
             var games = Mark(ValidDepots(body["games"]));
+            GameUtil.RememberUnavailable(db, body["unavailable"]);
             db.Set("store_cache_url", url);
             db.Set("store_cache_data", games.ToJsonString());
             db.Set("store_cache_ts", Util.Now().ToString());
@@ -212,6 +221,11 @@ public static class Api
             if (where.Count > 0) sql += " WHERE " + string.Join(" AND ", where);
             sql += " ORDER BY last_played DESC NULLS LAST, name COLLATE NOCASE";
             var rows = c.Db.All(sql, prm.ToArray());
+            if (filter == "")
+            {
+                var off = GameUtil.UnavailableSet(c.Db);
+                rows.RemoveAll(g => g.S("install_path") == "" && off.Contains(g.S("appid")));
+            }
             var missing = await Task.WhenAll(rows.Select(g => GameUtil.ExeMissing(c.Db, g.S("appid"))));
             for (int i = 0; i < rows.Count; i++)
             {

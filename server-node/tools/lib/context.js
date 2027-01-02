@@ -4,15 +4,16 @@
 const path = require('node:path');
 const { listGames, listImages } = require('./db');
 const { safeAppid } = require('./format');
+const { loadLocations } = require('./locations');
 const { buildMeta } = require('./meta');
 
 const same = (a, b) => a.toLowerCase() === b.toLowerCase();
 
 // games are the rows to scan; all are the rows of every game, as depots differing only in case share a folder. images and
 // meta are what the database says (read before it is closed): the image rows by App ID, and depot.<appid>.json as it
-// would be written now for every game to scan.
-function makeContext({ dataDir, all, games, images, meta }) {
-    const parts = { dataDir, all, games, images, meta };
+// would be written now for every game to scan. locations is what loadLocations answers.
+function makeContext({ dataDir, locations, all, games, images, meta }) {
+    const parts = { dataDir, locations, all, games, images, meta };
     const absent = Object.keys(parts).filter((key) => parts[key] === undefined || parts[key] === null);
     if (absent.length) throw new Error(`the scan context is missing ${absent.join(', ')}`);
     if (typeof dataDir !== 'string' || !Array.isArray(all) || !Array.isArray(games) || !(images instanceof Map) || !(meta instanceof Map))
@@ -22,13 +23,18 @@ function makeContext({ dataDir, all, games, images, meta }) {
     }
 
     const folders = new Map();
-    for (const g of all) folders.set(g.appid.toLowerCase(), (folders.get(g.appid.toLowerCase()) ?? 0) + 1);
-    const shared = new Set([...folders].filter(([, n]) => n > 1).map(([appid]) => appid));
+    for (const g of all) {
+        const folder = `${locations.idOf(g.appid)}/${g.appid.toLowerCase()}`;
+        folders.set(folder, (folders.get(folder) ?? 0) + 1);
+    }
+    const shared = new Set([...folders].filter(([, n]) => n > 1).map(([folder]) => folder.slice(folder.indexOf('/') + 1)));
     const depotDir = (appid) => {
         if (!safeAppid(appid)) throw new Error(`not a safe App ID: ${appid}`);
-        return path.join(dataDir, 'depots', appid);
+        const root = locations.rootOf(appid);
+        if (root === null) throw new Error(`the depot location of ${appid} is not known`);
+        return path.join(root, appid);
     };
-    return { dataDir, depotDir, shared, all, images, meta };
+    return { dataDir, locations, depotDir, shared, all, images, meta };
 }
 
 // Reads everything from an open database and leaves it open: a scan closes it before the long part, a repair keeps it.
@@ -41,7 +47,7 @@ function readContext(db, dataDir, app = []) {
     }
     const images = listImages(db);
     const meta = new Map(games.filter((g) => safeAppid(g.appid)).map((g) => [g.appid, buildMeta(db, g.appid)]));
-    return { ctx: makeContext({ dataDir, all, games, images, meta }), games };
+    return { ctx: makeContext({ dataDir, locations: loadLocations(db, dataDir), all, games, images, meta }), games };
 }
 
 module.exports = { makeContext, readContext };
